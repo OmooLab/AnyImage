@@ -34,6 +34,10 @@ Start with a **2:1 equirectangular panorama** and turn it into a surrounding sce
 
 **Maximum AI Input Size** in Preferences caps the width of the depth and normal textures. The default is **2048**. The material has separate **Normal Scale** and **Bump Scale** controls.
 
+## Color compensation
+
+**Color Compensation** in Preferences controls the color of new material and brush textures. For 8-bit images, the default is **0.3**. Set it to **0** for standard sRGB or **1** for full compensation of the current view transform. To match a brush texture to a model texture, use the same source image, view transform, and compensation value.
+
 ## Keep working with the result
 
 Depth Plane, Relief, and Panorama require the full edition's AI features. On first use, follow the prompts to set up the environment and models.

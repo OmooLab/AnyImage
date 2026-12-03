@@ -395,8 +395,8 @@ def test_new_brush_paste_preserves_cached_reference_image(monkeypatch):
     assert paste(context, monkeypatch)[0] == {"FINISHED"}
     assert reference.data == source and source.alpha_mode == alpha_mode
     np.testing.assert_array_equal(images.image_pixels(source), pixels)
-    assert brush.texture.image != source and brush.texture.image.alpha_mode == "PREMUL"
-    np.testing.assert_allclose(images.image_pixels(brush.texture.image), pixels, atol=1 / 255)
+    assert brush.texture.image != source and brush.texture.image.alpha_mode == "STRAIGHT"
+    assert brush.texture.image.colorspace_settings.name == "Linear Rec.709"
     assert packed_clipboard_image(clipboard_bytes(), ".png") == (source, True)
 
 
@@ -418,6 +418,10 @@ def test_existing_brush_replaces_content_without_changing_settings(mode, monkeyp
     original, _ = packed_clipboard_image(clipboard_bytes(), ".png")
     pixels = images.image_pixels(original)
     original_state = images.image_content_state(original)
+    from anyimage.common.color_image import create_material_color_image
+    reference = create_material_color_image(original)
+    expected = images.image_pixels(reference)
+    bpy.data.images.remove(reference)
     before = {kind: set(getattr(bpy.data, kind)) for kind in ("images", "brushes", "textures")}
     context = view_context(image_empty(), image_empty(), mode=mode, brush=brush)
     for _ in range(2):
@@ -425,8 +429,8 @@ def test_existing_brush_replaces_content_without_changing_settings(mode, monkeyp
         assert result == {"FINISHED"}
         assert brush.texture == brush.texture_slot.texture == texture and texture.image == image
         assert (tuple(brush.color), tuple(brush.stencil_dimension), brush.texture_slot.map_mode) == state
-        assert image[images.COLOR_NORMALIZED_PROPERTY] and image.alpha_mode == "PREMUL"
-        np.testing.assert_allclose(images.image_pixels(image), pixels, atol=1 / 255)
+        assert image.colorspace_settings.name == "Linear Rec.709" and image.alpha_mode == "STRAIGHT"
+        np.testing.assert_array_equal(images.image_pixels(image), expected)
         np.testing.assert_array_equal(images.image_pixels(original), pixels)
         assert bytes(original.packed_file.data) == original_state["packed"]
         for kind, items in before.items():
@@ -465,7 +469,6 @@ def test_brush_replacement_preserves_linear_hdr(monkeypatch):
     assert brush.texture == texture and texture.image == destination
     assert destination.is_float and destination.colorspace_settings.name == "Linear Rec.709"
     assert destination.alpha_mode == "PREMUL"
-    assert not destination.get(images.COLOR_NORMALIZED_PROPERTY)
     np.testing.assert_array_equal(images.image_pixels(destination), pixels)
     np.testing.assert_array_equal(images.image_pixels(source), pixels)
 

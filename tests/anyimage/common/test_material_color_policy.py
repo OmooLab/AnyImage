@@ -37,11 +37,10 @@ def test_color_compensation(color_data, monkeypatch, factor):
     bpy.context.scene.view_settings.view_transform = "AgX"
     source = bpy.data.images.new("Source", width=2, height=1, alpha=True)
     source.pixels.foreach_set([1, .4, .8, .5, .6, .3, .1, 0])
-    source[images.COLOR_NORMALIZED_PROPERTY] = True
     rgba = images.image_rgba(source)
     result = color_images.create_material_color_image(source)
     np.testing.assert_array_equal(images.image_rgba(source), rgba)
-    assert result.packed_file and not result.get(images.COLOR_NORMALIZED_PROPERTY)
+    assert result.packed_file
     if not factor:
         assert result.colorspace_settings.name == "sRGB" and result.file_format == "PNG"
         np.testing.assert_array_equal(images.image_rgba(result), rgba)
@@ -133,7 +132,6 @@ def test_material_configures_the_image_selected_by_its_caller(color_data, with_n
     assert source.colorspace_settings.name == "sRGB"
     assert source.alpha_mode == "STRAIGHT"
     np.testing.assert_allclose(images.image_pixels(source), before, atol=1 / 255)
-    assert not new_color.get(images.COLOR_NORMALIZED_PROPERTY)
     for key, image in data_textures.items():
         space, alpha, pixels = data_states[key]
         assert image.colorspace_settings.name == space

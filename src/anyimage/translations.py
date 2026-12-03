@@ -156,7 +156,7 @@ CUTOUT = {
 # 面片转换与烘焙
 GEOMETRY = {
     'Bake Mesh': '烘焙网格',
-    'Apply the image geometry and materialize static textures and normals': '应用图像几何体并生成静态纹理和法线',
+    'Apply image geometry, tile color textures and bake tangent-space normals': '应用图像几何体，拼接颜色贴图并烘焙切线空间法线',
     'Panorama input cropped from {width} x {height} to {crop_width} x {crop_height}': '全景输入已从 {width} x {height} 裁剪为 {crop_width} x {crop_height}',
     'Panorama conversion requires an image at least 2 x 1 pixels': '全景转换需要至少 2 x 1 像素的图像',
     'Convert to World': '转为世界环境',

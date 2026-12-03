@@ -7,7 +7,6 @@ from pathlib import Path
 import bpy
 
 from .image import (
-    COLOR_NORMALIZED_PROPERTY,
     ImageFormat,
     image_base_name,
     image_rgba,
@@ -51,32 +50,6 @@ def compensated_rgba(rgba, scene):
     return linear
 
 
-def create_normalized_color_image(image, rgba=None):
-    """Build a bounded sRGB color image independently of shading preferences."""
-    import numpy as np
-    from .color_space import normalize_color_rgba
-
-    if rgba is None:
-        rgba = image_rgba(image)
-    if not image.get(COLOR_NORMALIZED_PROPERTY) and (image.is_float or image.colorspace_settings.name != "sRGB"):
-        rgba = normalize_color_rgba(decode_color_image(image, image.colorspace_settings.name, rgba))
-    elif not np.isfinite(rgba).all():
-        raise ValueError("Color normalization requires finite RGBA values")
-    height, width = rgba.shape[:2]
-    result = bpy.data.images.new(image.name, width=width, height=height, alpha=True)
-    try:
-        result.colorspace_settings.name = "sRGB"
-        result.alpha_mode = "PREMUL"
-        result.file_format = "PNG"
-        result[COLOR_NORMALIZED_PROPERTY] = True
-        result.pixels.foreach_set(np.flipud(np.clip(rgba, 0, 1)).ravel())
-        result.update()
-        return result
-    except Exception:
-        bpy.data.images.remove(result)
-        raise
-
-
 def decode_color_image(image, color_space, rgba=None):
     """Evaluate RGB through Blender color management, preserving alpha."""
     if rgba is None:
@@ -88,7 +61,7 @@ def _decode_rgba(rgba, color_space, is_float, *, allow_missing=False):
     import numpy as np
 
     if not np.isfinite(rgba).all():
-        raise ValueError("Color normalization requires finite RGBA values")
+        raise ValueError("Color decoding requires finite RGBA values")
     height, width = rgba.shape[:2]
     reader = bpy.data.images.new("Color Decode", width=width, height=height, alpha=True, float_buffer=is_float)
     scene = decoded = None
@@ -123,13 +96,13 @@ def _decode_rgba(rgba, color_space, is_float, *, allow_missing=False):
         bpy.data.images.remove(reader)
 
 
-def linear_color_rgba(image, rgba=None, *, material_space=None, alpha_mode=None):
+def linear_color_rgba(image, rgba=None, *, material_space=None):
     """Read straight-alpha linear RGB while preserving the image alpha."""
     import numpy as np
     from .color_space import srgb_to_linear_rgb
 
     space = material_space or image.colorspace_settings.name
-    mode = alpha_mode or image.alpha_mode
+    mode = image.alpha_mode
     rgba = image_rgba(image) if rgba is None else rgba.copy()
     if material_space is not None and image.is_float and mode == "NONE":
         rgba[..., 3] = 1
@@ -160,9 +133,9 @@ def _luminance_split(values, percentile, *, logarithmic=False):
     return max(float(2 ** split if logarithmic else split), 0.0001)
 
 
-def estimate_highlight_threshold(image, *, panorama=False, rgba=None, material_space=None, alpha_mode=None):
+def estimate_highlight_threshold(image, *, panorama=False, rgba=None, material_space=None):
     """Estimate highlight onset from full RGB and spatial brightness contrast."""
-    rgba = linear_color_rgba(image, rgba, material_space=material_space, alpha_mode=alpha_mode)
+    rgba = linear_color_rgba(image, rgba, material_space=material_space)
     return _highlight_threshold(rgba, panorama)
 
 

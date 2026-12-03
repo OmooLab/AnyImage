@@ -15,7 +15,7 @@ SINGLE_REGION_GROUPS = frozenset({
     "O Depth Panorama",
 })
 PROTOCOL_ATTRIBUTES = frozenset({
-    "o_emission", "o_balloon", "o_normal_reduction", "o_normal_transform", IMAGE_REGION_ATTRIBUTE_NAME,
+    "o_balloon", "o_normal_transform", IMAGE_REGION_ATTRIBUTE_NAME,
     "_o_depth_cut", "_o_depth_limit_boundary", "_o_boundary_smooth_weight",
     "_o_boundary_falloff", "_o_cut_boundary", "_o_front_normal", "_o_leaf_id",
     "_o_side_ring_target", "_o_leaf_source_index", "_o_side_base_uv", "_o_side_top_uv",

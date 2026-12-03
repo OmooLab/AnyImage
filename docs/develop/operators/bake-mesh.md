@@ -1,16 +1,17 @@
 # 烘焙网格
 
-`operators/bake_mesh/operators.py` 定义 `BakeMesh`，固化面片、凹凸面、浮雕、立体全景及受支持的立体裁切节点栈。`geometry.py` 求值修改器并排布 UV。`materialization.py` 烘焙并提交结果，`textures.py` 拼接 Color、合并 Alpha 并编码 Emission，`materials.py` 将静态贴图接回材质。
+`operators/bake_mesh/operators.py` 中的 `BakeMesh` 将面片、凹凸面、浮雕、立体全景和立体裁切的几何节点结果转为可编辑网格。后续修改器保留在对象上。
 
-烘焙读取原材质及 `O Texture to Layer` 的实际参数，使用临时 Cycles CPU 场景，完成后恢复原场景。单区保留 UV，多区按来源区域缩放、平移和翻转 UV。
+## 几何和贴图
 
-| 材质输入 | 静态结果 |
-| --- | --- |
-| Base Color、Alpha | 将烘焙的 Alpha 合入颜色图，浮点源按 Alpha 调整预乘 RGB，再归一化为 sRGB PNG |
-| Roughness | 直接烘焙为 Non-Color PNG 数据图，供 Cycles 与 Eevee 按相同数值读取 |
-| Normal | 最终 UV 下的切线空间法线，材质 Normal Scale 为 1 |
-| Principled Emission Color | 非负 sRGB PNG，超过 1 的亮度由 Emission Strength 表达 |
+`geometry.py` 单独求值需要应用的修改器。单区网格沿用原 UV，多区网格按正反面和对称区域排列 UV，翻转对应的贴图区块。
 
-成功时保留对象及用户属性，清理已消费的协议属性、修改器和 `o_image_object`。未共享的图片与材质原位更新；存在其他使用者时为当前对象创建独立结果。Alpha 中间图随烘焙资源一起清理。
+`materials.py` 定位材质使用的颜色和法线纹理。`materialization.py` 按 UV 布局拼接颜色贴图，保留源图的 RGBA、颜色空间和 Alpha 模式。单区直接复用颜色图。
 
-失败恢复图片与材质输入并释放本次资源；Undo/Redo 恢复网格、贴图和对象状态。回归测试比较真实烘焙前后结果，覆盖两种渲染器的粗糙度和透明度、半透明材质、法线、发光及共享资源。
+对象空间法线和需要重新排布 UV 的法线贴图通过临时 Cycles 材质烘焙到目标切线空间。每个区块使用原法线图的分辨率。临时材质使用 `Normal Scale = 1`、`Bump Scale = 0`，烘焙期间暂时隐藏网格上的 `o_normal_reduction`。单区切线空间法线直接复用。
+
+## 材质与资源
+
+原材质保留节点、连线和参数。转换法线后关闭 `Object Space`，由 `O Texture to Layer` 实时应用法线强度、边缘衰减和 Bump。网格保留材质读取的 `o_normal_reduction` 和 `o_emission`，清理已用于法线变换的 `o_normal_transform` 和几何构建属性。
+
+更新贴图时，独占的 Image 原位写入，共享的材质和贴图按需为当前对象复制。失败时恢复原图和引用并清理临时资源。成功后移除已应用的修改器、`o_image_object` 标记及失去所有使用者的深度图。

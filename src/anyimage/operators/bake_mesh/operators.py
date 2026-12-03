@@ -10,7 +10,7 @@ from .materialization import materialize_mesh_and_textures
 class BakeMesh(bpy.types.Operator):
     bl_idname = "anyimage.bake_mesh"
     bl_label = "Bake Mesh"
-    bl_description = "Apply the image geometry and materialize static textures and normals"
+    bl_description = "Apply image geometry, tile color textures and bake tangent-space normals"
     bl_options = {"REGISTER", "UNDO"}
 
     @classmethod

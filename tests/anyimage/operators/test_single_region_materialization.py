@@ -74,20 +74,9 @@ def test_four_conversions_keep_single_uv_and_existing_images(image_object, monke
     drivers = [(d.data_path, d.driver.expression) for d in obj.animation_data.drivers]
     material = obj.active_material
     images = {i.name: i.as_pointer() for i in bpy.data.images}
-    color_pixels = image_pixels(color).copy()
-    expected_color = color_pixels
-    bake_output = materialization.bake_material_output
-    baked_alpha = None
-
-    def capture_bake(*args):
-        nonlocal baked_alpha
-        result = bake_output(*args)
-        if args[3] == "Alpha":
-            baked_alpha = image_pixels(result).reshape(-1, 4)[:, 0].copy()
-        return result
-
-    bake = Mock(side_effect=capture_bake)
-    monkeypatch.setattr(materialization, "bake_material_output", bake)
+    expected_color = image_pixels(color).copy()
+    bake = Mock(wraps=materialization.bake_tangent_normal)
+    monkeypatch.setattr(materialization, "bake_tangent_normal", bake)
     assert BakeMesh.poll(bpy.context)
     operator = SimpleNamespace(report=Mock())
     assert BakeMesh.execute(operator, bpy.context) == {"FINISHED"}
@@ -100,19 +89,9 @@ def test_four_conversions_keep_single_uv_and_existing_images(image_object, monke
     assert obj.active_material == material
     remaining = {i.name: i.as_pointer() for i in bpy.data.images}
     assert all(images[name] == identity for name, identity in remaining.items() if name in images)
-    assert set(remaining) - set(images) == {"Color_roughness.png"} | ({"Color_normal.exr"} if normal is None else set()) | ({"Color_emissioncolor.png"} if kind == "PANORAMA" else set())
+    assert not set(remaining) - set(images)
     assert set(images) - set(remaining) == ({"Radial Depth"} if kind == "PANORAMA" else {"Camera"} if kind != "PLANE" else set())
-    actual = image_pixels(color).reshape(-1, 4)
-    from anyimage.common.color_space import normalize_color_rgba
-    from anyimage.common.image import COLOR_NORMALIZED_PROPERTY
-
-    expected = expected_color.reshape(-1, 4).copy()
-    factor = np.divide(baked_alpha, expected[:, 3], out=np.zeros_like(baked_alpha), where=expected[:, 3] > 0)
-    expected[:, :3] *= factor[:, None]
-    expected[:, 3] = baked_alpha
-    np.testing.assert_allclose(actual, normalize_color_rgba(expected), atol=1 / 255)
-    assert color.colorspace_settings.name == "sRGB" and not color.is_float
-    assert color[COLOR_NORMALIZED_PROPERTY]
+    np.testing.assert_array_equal(image_pixels(color), expected_color)
     np.testing.assert_array_equal([v.co[:] for v in obj.data.vertices], positions)
     np.testing.assert_array_equal([v.uv[:] for v in obj.data.uv_layers["UVMap"].data], uv)
     assert [tuple(p.vertices) for p in obj.data.polygons] == faces
@@ -121,11 +100,11 @@ def test_four_conversions_keep_single_uv_and_existing_images(image_object, monke
     assert actual_faces == final_faces
     assert not set(obj.data.attributes.keys()) & PROTOCOL_ATTRIBUTES
     assert list(obj.data.uv_layers.keys()) == ["UVMap"]
-    assert [call.args[3] for call in bake.call_args_list] == ["Roughness", "Alpha", "Normal"] + (["Emission"] if kind == "PANORAMA" else [])
+    assert bake.call_count == int(kind == "DEPTH")
     if normal is not None:
         assert tuple(normal.size) == (128, 64)
-        node = next(n for n in material.node_tree.nodes if n.type == "NORMAL_MAP")
-        assert node.space == "TANGENT" and node.inputs["Strength"].default_value == 1
+        layer = next(n for n in material.node_tree.nodes if n.type == "GROUP")
+        assert not layer.inputs["Object Space"].default_value
     bpy.context.scene.frame_set(2)
     assert trailing[0].strength == pytest.approx(.6)
 
@@ -175,12 +154,12 @@ def test_single_region_normal_render_survives_attribute_cleanup(image_object, tm
     np.testing.assert_allclose(np.linalg.norm(source_normals, axis=-1), 1, atol=.01)
     errors = np.linalg.norm(before[0][visible, :3] - after[0][visible, :3], axis=-1)
     assert len(errors) and np.quantile(errors, .95) < .04, (kind, np.quantile(errors, [.5, .95, 1]))
-    assert not any(n.type == "GROUP" for n in obj.active_material.node_tree.nodes)
+    assert layer.inputs["Normal Scale"].default_value == pytest.approx(strength)
     assert not set(obj.data.attributes.keys()) & PROTOCOL_ATTRIBUTES
 
 
 @pytest.mark.parametrize("image_object", ["DEPTH", "PANORAMA"], indirect=True)
-def test_four_conversions_support_undo_redo(image_object):
+def test_single_region_undo_redo(image_object):
     obj, kind, color, normal = image_object
     name = obj.name
     source_mesh_name = obj.data.name
@@ -198,13 +177,9 @@ def test_four_conversions_support_undo_redo(image_object):
         assert bpy.ops.anyimage.bake_mesh("EXEC_DEFAULT", True) == {"FINISHED"}
         assert source_mesh_name not in bpy.data.meshes
         assert "o_image_object" not in bpy.data.objects[name]
-        roughness_name = "Color_roughness.png"
-        roughness_pixels = image_pixels(bpy.data.images[roughness_name]).copy()
-        assert not any(n.type == "GROUP" for n in bpy.data.objects[name].active_material.node_tree.nodes)
         converted_pixels = {name: image_pixels(bpy.data.images[name]).copy() for name in image_names}
         assert bpy.ops.ed.undo() == {"FINISHED"}
         assert bpy.data.objects[name].data.name == source_mesh_name
-        assert roughness_name not in bpy.data.images
         assert any(n.type == "GROUP" and n.node_tree.name == "O Texture to Layer"
                    for n in bpy.data.objects[name].active_material.node_tree.nodes)
         assert len(bpy.data.objects[name].modifiers) == len(names) + 1
@@ -215,8 +190,7 @@ def test_four_conversions_support_undo_redo(image_object):
             np.testing.assert_array_equal(image_pixels(bpy.data.images[image_name]), original_pixels[image_name])
         assert bpy.ops.ed.redo() == {"FINISHED"}
         assert source_mesh_name not in bpy.data.meshes
-        np.testing.assert_array_equal(image_pixels(bpy.data.images[roughness_name]), roughness_pixels)
-        assert not any(n.type == "GROUP" for n in bpy.data.objects[name].active_material.node_tree.nodes)
+        assert any(n.type == "GROUP" for n in bpy.data.objects[name].active_material.node_tree.nodes)
         assert [m.name for m in bpy.data.objects[name].modifiers] == names
         assert "o_image_object" not in bpy.data.objects[name]
         if depth_name:
@@ -255,7 +229,7 @@ def test_conversion_only_removes_unreferenced_depth(image_object, user, tmp_path
     elif user == "fake":
         depth.use_fake_user = True
     assert BakeMesh.execute(SimpleNamespace(report=Mock()), bpy.context) == {"FINISHED"}
-    assert (depth_name in bpy.data.images) == (user not in {"none", "unused_material"})
+    assert (depth_name in bpy.data.images) == (user != "none")
     if user == "modifier":
         assert other.data != obj.data and other.data.users == 1
     assert unrelated.name in bpy.data.images
@@ -331,7 +305,7 @@ def test_baked_color_texture_supports_object_and_node_actions(image_object):
     layout.reset_mock()
     with patch.object(runtime, "state", return_value="IDLE"):
         assert RemoveImageBackground.poll(context)
-        assert UpscaleImage.poll(context)
+        assert not UpscaleImage.poll(context)
         assert not MatchColorReference.poll(context)
     material = obj.active_material
     node = next(n for n in material.node_tree.nodes if n.type == "TEX_IMAGE" and n.image.name == "Color")

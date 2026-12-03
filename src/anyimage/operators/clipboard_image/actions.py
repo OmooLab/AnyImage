@@ -2,7 +2,7 @@ from dataclasses import dataclass
 
 import bpy
 
-from ...common.color_image import create_normalized_color_image
+from ...common.color_image import create_material_color_image
 from ...common.image import (
     CLIPBOARD_HASH_PROPERTY,
     image_content_state,
@@ -108,7 +108,7 @@ def replace_pasted_image(target, image):
     """Replace one owner's content, isolating images used by other owners."""
     if min(image.size) <= 0:
         raise RuntimeError("The clipboard image has invalid dimensions")
-    normalized = None
+    brush_image = None
     source = target.image
     destination = source
     texture = None
@@ -121,14 +121,15 @@ def replace_pasted_image(target, image):
     content = None
     try:
         if target.brush is not None and not image.is_float:
-            normalized = create_normalized_color_image(image)
+            brush_image = create_material_color_image(image)
+            image = brush_image
         if shared:
             destination = source.copy()
             destination.use_fake_user = False
         else:
             content = image_content_state(source)
         try:
-            pack_image_result(normalized if normalized is not None else image, destination, filepath=image.filepath_raw)
+            pack_image_result(image, destination, filepath=image.filepath_raw)
             if shared_texture:
                 texture = target.owner.copy()
                 texture.use_fake_user = False
@@ -155,8 +156,8 @@ def replace_pasted_image(target, image):
     finally:
         if destination != source and destination.users == 0:
             bpy.data.images.remove(destination)
-        if normalized is not None:
-            bpy.data.images.remove(normalized)
+        if brush_image is not None:
+            bpy.data.images.remove(brush_image)
 
 
 def paste_image(context, image, location=None):

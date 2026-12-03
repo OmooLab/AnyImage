@@ -8,7 +8,7 @@
 | `image.py` | `image_rgba()`、Image User 帧设置读取、像素采样与摘要、真实引用检查、结果 Image 和 `replace_empty_image()` |
 | `image_input.py` | 创建独立输入快照、导出当前像素和清理临时输入文件 |
 | `job_image.py` | 加载图像编辑结果并通过 `ImageEditTarget` 提交结果 |
-| `color_image.py` | 从原图创建打包的材质贴图、配置颜色空间和归一化 |
+| `color_image.py` | 生成材质和笔刷颜色贴图，计算颜色补偿与高光阈值 |
 | `hdr_image.py` | HDR 分析颜色、EXR 保存和浮点图片创建 |
 | `image_target.py` | Image Empty、带能力标记的 Mesh 与 Shader Image Texture 编辑目标 |
 | `selection.py` | `SelectionPath`、`SelectionMask`、non-zero winding 栅格化与 Alpha 修整 |
@@ -60,9 +60,11 @@ flowchart TD
 
 ## 材质、节点与对象
 
-`create_image_material()` 按**无光照**、法线空间和全景用途组合节点、连接颜色与 Alpha。材质颜色处理读取 Scene 的 View Transform，保留 HDR，并分别处理普通表面的颜色归一化与全景颜色反变换。`set_modifier_input()` 按 Blender 版本的实际输入 API 设置值，`finalize_object_result()` 完成结果对象激活和源对象处理。Image 替换路径保留 Empty 的矩阵、显示尺寸、偏移和 Image User 帧设置。
+`create_image_material()` 按**无光照**、法线空间和全景用途组合节点、连接颜色与 Alpha。材质与笔刷共用颜色补偿。对于 8 位图像，按场景 View Transform 选择逆变换，在场景线性空间将 sRGB 解码值与逆变换结果混合。偏好设置中的 **Color Compensation** 默认值为 0.3，值为 1 时完全采用逆变换结果。补偿结果保存为 16 位浮点 EXR，使用 Linear Rec.709 和 Straight Alpha。强度为 0 或缺少对应逆变换时使用 sRGB PNG。浮点源图沿用 HDR 处理流程。
 
-`linear_color_rgba()` 统一读取直通 Alpha 的线性 RGB，供发光编码和亮度统计使用。`Highlight Threshold` 根据完整原图的亮度直方图和空间对比估计：普通物体比较四角与中心，全景比较下方与上方区域。统计包含透明区域保留的 RGB；Alpha 用于确认是否存在 `alpha > 0.1` 的有效区域。没有有效区域、数据非有限或亮度完全一致时返回 1。裁切材质沿用完整原图在相同颜色解释下算出的阈值。
+`set_modifier_input()` 按 Blender 版本的实际输入 API 设置值，`finalize_object_result()` 完成结果对象激活和源对象处理。Image 替换路径保留 Empty 的矩阵、显示尺寸、偏移和 Image User 帧设置。
+
+`linear_color_rgba()` 统一读取直通 Alpha 的线性 RGB，供高光阈值统计使用。`Highlight Threshold` 根据完整原图的亮度直方图和空间对比估计：普通物体比较四角与中心，全景比较下方与上方区域。统计包含透明区域保留的 RGB；Alpha 用于确认是否存在 `alpha > 0.1` 的有效区域。没有有效区域、数据非有限或亮度完全一致时返回 1。裁切材质沿用完整原图在相同颜色解释下算出的阈值。
 
 `O Texture to Layer` 在阈值 `t` 到 `4t` 之间平滑增加发光并抑制颜色 Bump。`Bump Scale` 默认 1、范围 -10 到 10，乘以 0.01 作为凹凸距离，正负控制方向；创建材质时直接沿用节点组默认值。Roughness 使用独立的亮度映射。
 

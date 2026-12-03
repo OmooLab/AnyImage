@@ -90,7 +90,6 @@ def test_conversion_selects_source_by_empty_identity(source, monkeypatch, entry,
     assert color.colorspace_settings.name == "Linear Rec.709" and color.alpha_mode == "STRAIGHT"
     assert original.alpha_mode == "STRAIGHT"
     np.testing.assert_array_equal(images.image_pixels(original), before)
-    assert not color.get(images.COLOR_NORMALIZED_PROPERTY)
     np.testing.assert_allclose(images.image_pixels(color)[3::4], before[3::4], atol=.0005)
     if sharing == "material":
         existing = bpy.data.materials["Existing"]

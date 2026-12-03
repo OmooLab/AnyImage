@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from anyimage.common.color_image import estimate_highlight_threshold, material_color_image
-from anyimage.common.image import COLOR_NORMALIZED_PROPERTY, image_rgba
+from anyimage.common.image import image_rgba
 from anyimage.common.material import create_image_material
 
 
@@ -28,8 +28,6 @@ def color_image(rgb, alpha=1, *, floating=True, space=None):
     rgba[..., 3] = alpha
     if floating:
         rgba[..., :3] *= rgba[..., 3:4]
-    else:
-        image[COLOR_NORMALIZED_PROPERTY] = True
     image.pixels.foreach_set(np.flipud(rgba).ravel())
     return image
 
@@ -115,8 +113,6 @@ def test_cropped_material_inherits_full_source_threshold(view, panorama, floatin
     if floating:
         rgb *= 6
     source = color_image(rgb, alpha=.5, floating=floating, space=space)
-    if not floating:
-        del source[COLOR_NORMALIZED_PROPERTY]
     before = image_rgba(source)
     state = (source.colorspace_settings.name, source.alpha_mode)
     with material_color_image(source) as full:

@@ -9,7 +9,6 @@ import numpy as np
 import pytest
 
 from anyimage.common import color_image, image as images
-from anyimage.common.color_space import normalize_color_rgba
 from anyimage.operators.clipboard_image import actions, cache
 from anyimage.operators.clipboard_image import brush as brush_tools
 
@@ -32,48 +31,31 @@ def context(monkeypatch):
     return SimpleNamespace(mode="PAINT_TEXTURE", brush=brush, scene=bpy.context.scene)
 
 
-@pytest.mark.parametrize("kind", ["srgb", "inverse", "hdr", "normalized"])
-def test_brush_color_preserves_hdr_and_normalizes_byte_images(source, context, kind):
-    pixels = images.image_pixels(source)
-    if kind == "hdr":
-        source.use_generated_float = True
-        source.colorspace_settings.name = "Linear Rec.709"
-        pixels.reshape(-1, 4)[:, :3] *= 8
-    elif kind == "inverse":
-        source.colorspace_settings.name = "AgX Base sRGB"
-    elif kind == "normalized":
-        source = color_image.create_normalized_color_image(source)
-    source.pixels.foreach_set(pixels)
-    source.update()
-    source.pack()
-    expected = (
-        normalize_color_rgba(color_image.decode_color_image(source, source.colorspace_settings.name))
-        if kind == "inverse" else images.image_rgba(source)
-    )
-    source_settings = source.colorspace_settings.name, source.alpha_mode
+@pytest.mark.parametrize("factor", [0, .3, 1])
+def test_brush_matches_material_color(source, context, monkeypatch, factor):
+    from anyimage import preferences
+
+    monkeypatch.setattr(preferences, "addon_preferences", lambda: SimpleNamespace(color_compensation=factor))
     before = images.image_pixels(source)
-    texture = brush_tools.set_tool_texture(context, source)
-    bound = texture.image
-    assert (bound == source) == (kind in {"hdr", "normalized"})
-    assert (source.colorspace_settings.name, source.alpha_mode) == source_settings
+    expected = color_image.create_material_color_image(source)
+    bound = brush_tools.set_tool_texture(context, source).image
+    assert bound != source and bound.packed_file
+    assert bound.colorspace_settings.name == ("Linear Rec.709" if factor else "sRGB")
+    assert bound.alpha_mode == "STRAIGHT"
+    np.testing.assert_array_equal(images.image_pixels(bound), images.image_pixels(expected))
     np.testing.assert_array_equal(images.image_pixels(source), before)
-    assert bound.colorspace_settings.name == ("Linear Rec.709" if kind == "hdr" else "sRGB")
-    if kind != "hdr":
-        assert bound.alpha_mode == "PREMUL" and bound.file_format == "PNG"
-        assert bound[images.COLOR_NORMALIZED_PROPERTY]
-    np.testing.assert_allclose(images.image_rgba(bound), expected, atol=1 / 255)
 
 
 @pytest.mark.parametrize("mode", ["SCULPT", "PAINT_TEXTURE", "PAINT_VERTEX"])
-def test_brush_modes_bind_normalized_texture(source, context, mode):
+def test_brush_modes_bind_compensated_texture(source, context, mode):
     context.mode = mode
     texture = brush_tools.set_tool_texture(context, source)
     assert context.brush.texture == context.brush.texture_slot.texture == texture
     assert context.brush.texture_slot.map_mode == "STENCIL"
-    assert texture.image[images.COLOR_NORMALIZED_PROPERTY]
+    assert texture.image.is_float and texture.image.packed_file
 
 
-def test_brush_cache_and_saved_texture_preserve_normalized_content(source, context, tmp_path):
+def test_brush_cache_and_saved_texture_preserve_compensated_content(source, context, tmp_path):
     pixels = images.image_pixels(source)
     source.colorspace_settings.name = "AgX Base sRGB"
     source.pixels.foreach_set(pixels)
@@ -90,12 +72,11 @@ def test_brush_cache_and_saved_texture_preserve_normalized_content(source, conte
     with bpy.data.libraries.load(str(library)) as (_, loaded):
         loaded.textures = [texture.name]
     restored = loaded.textures[0].image
-    assert restored.colorspace_settings.name == "sRGB" and not restored.is_float
-    assert restored[images.COLOR_NORMALIZED_PROPERTY]
+    assert restored.colorspace_settings.name == "Linear Rec.709" and restored.is_float
     np.testing.assert_array_equal(images.image_pixels(restored), before)
 
 @pytest.mark.parametrize("is_float", [False, True])
-def test_brush_failure_rolls_back_normalized_image_and_binding(source, context, is_float):
+def test_brush_failure_rolls_back_compensated_image_and_binding(source, context, is_float):
     pixels = images.image_pixels(source)
     source.use_generated_float = is_float
     source.colorspace_settings.name = "Linear Rec.709" if is_float else "AgX Base sRGB"
@@ -119,7 +100,6 @@ def test_brush_failure_rolls_back_normalized_image_and_binding(source, context, 
     assert bytes(source.packed_file.data) == packed
     assert source.is_float == is_float
     assert source.colorspace_settings.name == ("Linear Rec.709" if is_float else "AgX Base sRGB")
-    assert not source.get(images.COLOR_NORMALIZED_PROPERTY)
     assert brush.texture is None and brush.texture_slot.texture is None
     assert brush.texture_slot.map_mode == "VIEW_PLANE"
     assert (set(bpy.data.images), set(bpy.data.textures)) == resources

@@ -9,7 +9,6 @@ image_content_handlers = []
 
 TEMPORARY_IMAGE_PREVIEW_PROPERTY = "anyimage_temporary_preview"
 CLIPBOARD_HASH_PROPERTY = "anyimage_clipboard_sha256"
-COLOR_NORMALIZED_PROPERTY = "anyimage_color_normalized"
 
 IMAGE_NAME_SUFFIXES = (
     ".jpeg",
@@ -134,12 +133,10 @@ class ImageFormat:
     color_space: str
     alpha_mode: str
     is_float: bool
-    normalized: bool
 
     @classmethod
     def capture(cls, image):
-        return cls(image.colorspace_settings.name, image.alpha_mode, image.is_float,
-                   bool(image.get(COLOR_NORMALIZED_PROPERTY)))
+        return cls(image.colorspace_settings.name, image.alpha_mode, image.is_float)
 
 
 def byte_pixels(rgba):
@@ -165,8 +162,6 @@ def load_image_edit_result(path, source):
         image.colorspace_settings.name = source.colorspace_settings.name
         image.alpha_mode = source.alpha_mode
         image.use_view_as_render = source.use_view_as_render
-        if source.get(COLOR_NORMALIZED_PROPERTY):
-            image[COLOR_NORMALIZED_PROPERTY] = True
         return image
     except Exception:
         bpy.data.images.remove(image)
@@ -192,8 +187,6 @@ def create_image_edit_result(source_image, pixels, output_size):
         image.colorspace_settings.name = fmt.color_space
         image.alpha_mode = fmt.alpha_mode
         image.use_view_as_render = source_image.use_view_as_render
-        if fmt.normalized:
-            image[COLOR_NORMALIZED_PROPERTY] = True
         image.pixels.foreach_set(pixels)
         image.update()
     except Exception:
@@ -252,7 +245,6 @@ def image_content_signature(image, pixels=None):
     return (
         tuple(image.size), image.source, image.is_float,
         image.colorspace_settings.name, image.alpha_mode,
-        bool(image.get(COLOR_NORMALIZED_PROPERTY)),
         pixel_digest(image_pixels(image) if pixels is None else pixels),
     )
 
@@ -281,7 +273,6 @@ def image_content_state(image):
                          "use_generated_float")
         },
         "generated_color": tuple(image.generated_color),
-        "color_normalized": bool(image.get(COLOR_NORMALIZED_PROPERTY)),
     }
 
 
@@ -299,10 +290,6 @@ def restore_image_content(image, state):
     image.colorspace_settings.name = state["colorspace"]
     image.alpha_mode = state["alpha_mode"]
     image.file_format = state["file_format"]
-    if state["color_normalized"]:
-        image[COLOR_NORMALIZED_PROPERTY] = True
-    elif COLOR_NORMALIZED_PROPERTY in image:
-        del image[COLOR_NORMALIZED_PROPERTY]
     if state["packed"] is not None:
         data = state["packed"]
         image.source = "FILE"

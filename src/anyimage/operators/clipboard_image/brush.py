@@ -5,8 +5,7 @@ from tempfile import TemporaryDirectory
 
 import bpy
 
-from ...common.color_image import create_normalized_color_image
-from ...common.image import COLOR_NORMALIZED_PROPERTY
+from ...common.color_image import create_material_color_image
 
 CLIPBOARD_TEXTURE_PROPERTY = "anyimage_clipboard_texture"
 DEFAULT_STENCIL_SIZE = 256.0
@@ -28,20 +27,16 @@ def set_tool_texture(context, image):
         raise RuntimeError("The active tool does not provide an editable brush")
     brush = _ensure_editable_brush(context, brush)
 
-    normalized = None
+    brush_image = None
     previous = (
         brush.texture, brush.texture_slot.texture,
         brush.texture_slot.map_mode, tuple(brush.stencil_dimension),
     )
     texture, is_new = None, False
     try:
-        already_normalized = (
-            image.get(COLOR_NORMALIZED_PROPERTY) and image.colorspace_settings.name == "sRGB"
-            and image.alpha_mode == "PREMUL" and image.file_format == "PNG"
-        )
-        if not image.is_float and not already_normalized:
-            normalized = create_normalized_color_image(image)
-            image = normalized
+        if not image.is_float:
+            brush_image = create_material_color_image(image)
+            image = brush_image
         if not image.packed_file:
             image.pack()
         texture, is_new = _find_or_create_image_texture(image)
@@ -63,8 +58,8 @@ def set_tool_texture(context, image):
         ) = previous
         if is_new:
             bpy.data.textures.remove(texture)
-        if normalized is not None:
-            bpy.data.images.remove(normalized)
+        if brush_image is not None:
+            bpy.data.images.remove(brush_image)
         raise RuntimeError(
             f"The active brush could not use the image texture: {error}"
         ) from error

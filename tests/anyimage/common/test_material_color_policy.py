@@ -137,3 +137,27 @@ def test_material_configures_the_image_selected_by_its_caller(color_data, with_n
         assert image.colorspace_settings.name == space
         assert image.alpha_mode == alpha
         np.testing.assert_array_equal(images.image_pixels(image), pixels)
+
+
+def test_aces_inverse_keeps_near_white_color_and_highlight_luminance(monkeypatch):
+    from anyimage import preferences
+    from anyimage.common.color_space import srgb_to_linear_rgb
+
+    # Blender 5.2 inverse samples for a one-code magenta tint and a warm highlight.
+    rgba = np.array([[[255, 254, 255, 128], [255, 250, 244, 255], [220, 219, 220, 0]]], np.float32) / 255
+    inverse = rgba.copy()
+    inverse[0, :, :3] = [[139.336, 34.672, 157.976], [37.392, 18.626, 4.562], [2.822, 2.658, 2.825]]
+    monkeypatch.setattr(color_images, "_decode_rgba", lambda *args, **kwargs: inverse.copy())
+    monkeypatch.setattr(preferences, "addon_preferences", lambda: SimpleNamespace(color_compensation=1))
+    scene = SimpleNamespace(view_settings=SimpleNamespace(view_transform="ACES 2.0"))
+    result = color_images.compensated_rgba(rgba, scene)
+    luma = np.array([.2126, .7152, .0722])
+    np.testing.assert_allclose(result[..., :3] @ luma, inverse[..., :3] @ luma, rtol=1e-6)
+    np.testing.assert_array_equal(result[..., 3], rgba[..., 3])
+    np.testing.assert_array_equal(result[0, 2], inverse[0, 2])
+    white, warm = result[0, :2, :3]
+    source = srgb_to_linear_rgb(rgba[0, 0, :3])
+    np.testing.assert_allclose(white / white.max(), source / source.max(), atol=1e-6)
+    assert warm[0] > warm[1] > warm[2] and np.ptp(warm) < np.ptp(inverse[0, 1, :3])
+    scene.view_settings.view_transform = "AgX"
+    np.testing.assert_array_equal(color_images.compensated_rgba(rgba, scene), inverse)

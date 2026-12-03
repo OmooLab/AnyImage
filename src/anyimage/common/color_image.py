@@ -45,9 +45,30 @@ def compensated_rgba(rgba, scene):
     linear = _decode_rgba(rgba, space, False, allow_missing=True)
     if linear is None:
         return None
+    source_rgb = srgb_to_linear_rgb(rgba[..., :3])
+    if space == "ACES 2.0 sRGB":
+        _restore_aces_highlight_color(linear[..., :3], source_rgb, rgba[..., :3])
     linear[..., :3] *= factor
-    linear[..., :3] += (1 - factor) * srgb_to_linear_rgb(rgba[..., :3])
+    linear[..., :3] += (1 - factor) * source_rgb
     return linear
+
+
+def _restore_aces_highlight_color(inverse, source, encoded):
+    """Blend near-white highlights toward source chromaticity at the inverse luminance."""
+    import numpy as np
+
+    # Require all three sRGB channels to approach white so saturated lights keep their color.
+    minimum = encoded.min(axis=-1)
+    mask = minimum > 220 / 255
+    if not mask.any():
+        return
+    weight = np.clip((minimum[mask] * 255 - 220) / 30, 0, 1)
+    weight = weight * weight * (3 - 2 * weight)
+    luma = np.array([.2126, .7152, .0722], dtype=np.float32)
+    original = source[mask]
+    highlight = inverse[mask]
+    gain = (highlight @ luma) / (original @ luma)
+    inverse[mask] = highlight + weight[:, None] * (original * gain[:, None] - highlight)
 
 
 def decode_color_image(image, color_space, rgba=None):

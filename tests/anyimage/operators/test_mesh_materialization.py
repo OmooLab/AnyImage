@@ -978,8 +978,8 @@ def test_bake_normalizes_inverse_color(cutout):
     rgba[..., 0] = np.linspace(.1, .9, 64)
     rgba[..., 1:3] = (.4, .6)
     image.pixels.foreach_set(rgba.ravel())
-    color_images.configure_material_color_image(image, bpy.context.scene)
-    assert image.colorspace_settings.name == "AgX Base sRGB"
+    image.colorspace_settings.name = "AgX Base sRGB"
+    image.pixels.foreach_set(rgba.ravel())
     expected = normalize_color_rgba(color_images.decode_color_image(image, "AgX Base sRGB"))
     layer.inputs["Color Texture"].links[0].from_node.image = image
     cutout.data = materialize_mesh_and_textures(bpy.context, cutout, mesh_bake_modifiers(cutout))

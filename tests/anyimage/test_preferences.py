@@ -44,10 +44,11 @@ class PreferencesTest(BlenderTestCase):
     def test_base_preferences_draw_only_tool_settings(self):
         preferences = self.anyimage.preferences.PreferencesLite()
         self.assertTrue(preferences.__annotations__["auto_material_preview"]["default"])
+        self.assertEqual(preferences.__annotations__["color_compensation"]["default"], 0.3)
         preferences.layout = RecordingLayout([])
         preferences.draw(None)
         self.assertEqual(preferences.layout.properties, [
-            "auto_material_preview", "max_frame_resolution", "min_cutout_relative_edge_length",
+            "auto_material_preview", "color_compensation", "max_frame_resolution", "min_cutout_relative_edge_length",
             "cutout_boundary_padding", "balloon_profile_algorithm",
         ])
 

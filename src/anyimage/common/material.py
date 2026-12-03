@@ -2,7 +2,7 @@
 
 import bpy
 
-from .image import image_base_name
+from .image import image_base_name, image_rgba
 from . import color_image as color_images
 from .node import load_node_group
 
@@ -24,11 +24,8 @@ def create_image_material(
     highlight_threshold=None,
     material_name=None,
 ):
-    material_image = color_images.configure_material_color_image(
-        color_image, scene,
-    )
-    if material_image.source == "GENERATED" or material_image.is_dirty:
-        material_image.pack()
+    if color_image.source == "GENERATED" or color_image.is_dirty:
+        color_image.pack()
     material = bpy.data.materials.new(material_name or image_base_name(source_image))
     try:
         material.use_nodes = True
@@ -39,7 +36,7 @@ def create_image_material(
         color_texture = nodes.new("ShaderNodeTexImage")
         output = nodes.new("ShaderNodeOutputMaterial")
 
-        color_texture.image = material_image
+        color_texture.image = color_image
         color_texture.interpolation = "Linear"
         color_texture.extension = texture_extension
         color_texture.location = (-700.0, 300.0)
@@ -50,10 +47,12 @@ def create_image_material(
         material_inputs.width = material_inputs.node_tree.default_group_node_width
         material_inputs.location = (-300.0, 300.0)
         if highlight_threshold is None:
-            highlight_threshold = color_images.estimate_highlight_threshold(
-                material_image if color_is_full_source else source_image,
-                material_image=material_image, panorama=panorama,
-            )
+            if color_is_full_source:
+                highlight_threshold = color_images.estimate_highlight_threshold(color_image, panorama=panorama)
+            else:
+                highlight_threshold = color_images.material_highlight_threshold(
+                    source_image, image_rgba(source_image), scene or bpy.context.scene, panorama=panorama,
+                )
         material_inputs.inputs["Highlight Threshold"].default_value = highlight_threshold
         if normal_space not in {"TANGENT", "OBJECT"}:
             raise ValueError(f"Unsupported normal space: {normal_space}")

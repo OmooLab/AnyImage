@@ -110,8 +110,8 @@ def test_shared_conversion_images_use_blender_duplicate_suffix():
     assert first is not image
     assert second is not image
     assert first is not second
-    assert first.name == "Poster_color.png"
-    assert second.name == "Poster_color.png.001"
+    assert first.name == "Poster_color.exr"
+    assert second.name == "Poster_color.exr.001"
 
 
 @pytest.mark.parametrize("has_normal", [False, True])

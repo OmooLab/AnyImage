@@ -113,9 +113,10 @@ def artifacts(tmp_path, source):
 
 
 @pytest.mark.parametrize("view_transform", ["AgX", "Standard"])
-def test_world_and_panorama_interpret_the_same_srgb_image(source, artifacts, view_transform):
+def test_world_and_panorama_interpret_the_same_srgb_image(source, request, view_transform):
     scene = bpy.context.scene
     scene.view_settings.view_transform = view_transform
+    artifacts = request.getfixturevalue("artifacts")
     assert source.data.colorspace_settings.name == "sRGB"
     world_source = source.copy()
     bpy.context.collection.objects.link(world_source)
@@ -189,7 +190,7 @@ def test_result_replaces_source_with_zero_rotation_and_object_normal_material(so
     assert background.node_tree.name == "O Background"
     assert background.inputs["Light"].links[0].from_node == environment
     assert background.inputs["Color"].links[0].from_node == environment
-    assert color.colorspace_settings.name == "AgX Base sRGB"
+    assert color.colorspace_settings.name == "Linear Rec.709"
     assert color.alpha_mode == "STRAIGHT"
     normal = layer.inputs["Normal Texture"].links[0].from_node.image
     assert normal.colorspace_settings.is_data and normal.packed_file
@@ -199,7 +200,7 @@ def test_result_replaces_source_with_zero_rotation_and_object_normal_material(so
     assert shader.inputs["Emission Color"].links[0].from_socket == layer.outputs["Emission"]
     assert bpy.context.view_layer.objects.active == obj
     assert normal.name.endswith("_normal.png")
-    assert all(image.packed_file for image in bpy.data.images if image.name.endswith(("_color.png", "_depth.exr")))
+    assert all(image.packed_file for image in bpy.data.images if image.name.endswith(("_color.exr", "_depth.exr")))
     graph = bpy.context.evaluated_depsgraph_get()
     mesh = obj.evaluated_get(graph).to_mesh()
     try:

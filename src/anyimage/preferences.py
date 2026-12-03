@@ -56,6 +56,15 @@ def configured_max_frame_resolution(context=None):
 class PreferencesLite(bpy.types.AddonPreferences):
     bl_idname = ADDON_PACKAGE
 
+    color_compensation: bpy.props.FloatProperty(
+        name="Color Compensation",
+        description="Blend from sRGB to full inverse view transform when creating color textures",
+        default=0.3,
+        min=0.0,
+        max=1.0,
+        subtype="FACTOR",
+    )
+
     auto_material_preview: bpy.props.BoolProperty(
         name="Automatic Material Preview",
         description="Preview materials after Cutout, Plane, Depth Plane or Relief conversion, and use the scene World for World or Panorama",
@@ -109,6 +118,7 @@ class PreferencesLite(bpy.types.AddonPreferences):
         layout = self.layout
         tools = self._draw_box(layout, "Tools")
         tools.prop(self, "auto_material_preview")
+        tools.prop(self, "color_compensation", slider=True)
         tools.separator(type="LINE")
         tools.label(text="Frame Images", text_ctxt="AnyImage")
         tools.prop(self, "max_frame_resolution")

@@ -18,6 +18,8 @@ COMMON = {
     'Error': '错误',
     'Unavailable': '不可用',
     'Tools': '工具',
+    'Color Compensation': '颜色补偿',
+    'Blend from sRGB to full inverse view transform when creating color textures': '创建颜色贴图时，从 sRGB 混合到完全逆向视图变换',
     'Automatic Material Preview': '自动材质预览',
     'Preview materials after Cutout, Plane, Depth Plane or Relief conversion, and use the scene World for World or Panorama': '抠图或转换为平面、深度平面、浮雕后预览材质，转换为世界环境或全景后使用场景世界环境',
     'Gesture': '手势',

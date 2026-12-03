@@ -2,7 +2,7 @@
 
 import bpy
 
-from ..common.color_image import configure_material_color_image, material_color_image
+from ..common.color_image import material_color_image
 from ..common.image import is_image_empty, is_static_image
 from ..common.panorama import create_panorama_world, panorama_crop_bounds, report_panorama_crop
 from ..common.viewport import apply_material_preview
@@ -25,7 +25,6 @@ class ConvertToWorld(bpy.types.Operator):
             bounds = panorama_crop_bounds(*source.data.size)
             report_panorama_crop(self, source.data.size, bounds)
             with material_color_image(source.data, bounds=bounds) as color:
-                configure_material_color_image(color, context.scene)
                 previous_world = context.scene.world
                 world = create_panorama_world(source.data, color)
                 try:

@@ -15,6 +15,7 @@ from anyimage.server.media.input import load_ai_input
 @pytest.fixture
 def source():
     bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.context.scene.view_settings.view_transform = "Standard"
     source = bpy.data.images.new("Source.png", width=4, height=2, alpha=True)
     values = np.arange(32, dtype=np.float32).reshape(2, 4, 4) / 32
     values[0, 0, 3] = 0

@@ -390,6 +390,7 @@ def test_boundary_padding_preserves_independent_blender_image_interpretation(flo
     source = bpy.data.images.new(
         "Padding Source", width=9, height=9, alpha=True, float_buffer=float_buffer
     )
+    bpy.context.scene.view_settings.view_transform = "Standard"
     source.alpha_mode = "CHANNEL_PACKED"
     values = np.zeros((9, 9, 4), dtype=np.float32)
     values[2:7, 2:7] = (4.0 if float_buffer else 0.25, 0.5, 0.75, 0.6)
@@ -410,7 +411,7 @@ def test_boundary_padding_preserves_independent_blender_image_interpretation(flo
             bpy.data.images.remove(restored_image)
         np.testing.assert_array_equal(image_data.image_rgba(source), original)
         assert padded.file_format == ("OPEN_EXR" if float_buffer else "PNG")
-        assert padded.alpha_mode == "CHANNEL_PACKED" and padded.packed_file
+        assert padded.alpha_mode == ("CHANNEL_PACKED" if float_buffer else "STRAIGHT") and padded.packed_file
     finally:
         bpy.data.images.remove(padded)
         bpy.data.images.remove(source)
@@ -497,11 +498,11 @@ def test_local_cutout_builds_from_blender_image_pixels_without_a_job():
     copied = np.empty(36 * 64 * 4, dtype=np.float32)
     color_texture.image.pixels.foreach_get(copied)
     copied = copied.reshape((36, 64, 4))
-    assert np.allclose(copied[:, :, :3], 1.0)
+    assert np.all(copied[:, :, :3] > 1.0)
     left, top, right, bottom = selection_mask.bounds
     assert np.allclose(
         copied[:, :, 3],
-        np.flipud(rgba[top:bottom, left:right, 3]),
+        np.flipud(rgba[top:bottom, left:right, 3]).astype(np.float16),
     )
 
 

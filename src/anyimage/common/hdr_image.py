@@ -6,14 +6,14 @@ import numpy as np
 from .image import image_rgba
 
 
-def save_image_exr(image, path, color_space):
-    """Write a 32-bit RGBA EXR in the requested color space."""
+def save_image_exr(image, path, color_space, *, depth="32"):
+    """Write an RGBA EXR in the requested color space."""
     scene = bpy.data.scenes.new("Any Image EXR Export")
     try:
         settings = scene.render.image_settings
         settings.file_format = "OPEN_EXR"
         settings.color_mode = "RGBA"
-        settings.color_depth = "32"
+        settings.color_depth = depth
         settings.exr_codec = "ZIP"
         settings.color_management = "OVERRIDE"
         settings.linear_colorspace_settings.name = color_space
@@ -22,8 +22,8 @@ def save_image_exr(image, path, color_space):
         bpy.data.scenes.remove(scene)
 
 
-def save_hdr_image(rgba, path):
-    """Save associated scene-linear RGBA as ZIP-compressed 32-bit EXR."""
+def save_hdr_image(rgba, path, *, depth="32"):
+    """Save associated scene-linear RGBA as ZIP-compressed EXR."""
     height, width = rgba.shape[:2]
     image = bpy.data.images.new("Any Image HDR Result", width=width, height=height,
                                 alpha=True, float_buffer=True)
@@ -31,7 +31,7 @@ def save_hdr_image(rgba, path):
         image.alpha_mode = "PREMUL"
         image.colorspace_settings.name = "Linear Rec.709"
         image.pixels.foreach_set(np.flipud(rgba).ravel())
-        save_image_exr(image, path, "Linear Rec.709")
+        save_image_exr(image, path, "Linear Rec.709", depth=depth)
     finally:
         bpy.data.images.remove(image)
 

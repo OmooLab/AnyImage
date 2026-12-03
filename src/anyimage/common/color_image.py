@@ -12,7 +12,6 @@ from .image import (
     image_base_name,
     image_rgba,
     is_animated_image,
-    image_pixels,
 )
 
 
@@ -25,11 +24,6 @@ VIEW_TRANSFORM_COLOR_SPACES = (
 )
 
 
-def color_alpha_mode(color_space):
-    """Pair inverse view color spaces with straight alpha."""
-    return "STRAIGHT" if color_space in dict(VIEW_TRANSFORM_COLOR_SPACES).values() else "PREMUL"
-
-
 def material_color_space_name(scene):
     view_settings = getattr(scene, "view_settings", None)
     view_transform = getattr(view_settings, "view_transform", "")
@@ -40,46 +34,21 @@ def material_color_space_name(scene):
     return "sRGB"
 
 
-def configure_material_color_image(image, scene=None):
-    """Preserve HDR and interpret byte colors through the inverse view transform."""
-    if getattr(image, "is_float", False):
-        return image
-    if scene is None:
-        scene = getattr(bpy.context, "scene", None)
-    preferred = material_color_space_name(scene)
-    pixels = (
-        image_pixels(image)
-        if getattr(image, "source", None) == "GENERATED"
-        or getattr(image, "is_dirty", False)
-        else None
-    )
-    settings = image.colorspace_settings
-    original_space = settings.name
-    original_alpha = image.alpha_mode
-    try:
-        for color_space in dict.fromkeys((preferred, "sRGB")):
-            try:
-                settings.name = color_space
-            except (TypeError, ValueError):
-                continue
-            if settings.name == color_space:
-                break
-        else:
-            raise RuntimeError("Unable to configure the material color space")
-        image.alpha_mode = color_alpha_mode(settings.name)
-        if pixels is not None:
-            image.pixels.foreach_set(pixels)
-            image.update()
-        if COLOR_NORMALIZED_PROPERTY in image:
-            del image[COLOR_NORMALIZED_PROPERTY]
-    except Exception:
-        settings.name = original_space
-        image.alpha_mode = original_alpha
-        if pixels is not None:
-            image.pixels.foreach_set(pixels)
-            image.update()
-        raise
-    return image
+def compensated_rgba(rgba, scene):
+    """Return straight scene-linear colors, or None for plain sRGB."""
+    from ..preferences import addon_preferences
+    from .color_space import srgb_to_linear_rgb
+
+    factor = getattr(addon_preferences(), "color_compensation", 0.3)
+    space = material_color_space_name(scene)
+    if not factor or space == "sRGB":
+        return None
+    linear = _decode_rgba(rgba, space, False, allow_missing=True)
+    if linear is None:
+        return None
+    linear[..., :3] *= factor
+    linear[..., :3] += (1 - factor) * srgb_to_linear_rgb(rgba[..., :3])
+    return linear
 
 
 def create_normalized_color_image(image, rgba=None):
@@ -109,18 +78,27 @@ def create_normalized_color_image(image, rgba=None):
 
 
 def decode_color_image(image, color_space, rgba=None):
-    """Evaluate RGB through Blender color management, preserving business alpha."""
-    import numpy as np
-
+    """Evaluate RGB through Blender color management, preserving alpha."""
     if rgba is None:
         rgba = image_rgba(image)
+    return _decode_rgba(rgba, color_space, image.is_float)
+
+
+def _decode_rgba(rgba, color_space, is_float, *, allow_missing=False):
+    import numpy as np
+
     if not np.isfinite(rgba).all():
         raise ValueError("Color normalization requires finite RGBA values")
     height, width = rgba.shape[:2]
-    reader = bpy.data.images.new("Color Decode", width=width, height=height, alpha=True, float_buffer=image.is_float)
+    reader = bpy.data.images.new("Color Decode", width=width, height=height, alpha=True, float_buffer=is_float)
     scene = decoded = None
     try:
-        reader.colorspace_settings.name = color_space
+        try:
+            reader.colorspace_settings.name = color_space
+        except (TypeError, ValueError):
+            if allow_missing:
+                return None
+            raise
         reader.alpha_mode = "STRAIGHT"
         opaque = rgba.copy()
         opaque[..., 3] = 1
@@ -182,14 +160,15 @@ def _luminance_split(values, percentile, *, logarithmic=False):
     return max(float(2 ** split if logarithmic else split), 0.0001)
 
 
-def estimate_highlight_threshold(image, *, panorama=False, material_image=None, rgba=None, material_space=None, alpha_mode=None):
+def estimate_highlight_threshold(image, *, panorama=False, rgba=None, material_space=None, alpha_mode=None):
     """Estimate highlight onset from full RGB and spatial brightness contrast."""
+    rgba = linear_color_rgba(image, rgba, material_space=material_space, alpha_mode=alpha_mode)
+    return _highlight_threshold(rgba, panorama)
+
+
+def _highlight_threshold(rgba, panorama):
     import numpy as np
 
-    if material_image is not None and material_image != image:
-        material_space = material_image.colorspace_settings.name
-        alpha_mode = material_image.alpha_mode
-    rgba = linear_color_rgba(image, rgba, material_space=material_space, alpha_mode=alpha_mode)
     if not (rgba[..., 3] > 0.1).any() or not np.isfinite(rgba).all():
         return 1.0
     # Transparent pixels retain the original surroundings; alpha is not a weight.
@@ -284,24 +263,27 @@ def create_material_color_image(source, bounds=None, rgba=None):
 
 def material_highlight_threshold(source, rgba, scene, *, panorama=False):
     """Evaluate the full source using the material crop's color interpretation."""
-    if source.is_float:
-        space = "Linear Rec.709"
-        alpha = "PREMUL" if source.alpha_mode == "STRAIGHT" else source.alpha_mode
-    else:
-        space = material_color_space_name(scene)
-        alpha = color_alpha_mode(space)
-    return estimate_highlight_threshold(source, rgba=rgba, material_space=space, alpha_mode=alpha, panorama=panorama)
+    if not source.is_float:
+        linear = compensated_rgba(rgba, scene)
+        if linear is not None:
+            return _highlight_threshold(linear, panorama)
+    space = "Linear Rec.709" if source.is_float else "sRGB"
+    return estimate_highlight_threshold(source, rgba=rgba, material_space=space, panorama=panorama)
 
 
 def write_material_color(directory, fmt, rgba):
     from .hdr_image import save_hdr_image
 
+    path = directory / "color.exr"
     if fmt.is_float:
-        path = directory / "color.exr"
         save_hdr_image(rgba, path)
-    else:
+        return path
+    linear = compensated_rgba(rgba, bpy.context.scene)
+    if linear is None:
         path = directory / "color.png"
         save_color_png(rgba, path)
+    else:
+        save_hdr_image(linear, path, depth="16")
     return path
 
 
@@ -309,10 +291,11 @@ def load_material_color(path, name, fmt):
     image = bpy.data.images.load(str(path), check_existing=False)
     try:
         image.name = f"{name}_color{path.suffix}"
-        image.colorspace_settings.name = "Linear Rec.709" if fmt.is_float else fmt.color_space
-        image.alpha_mode = "PREMUL" if fmt.is_float and fmt.alpha_mode == "STRAIGHT" else fmt.alpha_mode
-        if fmt.normalized:
-            image[COLOR_NORMALIZED_PROPERTY] = True
+        image.colorspace_settings.name = "Linear Rec.709" if image.is_float else "sRGB"
+        if fmt.is_float:
+            image.alpha_mode = "PREMUL" if fmt.alpha_mode == "STRAIGHT" else fmt.alpha_mode
+        else:
+            image.alpha_mode = "STRAIGHT"
         image.pack()
         return image
     except Exception:

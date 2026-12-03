@@ -24,59 +24,44 @@ def color_data():
         bpy.data.images.remove(item, do_unlink=True)
 
 
-def view_scene(view):
-    return SimpleNamespace(view_settings=SimpleNamespace(view_transform=view))
-
-
 def color_texture(result):
     return next(node.image for node in result.node_tree.nodes if node.type == "TEX_IMAGE")
 
 
-@pytest.mark.parametrize("view,space", [
-    *color_images.VIEW_TRANSFORM_COLOR_SPACES,
-    ("Standard", "sRGB"),
-    ("Unknown", "sRGB"),
-])
-def test_color_space_and_alpha_follow_business(color_data, view, space):
-    image = bpy.data.images.new("Material policy", width=2, height=1, alpha=True)
-    expected = np.array([0.2, 0.4, 0.8, 0.25, 0.6, 0.3, 0.1, 0], dtype=np.float32)
-    image.pixels.foreach_set(expected)
-    # The installed bpy may not include newer view transforms such as ACES 2.0.
-    try:
-        image.colorspace_settings.name = space
-    except TypeError:
-        space = "sRGB"
-    image.colorspace_settings.name = "sRGB"
-    image.pixels.foreach_set(expected)
-    result = color_images.configure_material_color_image(image, view_scene(view))
-    assert result.colorspace_settings.name == space
-    assert result.alpha_mode == ("PREMUL" if space == "sRGB" else "STRAIGHT")
-    assert not result.get(images.COLOR_NORMALIZED_PROPERTY)
-    np.testing.assert_allclose(images.image_pixels(result), expected, atol=1 / 255)
+@pytest.mark.parametrize("factor", [0, 0.3, 1])
+def test_color_compensation(color_data, monkeypatch, factor):
+    from anyimage import preferences
+    from anyimage.common.color_space import srgb_to_linear_rgb
 
-
-def test_linear_hdr_is_unchanged(color_data):
-    image = bpy.data.images.new("Linear HDR", width=2, height=1, alpha=True, float_buffer=True)
-    image.colorspace_settings.name = "Linear Rec.709"
-    image.alpha_mode = "PREMUL"
-    pixels = np.array([8, 2, .5, .25, 12, 3, 1, 0], np.float32)
-    image.pixels.foreach_set(pixels)
-    result = color_images.configure_material_color_image(image, view_scene("AgX"))
-    assert result == image and result.is_float
+    monkeypatch.setattr(preferences, "addon_preferences", lambda: SimpleNamespace(color_compensation=factor))
+    bpy.context.scene.view_settings.view_transform = "AgX"
+    source = bpy.data.images.new("Source", width=2, height=1, alpha=True)
+    source.pixels.foreach_set([1, .4, .8, .5, .6, .3, .1, 0])
+    source[images.COLOR_NORMALIZED_PROPERTY] = True
+    rgba = images.image_rgba(source)
+    result = color_images.create_material_color_image(source)
+    np.testing.assert_array_equal(images.image_rgba(source), rgba)
+    assert result.packed_file and not result.get(images.COLOR_NORMALIZED_PROPERTY)
+    if not factor:
+        assert result.colorspace_settings.name == "sRGB" and result.file_format == "PNG"
+        np.testing.assert_array_equal(images.image_rgba(result), rgba)
+        return
     assert result.colorspace_settings.name == "Linear Rec.709"
-    assert result.alpha_mode == "PREMUL"
-    np.testing.assert_array_equal(images.image_pixels(result), pixels)
-
-
-def test_material_reverses_previously_normalized_srgb(color_data):
-    image = bpy.data.images.new("Normalized source", width=1, height=1, alpha=True)
-    image.pixels.foreach_set([.8, .6, .2, .5])
-    image[images.COLOR_NORMALIZED_PROPERTY] = True
-    before = images.image_pixels(image)
-    color_images.configure_material_color_image(image, view_scene("AgX"))
-    assert image.colorspace_settings.name == "AgX Base sRGB"
-    assert not image.get(images.COLOR_NORMALIZED_PROPERTY)
-    np.testing.assert_array_equal(images.image_pixels(image), before)
+    assert result.alpha_mode == "STRAIGHT" and result.file_format == "OPEN_EXR"
+    header = bytes(result.packed_file.data)
+    # The first EXR channel is A, followed by the 32-bit HALF type code (1).
+    channels = header.index(b"chlist\0") + 11
+    assert header[channels:channels + 6] == b"A\0\x01\0\0\0"
+    reverse = color_images.decode_color_image(source, "AgX Base sRGB")
+    expected = (1 - factor) * srgb_to_linear_rgb(rgba[..., :3]) + factor * reverse[..., :3]
+    actual = color_images.linear_color_rgba(result)
+    assert actual[0, 0, 0] > 1
+    np.testing.assert_allclose(actual[0, 0, :3], expected[0, 0], rtol=.002)
+    # Blender associates straight alpha in memory, including fully transparent pixels.
+    raw = result.copy()
+    raw.alpha_mode = "CHANNEL_PACKED"
+    np.testing.assert_allclose(images.image_rgba(raw)[..., :3], expected, rtol=.002)
+    np.testing.assert_allclose(actual[..., 3], rgba[..., 3], atol=.0005)
 
 
 @pytest.mark.parametrize("kind", ["byte", "file", "packed", "dirty", "float"])
@@ -99,14 +84,9 @@ def test_material_pixels_survive_pack_and_library_reload(color_data, tmp_path, k
     owner = bpy.data.objects.new("Color source owner", None)
     owner.empty_display_type = "IMAGE"
     owner.data = source
-    result = color_images.configure_material_color_image(source, view_scene("AgX"))
-    assert result == source
-    np.testing.assert_allclose(images.image_pixels(result), before, atol=1 / 255)
+    result = color_images.create_material_color_image(source)
+    np.testing.assert_array_equal(images.image_pixels(source), before)
     expected = images.image_pixels(result)
-    color_images.configure_material_color_image(result, view_scene("AgX"))
-    np.testing.assert_array_equal(images.image_pixels(result), expected)
-    if result.packed_file is None or result.is_dirty:
-        result.pack()
     selected = (result.colorspace_settings.name, result.alpha_mode)
     path = tmp_path / "material.blend"
     bpy.data.libraries.write(str(path), {result})
@@ -128,7 +108,8 @@ def test_material_configures_the_image_selected_by_its_caller(color_data, with_n
     owner.empty_display_type = "IMAGE"
     owner.data = source
     before = images.image_pixels(source)
-    scene = view_scene("AgX")
+    scene = bpy.context.scene
+    scene.view_settings.view_transform = "AgX"
     data_textures = {}
     if with_normal:
         image = bpy.data.images.new("Normal", width=2, height=2, float_buffer=True)
@@ -141,7 +122,7 @@ def test_material_configures_the_image_selected_by_its_caller(color_data, with_n
     color = color_images.create_material_color_image(source, (0, 0, 2, 2), images.image_rgba(source))
     first = material.create_image_material(source, color, scene=scene, **data_textures)
     original_color = color_texture(first)
-    assert original_color.colorspace_settings.name == "AgX Base sRGB"
+    assert original_color.colorspace_settings.name == "Linear Rec.709"
     assert original_color.alpha_mode == "STRAIGHT"
     before_repeat = images.image_pixels(original_color)
     second = material.create_image_material(source, original_color, scene=scene)
@@ -153,7 +134,6 @@ def test_material_configures_the_image_selected_by_its_caller(color_data, with_n
     assert source.alpha_mode == "STRAIGHT"
     np.testing.assert_allclose(images.image_pixels(source), before, atol=1 / 255)
     assert not new_color.get(images.COLOR_NORMALIZED_PROPERTY)
-    np.testing.assert_allclose(images.image_pixels(new_color), before, atol=1 / 255)
     for key, image in data_textures.items():
         space, alpha, pixels = data_states[key]
         assert image.colorspace_settings.name == space

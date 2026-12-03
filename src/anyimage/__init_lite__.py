@@ -17,8 +17,9 @@ from .operators.frame_tool import FrameImages
 from .operators.mask_tool import EditImageAlpha
 from .operators.rectify_tool import RectifyImagePerspective
 
-from .menus import ImageMenuLite, ObjectMenuLite, TextureNodeMenuLite
-from .panels import ColorMatchPanel
+from .menus import ImageMenuLite, ObjectMenuLite, TextureNodeMenuLite, SeamlessGroupMenu
+from .operators.seamless import OBJECT_TYPES, CreateSeamlessGroup, SetSeamlessGroup
+from .panels import ColorMatchPanel, SeamlessGroupsPanel, redraw_seamless_groups, subscribe_seamless_names
 from .common.image import is_image_empty
 from .common.image_target import is_image_object, active_texture_node, object_image_texture
 from .tools import CutoutTool, FrameTool, MaskTool, RectifyTool
@@ -52,6 +53,8 @@ CLASSES = (
     SettingsLite,
 
     # Operators
+    CreateSeamlessGroup,
+    SetSeamlessGroup,
     PasteClipboardImage,
     BakeMesh,
     SetColorReference,
@@ -65,12 +68,14 @@ CLASSES = (
     RectifyImagePerspective,
 
     # Menus
+    SeamlessGroupMenu,
     ImageMenuLite,
     ObjectMenuLite,
     TextureNodeMenuLite,
 
     # Panels
     ColorMatchPanel,
+    SeamlessGroupsPanel,
 )
 
 TOOLS = (
@@ -94,6 +99,8 @@ def draw_image_object_context_menu(self, context):
         self.layout.menu(ObjectMenuLite.bl_idname)
     elif object_image_texture(obj) is not None:
         self.layout.menu(TextureNodeMenuLite.bl_idname)
+    elif getattr(obj, "type", None) in OBJECT_TYPES:
+        self.layout.menu(ObjectMenuLite.bl_idname)
     else:
         return
     self.layout.separator()
@@ -124,9 +131,15 @@ def register():
         menu.prepend(draw)
     keymaps.register()
     register_color_references()
+    subscribe_seamless_names()
+    bpy.app.handlers.load_post.append(subscribe_seamless_names)
+    bpy.app.handlers.depsgraph_update_post.append(redraw_seamless_groups)
 
 
 def unregister():
+    bpy.app.handlers.depsgraph_update_post.remove(redraw_seamless_groups)
+    bpy.app.handlers.load_post.remove(subscribe_seamless_names)
+    bpy.msgbus.clear_by_owner(redraw_seamless_groups)
     unregister_color_references()
     keymaps.unregister()
     for menu, draw in reversed(MENUS):

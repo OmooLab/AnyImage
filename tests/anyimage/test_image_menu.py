@@ -17,9 +17,9 @@ class ImageMenuTest(BlenderTestCase):
                 calls = []
                 layout = SimpleNamespace(
                     operator=lambda identifier, **options: calls.append(identifier),
-                    separator=lambda: None,
+                    separator=lambda: None, menu=Mock(),
                 )
-                base_type.draw(SimpleNamespace(layout=layout), SimpleNamespace())
+                base_type.draw(SimpleNamespace(layout=layout), SimpleNamespace(object=Mock(type="MESH")))
                 self.assertEqual(calls, expected)
                 self.assertEqual(layout.operator_context, "INVOKE_DEFAULT")
                 self.assertEqual(base_type.bl_label, "Any Image")
@@ -55,7 +55,7 @@ class ImageMenuTest(BlenderTestCase):
             SimpleNamespace(layout=layout),
             SimpleNamespace(object=ImageObject()),
         )
-        self.assertEqual(calls, [])
+        self.assertEqual(calls, [(self.anyimage.ObjectMenu.bl_idname, {}), ("separator", {})])
 
     def test_image_menu_reflects_target_size_and_available_models(self):
         context = SimpleNamespace(object=SimpleNamespace(

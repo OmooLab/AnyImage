@@ -11,6 +11,7 @@ GEOMETRY_NAMES = {
     "O Plane", "O Depth Plane", "O Depth Relief",
     "O Cutout", "O Depth Cutout", "O Cutout Symmetry",
 }
+COMPOSITOR_NAMES = {"O Seamless"}
 SHADER_NAMES = {"O Texture to Layer", "O Shadeless", "O Background", "O World Vector"}
 
 
@@ -18,8 +19,8 @@ def test_saved_assets_evaluate():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     asset_path = node_asset_path()
     with bpy.data.libraries.load(str(asset_path), link=True) as (source, target):
-        assert set(source.node_groups) == GEOMETRY_NAMES | SHADER_NAMES
-        target.node_groups = sorted(GEOMETRY_NAMES | SHADER_NAMES)
+        assert set(source.node_groups) == GEOMETRY_NAMES | SHADER_NAMES | COMPOSITOR_NAMES
+        target.node_groups = sorted(GEOMETRY_NAMES | SHADER_NAMES | COMPOSITOR_NAMES)
     pending, checked = list(target.node_groups), set()
     while pending:
         group = pending.pop()
@@ -37,6 +38,17 @@ def test_saved_assets_evaluate():
         for value in ((x + 0.5) / 8 - 0.5, (y + 0.5) / 8 - 0.5, 2.0, 1.0)
     ])
     for node_group in target.node_groups:
+        if node_group.name in COMPOSITOR_NAMES:
+            assert node_group.bl_idname == "CompositorNodeTree"
+            if node_group.name == "O Seamless":
+                nodes = node_group.nodes
+                assert not any(n.type == "GROUP" for n in nodes)
+                assert sum(n.type == "INPAINT" for n in nodes) == 2
+                displacement = next(n for n in nodes if n.type == "DISPLACE")
+                blur = displacement.inputs["Image"].links[0].from_node
+                assert blur.type == "BLUR" and blur.filter_type == "GAUSS"
+                assert tuple(blur.inputs["Size"].default_value) == (2.0, 2.0)
+            continue
         expected_type = "GeometryNodeTree" if node_group.name in GEOMETRY_NAMES else "ShaderNodeTree"
         assert node_group.bl_idname == expected_type and node_group.library is not None, node_group.name
         if expected_type == "ShaderNodeTree":
@@ -94,6 +106,7 @@ def test_saved_parameter_interfaces_match_definitions():
     from tests.support.paths import PROJECT_ROOT
 
     parameters = {
+        "O Seamless": {"Transition Width", "Strength", "Screen Width Limit", "Depth Tolerance", "Depth Smoothing"},
         "O Plane": {"Subdivide"},
         "O Depth Plane": {"Subdivide", "Thickness", "Depth Split", "Depth Limit", "Depth Mask", "Mask Threshold", "Boundary Smooth"},
         "O Depth Relief": {"Subdivide", "Thickness", "Depth Direction", "Depth Offset"},

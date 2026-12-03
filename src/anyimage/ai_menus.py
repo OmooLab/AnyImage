@@ -1,4 +1,6 @@
 import bpy
+from .common.image_target import is_image_object
+from .menus import SeamlessGroupMenu
 
 from .common.image_target import editable_still_image
 from .operators.convert_to_plane import ConvertToPlane
@@ -34,7 +36,8 @@ class TextureNodeMenu(bpy.types.Menu):
     bl_label = "Any Image"
 
     def draw(self, context):
-        draw_image_actions(self.layout, context)
+        area = getattr(context, "area", None)
+        draw_image_actions(self.layout, context, seamless=area and area.type == "VIEW_3D")
 
 
 class ObjectMenu(bpy.types.Menu):
@@ -44,12 +47,15 @@ class ObjectMenu(bpy.types.Menu):
     def draw(self, context):
         layout = self.layout
         layout.operator_context = "INVOKE_DEFAULT"
-        layout.operator(BakeMesh.bl_idname, icon="MESH_DATA")
-        layout.separator()
-        draw_image_actions(layout, context)
+        if is_image_object(context.object):
+            layout.operator(BakeMesh.bl_idname, icon="MESH_DATA")
+            layout.separator()
+            draw_image_actions(layout, context, seamless=True)
+        else:
+            layout.menu(SeamlessGroupMenu.bl_idname)
 
 
-def draw_image_actions(layout, context):
+def draw_image_actions(layout, context, *, seamless=False):
     from .common.ai import draw_ai_setup
 
     layout.operator_context = "INVOKE_DEFAULT"
@@ -65,6 +71,9 @@ def draw_image_actions(layout, context):
     layout.operator(SetColorReference.bl_idname, icon="EYEDROPPER")
     layout.operator(MatchColorReference.bl_idname, icon="COLOR")
     layout.separator()
+    if seamless:
+        layout.menu(SeamlessGroupMenu.bl_idname)
+        layout.separator()
     status = draw_ai_setup(layout)
     if status["ready"]:
         layout.operator(

@@ -41,7 +41,7 @@ def test_bake_menu_uses_image_prefix_with_arbitrary_modifiers(monkeypatch, group
     assert mesh_bake_modifiers(obj) == tuple(prefix[:count])
     context = SimpleNamespace(object=obj, mode="OBJECT")
     assert BakeMesh.poll(context) is bool(count)
-    layout = SimpleNamespace(operator=Mock(), separator=Mock())
+    layout = SimpleNamespace(operator=Mock(), separator=Mock(), menu=Mock())
     monkeypatch.setattr(menu, "draw_image_actions", Mock())
     menu.ObjectMenu.draw(SimpleNamespace(layout=layout), context)
     layout.operator.assert_called_once_with(BakeMesh.bl_idname, icon="MESH_DATA")

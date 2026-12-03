@@ -104,6 +104,11 @@ class AddonRegistrationTest(BlenderTestCase):
             self.registered_translations[self.anyimage.__package__],
             self.anyimage.TRANSLATIONS,
         )
+        for cls in (self.anyimage.SeamlessGroupMenu, self.anyimage.SeamlessGroupsPanel,
+                    self.anyimage.CreateSeamlessGroup, self.anyimage.SetSeamlessGroup):
+            self.assertIn(cls, self.registered)
+            self.assertIn(cls, self.lite_addon.CLASSES)
+        self.assertIn(self.anyimage.redraw_seamless_groups, self.fake_bpy.app.handlers.depsgraph_update_post)
         cache = self.anyimage.common.color_reference
         self.assertIn(cache.clear_color_references, self.fake_bpy.app.handlers.load_post)
         system_classes = self.anyimage.runtime.operator_classes()
@@ -172,6 +177,7 @@ class AddonRegistrationTest(BlenderTestCase):
         self.assertEqual(self.fake_bpy.app.handlers.load_post, [])
         self.assertEqual(self.fake_bpy.app.handlers.undo_post, [])
         self.assertEqual(self.fake_bpy.app.handlers.redo_post, [])
+        self.assertEqual(self.fake_bpy.app.handlers.depsgraph_update_post, [])
         self.assertEqual(self.registered_tools, [])
         self.assertEqual(self.status_bar_draws, [])
         self.assertEqual(self.context_menu_draws, [existing_context_draw])

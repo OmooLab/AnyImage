@@ -31,7 +31,9 @@ from .operators.upscale import UpscaleImage
 
 from .ai_menus import ImageMenu, ObjectMenu, TextureNodeMenu
 from .ai_panels import DangerZonePanel, ServerPanel
-from .panels import ColorMatchPanel
+from .menus import SeamlessGroupMenu
+from .operators.seamless import OBJECT_TYPES, CreateSeamlessGroup, SetSeamlessGroup
+from .panels import ColorMatchPanel, SeamlessGroupsPanel, redraw_seamless_groups, subscribe_seamless_names
 from .common.image import is_image_empty
 from .common.image_target import is_image_object, active_texture_node, object_image_texture
 from .tools import FrameTool, MaskTool, RectifyTool
@@ -85,6 +87,8 @@ CLASSES = (
     Settings,
 
     # Operators
+    CreateSeamlessGroup,
+    SetSeamlessGroup,
     PasteClipboardImage,
     BakeMesh,
     SetColorReference,
@@ -109,12 +113,14 @@ CLASSES = (
     UpscaleImage,
 
     # Menus
+    SeamlessGroupMenu,
     ImageMenu,
     ObjectMenu,
     TextureNodeMenu,
 
     # Panels
     ColorMatchPanel,
+    SeamlessGroupsPanel,
     ServerPanel,
     DangerZonePanel,
 )
@@ -140,6 +146,8 @@ def draw_image_object_context_menu(self, context):
         self.layout.menu(ObjectMenu.bl_idname)
     elif object_image_texture(obj) is not None:
         self.layout.menu(TextureNodeMenu.bl_idname)
+    elif getattr(obj, "type", None) in OBJECT_TYPES:
+        self.layout.menu(ObjectMenu.bl_idname)
     else:
         return
     self.layout.separator()
@@ -171,11 +179,17 @@ def register():
         menu.prepend(draw)
     keymaps.register()
     register_color_references()
+    subscribe_seamless_names()
+    bpy.app.handlers.load_post.append(subscribe_seamless_names)
+    bpy.app.handlers.depsgraph_update_post.append(redraw_seamless_groups)
     runtime.register()
 
 
 def unregister():
     runtime.unregister()
+    bpy.app.handlers.depsgraph_update_post.remove(redraw_seamless_groups)
+    bpy.app.handlers.load_post.remove(subscribe_seamless_names)
+    bpy.msgbus.clear_by_owner(redraw_seamless_groups)
     unregister_color_references()
     keymaps.unregister()
     for menu, draw in reversed(MENUS):

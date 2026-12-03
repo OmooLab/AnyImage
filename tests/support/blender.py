@@ -58,7 +58,9 @@ class BlenderTestCase(unittest.TestCase):
             PointerProperty=lambda **options: options,
             StringProperty=lambda **options: options,
         )
+        fake_bpy.msgbus = SimpleNamespace(subscribe_rna=lambda **kwargs: None, clear_by_owner=lambda owner: None)
         fake_bpy.types = SimpleNamespace(
+            Node=object,
             AddonPreferences=object,
             Menu=object,
             Operator=object,
@@ -186,7 +188,7 @@ class BlenderTestCase(unittest.TestCase):
         server_storage = tempfile.TemporaryDirectory(prefix="anyimage-server-test-")
         self.addCleanup(server_storage.cleanup)
         timer_callbacks = set()
-        self.fake_bpy.app.handlers = SimpleNamespace(load_post=[], undo_post=[], redo_post=[])
+        self.fake_bpy.app.handlers = SimpleNamespace(depsgraph_update_post=[], load_post=[], undo_post=[], redo_post=[])
         self.fake_bpy.app.timers = SimpleNamespace(
             is_registered=timer_callbacks.__contains__,
             register=lambda callback, **options: timer_callbacks.add(callback),

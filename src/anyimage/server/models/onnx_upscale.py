@@ -48,13 +48,6 @@ def _run(session, input_tensor, *, release_memory=True):
     return prediction
 
 
-def _prediction_pixels(prediction):
-    import numpy as np
-
-    pixels = np.clip(prediction[0].transpose(1, 2, 0), 0.0, 1.0)
-    return np.rint(pixels * 255.0).astype(np.uint8)
-
-
 def _pad_source(source, extra_height, extra_width, tile_border):
     import numpy as np
 
@@ -74,7 +67,8 @@ def infer(session, image, cancel_check=None, *, tile_border=TILE_BORDER):
     import numpy as np
     from PIL import Image
 
-    source = np.asarray(image.convert("RGB"), dtype=np.uint8)
+    floating = isinstance(image, np.ndarray)
+    source = image if floating else np.asarray(image.convert("RGB"), dtype=np.uint8)
     height, width = source.shape[:2]
     if not 0 <= tile_border < TILE_SIZE // 2:
         raise ValueError("Invalid upscale tile border")
@@ -83,7 +77,7 @@ def infer(session, image, cancel_check=None, *, tile_border=TILE_BORDER):
     extra_height = (-height) % core_size
     extra_width = (-width) % core_size
     padded = _pad_source(source, extra_height, extra_width, tile_border)
-    output = np.empty((height * SCALE, width * SCALE, 3), dtype=np.uint8)
+    output = np.empty((height * SCALE, width * SCALE, 3), dtype=source.dtype)
     for top in range(0, height, core_size):
         core_height = min(core_size, height - top)
         for left in range(0, width, core_size):
@@ -92,7 +86,8 @@ def infer(session, image, cancel_check=None, *, tile_border=TILE_BORDER):
                 cancel_check()
             tile = padded[top : top + TILE_SIZE, left : left + TILE_SIZE]
             tensor = np.ascontiguousarray(tile.transpose(2, 0, 1)[None], dtype=np.float32)
-            tensor /= 255.0
+            if not floating:
+                tensor /= 255.0
             final_tile = (
                 top + core_size >= height
                 and left + core_size >= width
@@ -100,9 +95,12 @@ def infer(session, image, cancel_check=None, *, tile_border=TILE_BORDER):
             prediction = _run(session, tensor, release_memory=final_tile)
             core = prediction[:, :, border : border + core_height * SCALE,
                               border : border + core_width * SCALE]
+            pixels = np.clip(core[0].transpose(1, 2, 0), 0, 1)
+            if not floating:
+                pixels = np.rint(pixels * 255).astype(np.uint8)
             output[
                 top * SCALE : (top + core_height) * SCALE,
                 left * SCALE : (left + core_width) * SCALE,
-            ] = _prediction_pixels(core)
+            ] = pixels
             del core, prediction
-    return Image.fromarray(output, mode="RGB")
+    return output if floating else Image.fromarray(output, mode="RGB")

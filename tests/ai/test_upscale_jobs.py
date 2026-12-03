@@ -95,3 +95,19 @@ def test_upscale_input_uses_the_global_long_edge_limit():
     assert limit_image(small, 2048).size == (800, 600)
     with pytest.raises(ValueError, match="between 1 and 8192"):
         limit_image(small, 9000)
+
+
+def test_linear_upscale_keeps_float_precision_across_tiles(tmp_path):
+    from tests.ai.test_model_upscale_onnx import FakeSession
+
+    source = np.full((2, 225, 4), (.123456, .654321, .0025, .3333), np.float32)
+    path = tmp_path / "input.npy"
+    np.save(path, source)
+    models = SimpleNamespace(get_session=lambda *_: (FakeSession(), 0))
+    context = FakeJobContext(tmp_path / "job", "upscale_image", models)
+    result = upscale.run(context, {
+        "input": str(path), "model": "REALESRGAN_GENERAL_WDN_X4V3", "device": "cpu", "linear_hdr": True,
+    })
+    output = np.load(context.directory / result["upscale"])
+    assert output.dtype == np.float32
+    np.testing.assert_allclose(output, source.repeat(2, 0).repeat(2, 1), atol=1e-6)

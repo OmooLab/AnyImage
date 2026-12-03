@@ -71,7 +71,7 @@ def test_upscale_result_replacement_undo_restores_source(tmp_path, shared, float
         bpy.ops.ed.undo_push(message="Before Upscale")
         target, _ = ImageEditTarget.capture(SimpleNamespace(object=owner))
         operator = SimpleNamespace(_image_target=target,
-                                   _model="HAT_GAN_X4_SHARPER")
+                                   _model="HAT_GAN_X4_SHARPER", _linear_range=None)
         source.alpha_mode = "CHANNEL_PACKED"
         source.pixels[0] = .25
         source.update()

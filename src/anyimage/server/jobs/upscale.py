@@ -1,10 +1,22 @@
-from ..media.input import DEFAULT_MAX_AI_INPUT_SIZE, limit_image, load_ai_input
+from ..media.input import DEFAULT_MAX_AI_INPUT_SIZE, limit_image, limited_image_size, load_ai_input
 from ..model_catalog import UPSCALE_MODELS
 from ..models import model_adapter
 
 
+def resize_float(pixels, size):
+    """Resize float channels independently with Lanczos filtering."""
+    import numpy as np
+    from PIL import Image
+
+    output = np.empty((size[1], size[0], pixels.shape[2]), dtype=np.float32)
+    for index, channel in enumerate(pixels.transpose(2, 0, 1)):
+        output[..., index] = Image.fromarray(channel).resize(size, Image.Resampling.LANCZOS)
+    return np.clip(output, 0, 1, out=output)
+
+
 def run(context, parameters):
     """Upscale one image to twice its size and preserve its alpha."""
+    import numpy as np
     from PIL import Image
 
     context.log(
@@ -18,8 +30,18 @@ def run(context, parameters):
     context.progress(0.08, "Upscaling image")
     if parameters["model"] not in UPSCALE_MODELS:
         raise ValueError(f"Unknown upscale model: {parameters['model']}")
-    source = Image.fromarray(load_ai_input(parameters["input"], as_bytes=True))
-    source = limit_image(source, parameters.get("max_input_size", DEFAULT_MAX_AI_INPUT_SIZE))
+    maximum = parameters.get("max_input_size", DEFAULT_MAX_AI_INPUT_SIZE)
+    linear_hdr = parameters.get("linear_hdr", False)
+    if linear_hdr:
+        rgba = load_ai_input(parameters["input"])
+        size = limited_image_size(rgba.shape[1::-1], maximum)
+        if size != rgba.shape[1::-1]:
+            rgba = resize_float(rgba, size)
+        source = rgba[..., :3]
+    else:
+        source = Image.fromarray(load_ai_input(parameters["input"], as_bytes=True))
+        source = limit_image(source, maximum)
+        size = source.size
     model, _load_ms = context.resource("model_manager").get_session(
         parameters["model"], parameters["device"],
     )
@@ -27,10 +49,18 @@ def run(context, parameters):
         model, source, cancel_check=context.check_cancelled,
         tile_border=UPSCALE_MODELS[parameters["model"]].tile_border,
     )
-    size = (source.width * 2, source.height * 2)
-    prediction = prediction.resize(size, Image.Resampling.LANCZOS)
-    prediction.putalpha(source.getchannel("A").resize(size, Image.Resampling.LANCZOS))
+    size = (size[0] * 2, size[1] * 2)
     context.check_cancelled()
-    prediction.save(context.directory / "upscale.png", format="PNG", compress_level=1)
+    if linear_hdr:
+        filename = "upscale.npy"
+        rgb = resize_float(prediction, size)
+        del prediction
+        alpha = resize_float(rgba[..., 3:4], size)
+        np.save(context.directory / filename, np.concatenate((rgb, alpha), axis=2), allow_pickle=False)
+    else:
+        filename = "upscale.png"
+        prediction = prediction.resize(size, Image.Resampling.LANCZOS)
+        prediction.putalpha(source.getchannel("A").resize(size, Image.Resampling.LANCZOS))
+        prediction.save(context.directory / filename, format="PNG", compress_level=1)
     context.progress(1.0, "Image upscale complete")
-    return {"upscale": "upscale.png"}
+    return {"upscale": filename}

@@ -67,6 +67,11 @@ def prepare_ai_input(image, rgba, *, bounds=None, max_input_size=None, panorama=
         np.clip(rgba, 0, 1, out=rgba)
     elif not image.is_float:
         rgba = byte_pixels(rgba)
+    return save_ai_input(rgba)
+
+
+def save_ai_input(rgba):
+    """Store a prepared RGBA snapshot for a model job."""
     path = Path(tempfile.mkdtemp(prefix="anyimage-input-")) / "input.npy"
     try:
         np.save(path, np.ascontiguousarray(rgba), allow_pickle=False)

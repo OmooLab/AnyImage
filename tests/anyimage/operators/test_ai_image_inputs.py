@@ -148,7 +148,7 @@ def test_missing_model_stops_before_image_capture(operation, monkeypatch):
 
 
 @pytest.mark.parametrize("space,gray", [("sRGB", 128), ("Linear Rec.709", 128), ("AgX Base sRGB", 128)])
-def test_upscale_accepts_16bit_sdr_and_rejects_out_of_range_edits(tmp_path, monkeypatch, space, gray):
+def test_upscale_preserves_16bit_sdr_and_checks_hdr_edit_space(tmp_path, monkeypatch, space, gray):
 
     path = tmp_path / "gray16.png"
     levels = np.full((4, 4), 128 * 257, np.uint16)
@@ -181,8 +181,12 @@ def test_upscale_accepts_16bit_sdr_and_rejects_out_of_range_edits(tmp_path, monk
         np.testing.assert_array_equal(load_ai_input(again["input"], as_bytes=True), doubled)
         image.pixels[0] = 2
         image.update()
-        with pytest.raises(ValueError, match="non-HDR"):
-            upscale.UpscaleImage.request(operation, bpy.context)
+        upscale.UpscaleImage.cleanup(operation)
+        if space == "Linear Rec.709":
+            assert upscale.UpscaleImage.request(operation, bpy.context)["linear_hdr"]
+        else:
+            with pytest.raises(ValueError, match="HDR upscale requires"):
+                upscale.UpscaleImage.request(operation, bpy.context)
     finally:
         upscale.UpscaleImage.cleanup(operation)
         bpy.data.objects.remove(owner, do_unlink=True)
@@ -218,7 +222,7 @@ def test_remove_background_keeps_16bit_inverse_source_samples(texture, tmp_path)
 
 
 @pytest.mark.parametrize("kind", ["external", "packed", "generated"])
-def test_upscale_is_disabled_for_hdr_images(tmp_path, monkeypatch, kind):
+def test_upscale_accepts_only_linear_rec709_hdr(tmp_path, monkeypatch, kind):
     from anyimage.common.hdr_image import save_hdr_image
 
     if kind == "generated":
@@ -237,9 +241,52 @@ def test_upscale_is_disabled_for_hdr_images(tmp_path, monkeypatch, kind):
     monkeypatch.setattr(runtime, "can_submit", lambda: True)
     bpy.utils.register_class(upscale.UpscaleImage)
     try:
+        assert bpy.ops.anyimage.upscale_image.poll()
+        image.colorspace_settings.name = "Non-Color"
         assert not bpy.ops.anyimage.upscale_image.poll()
+        image.colorspace_settings.name = "Linear Rec.709"
         assert background.RemoveImageBackground.poll(bpy.context)
     finally:
         bpy.utils.unregister_class(upscale.UpscaleImage)
+        bpy.data.objects.remove(owner, do_unlink=True)
+        bpy.data.images.remove(image)
+
+
+@pytest.mark.parametrize("mode", ["PREMUL", "STRAIGHT"])
+def test_linear_upscale_restores_signed_colors_and_alpha(tmp_path, monkeypatch, mode):
+    from anyimage.common.hdr_image import save_hdr_image, source_encoded_rgba
+    from anyimage.common.color_space import linear_rgb_to_srgb
+
+    path = tmp_path / "signed.exr"
+    rgba = np.array([[[4, .12345, -.25, .5], [.04, 2, 1, 1]]], np.float32)
+    stored = rgba.copy()
+    if mode == "PREMUL":
+        stored[..., :3] *= stored[..., 3:4]
+    save_hdr_image(stored, path)
+    image = bpy.data.images.load(str(path), check_existing=False)
+    image.alpha_mode = mode
+    image.pack()
+    owner = bpy.data.objects.new("Linear source", None)
+    owner.empty_display_type = "IMAGE"
+    owner.data = image
+    bpy.context.collection.objects.link(owner)
+    monkeypatch.setattr(upscale, "model_job_parameters", lambda _: {})
+    state = SimpleNamespace(_input_path=None)
+    try:
+        request = upscale.UpscaleImage.request(state, SimpleNamespace(object=owner))
+        assert request["linear_hdr"]
+        encoded = np.load(request["input"])
+        np.testing.assert_allclose(encoded[..., :3], linear_rgb_to_srgb((rgba[..., :3] + .25) / 4.25))
+        np.testing.assert_array_equal(encoded[..., 3], rgba[..., 3])
+        output = tmp_path / "upscale.npy"
+        np.save(output, encoded.repeat(2, 0).repeat(2, 1))
+        upscale.apply_upscale_result(state._image_target, output, state._linear_range)
+        image.reload()
+        assert image.is_float and image.packed_file and image.file_format == "OPEN_EXR"
+        assert image.colorspace_settings.name == "Linear Rec.709" and image.alpha_mode == mode
+        actual = source_encoded_rgba(image, image_rgba(image))
+        np.testing.assert_allclose(actual, rgba.repeat(2, 0).repeat(2, 1), atol=2e-6)
+    finally:
+        upscale.UpscaleImage.cleanup(state)
         bpy.data.objects.remove(owner, do_unlink=True)
         bpy.data.images.remove(image)

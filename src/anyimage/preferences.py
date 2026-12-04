@@ -66,8 +66,8 @@ class PreferencesLite(bpy.types.AddonPreferences):
     )
 
     auto_material_preview: bpy.props.BoolProperty(
-        name="Automatic Material Preview",
-        description="Preview materials after Cutout, Plane, Depth Plane or Relief conversion, and use the scene World for World or Panorama",
+        name="Automatic Viewport Setup",
+        description="Enable Show Overlays and Extras when pasting reference images, preview materials after Cutout, Plane, Depth Plane or Relief conversion, and use the scene World for World or Panorama",
         default=True,
     )
 

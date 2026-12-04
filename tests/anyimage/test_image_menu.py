@@ -45,7 +45,7 @@ class ImageMenuTest(BlenderTestCase):
         self.assertEqual(
             calls,
             [
-                (self.anyimage.ObjectMenu.bl_idname, {}),
+                (self.anyimage.ObjectMenu.bl_idname, {"icon": "OUTLINER_OB_IMAGE"}),
                 ("separator", {}),
             ],
         )
@@ -55,7 +55,7 @@ class ImageMenuTest(BlenderTestCase):
             SimpleNamespace(layout=layout),
             SimpleNamespace(object=ImageObject()),
         )
-        self.assertEqual(calls, [(self.anyimage.ObjectMenu.bl_idname, {}), ("separator", {})])
+        self.assertEqual(calls, [(self.anyimage.ObjectMenu.bl_idname, {"icon": "OUTLINER_OB_IMAGE"}), ("separator", {})])
 
     def test_image_menu_reflects_target_size_and_available_models(self):
         context = SimpleNamespace(object=SimpleNamespace(

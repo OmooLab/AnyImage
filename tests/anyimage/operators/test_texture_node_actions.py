@@ -61,7 +61,7 @@ def test_world_texture_menu_and_result(texture, node_type, tmp_path):
     assert active_texture_node(context) == node
     layout = Mock()
     anyimage.draw_texture_node_context_menu(SimpleNamespace(layout=layout), context)
-    layout.menu.assert_called_once_with(menu.TextureNodeMenu.bl_idname)
+    layout.menu.assert_called_once_with(menu.TextureNodeMenu.bl_idname, icon="OUTLINER_OB_IMAGE")
     write_result(tmp_path)
     target, _ = ImageEditTarget.capture(context)
     apply_upscale_result(target, tmp_path / "foreground.png")
@@ -141,7 +141,7 @@ def test_texture_menu_uses_node_dimensions_and_ai_settings(texture):
     ]
     assert layout.operator.call_args_list[1].kwargs["text"] == "Upscale (8 × 6)"
     anyimage.draw_texture_node_context_menu(SimpleNamespace(layout=layout), context)
-    layout.menu.assert_called_once_with(menu.TextureNodeMenu.bl_idname)
+    layout.menu.assert_called_once_with(menu.TextureNodeMenu.bl_idname, icon="OUTLINER_OB_IMAGE")
     texture.image = None
     layout.menu.reset_mock()
     anyimage.draw_texture_node_context_menu(SimpleNamespace(layout=layout), context)

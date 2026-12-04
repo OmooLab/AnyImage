@@ -89,18 +89,18 @@ TOOLS = (
 def draw_image_context_menu(self, context):
     if not is_image_empty(context.object):
         return
-    self.layout.menu(ImageMenuLite.bl_idname)
+    self.layout.menu(ImageMenuLite.bl_idname, icon="OUTLINER_OB_IMAGE")
     self.layout.separator()
 
 
 def draw_image_object_context_menu(self, context):
     obj = context.object
     if is_image_object(obj):
-        self.layout.menu(ObjectMenuLite.bl_idname)
+        self.layout.menu(ObjectMenuLite.bl_idname, icon="OUTLINER_OB_IMAGE")
     elif object_image_texture(obj) is not None:
-        self.layout.menu(TextureNodeMenuLite.bl_idname)
+        self.layout.menu(TextureNodeMenuLite.bl_idname, icon="OUTLINER_OB_IMAGE")
     elif getattr(obj, "type", None) in OBJECT_TYPES:
-        self.layout.menu(ObjectMenuLite.bl_idname)
+        self.layout.menu(ObjectMenuLite.bl_idname, icon="OUTLINER_OB_IMAGE")
     else:
         return
     self.layout.separator()
@@ -109,7 +109,7 @@ def draw_image_object_context_menu(self, context):
 def draw_texture_node_context_menu(self, context):
     if active_texture_node(context) is None:
         return
-    self.layout.menu(TextureNodeMenuLite.bl_idname)
+    self.layout.menu(TextureNodeMenuLite.bl_idname, icon="OUTLINER_OB_IMAGE")
     self.layout.separator()
 
 

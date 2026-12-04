@@ -301,7 +301,7 @@ def test_baked_color_texture_supports_object_and_node_actions(image_object):
     assert image_edit_owner(context).image.name == "Color"
     layout = Mock()
     anyimage.draw_image_object_context_menu(SimpleNamespace(layout=layout), context)
-    layout.menu.assert_called_once_with(menu.TextureNodeMenu.bl_idname)
+    layout.menu.assert_called_once_with(menu.TextureNodeMenu.bl_idname, icon="OUTLINER_OB_IMAGE")
     layout.reset_mock()
     with patch.object(runtime, "state", return_value="IDLE"):
         assert RemoveImageBackground.poll(context)
@@ -314,4 +314,4 @@ def test_baked_color_texture_supports_object_and_node_actions(image_object):
     assert active_texture_node(context) == node
     with patch.object(menu, "draw_image_actions") as actions:
         anyimage.draw_texture_node_context_menu(SimpleNamespace(layout=layout), context)
-    layout.menu.assert_called_once_with(menu.TextureNodeMenu.bl_idname)
+    layout.menu.assert_called_once_with(menu.TextureNodeMenu.bl_idname, icon="OUTLINER_OB_IMAGE")

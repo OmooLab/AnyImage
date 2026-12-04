@@ -276,11 +276,11 @@ def test_object_menu_and_operator_polls_use_marked_object():
     layout = SimpleNamespace(operator=Mock(), separator=Mock(), menu=Mock())
 
     anyimage.draw_image_object_context_menu(SimpleNamespace(layout=layout), context)
-    layout.menu.assert_called_once_with(menu.ObjectMenu.bl_idname)
+    layout.menu.assert_called_once_with(menu.ObjectMenu.bl_idname, icon="OUTLINER_OB_IMAGE")
     layout.menu.reset_mock()
     obj["o_image_object"] = False
     anyimage.draw_image_object_context_menu(SimpleNamespace(layout=layout), context)
-    layout.menu.assert_called_once_with(menu.TextureNodeMenu.bl_idname)
+    layout.menu.assert_called_once_with(menu.TextureNodeMenu.bl_idname, icon="OUTLINER_OB_IMAGE")
     obj["o_image_object"] = True
 
     layout = SimpleNamespace(operator=Mock(), separator=Mock(), menu=Mock())

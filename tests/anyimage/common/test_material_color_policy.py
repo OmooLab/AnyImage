@@ -161,3 +161,16 @@ def test_aces_inverse_keeps_near_white_color_and_highlight_luminance(monkeypatch
     assert warm[0] > warm[1] > warm[2] and np.ptp(warm) < np.ptp(inverse[0, 1, :3])
     scene.view_settings.view_transform = "AgX"
     np.testing.assert_array_equal(color_images.compensated_rgba(rgba, scene), inverse)
+
+
+def test_aces_shadow_preserves_luminance_and_distinct_colors():
+    from anyimage.common.color_space import srgb_to_linear_rgb
+
+    encoded = np.array([[[1, 0, 1], [2, 1, 9], [32, 31, 32]]], np.float32) / 255
+    inverse = np.array([[[.012366, -.000797, .012954], [.01, .01, .03], [.04, .03, .04]]], np.float32)
+    original = inverse.copy()
+    color_images._restore_aces_shadow_color(inverse, srgb_to_linear_rgb(encoded), encoded)
+    luma = np.array([.2126, .7152, .0722])
+    np.testing.assert_allclose(inverse @ luma, original @ luma, atol=1e-8)
+    assert np.ptp(inverse[0, 0]) < .0005
+    np.testing.assert_array_equal(inverse[:, 1:], original[:, 1:])

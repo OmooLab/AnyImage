@@ -14,6 +14,33 @@ def resize_float(pixels, size):
     return np.clip(output, 0, 1, out=output)
 
 
+def restore_shadow_chroma(rgb, source):
+    """Keep model luma and borrow chroma from near-neutral HDR input shadows."""
+    import numpy as np
+    from PIL import Image
+
+    # Bright HDR peaks can squeeze gray textures into the model's darkest codes.
+    peak = source.max(axis=-1)
+    saturation = np.ptp(source, axis=-1) / np.maximum(peak, 1e-6)
+    weight = np.clip((.12 - peak) / .08, 0, 1) * np.clip((.35 - saturation) / .25, 0, 1)
+    if not weight.any():
+        return
+    weight = weight * weight * (3 - 2 * weight)
+
+    def enlarge(channel):
+        return np.asarray(Image.fromarray(channel).resize(rgb.shape[1::-1], Image.Resampling.BILINEAR))
+
+    luma = np.array([.2126, .7152, .0722], np.float32)
+    source_y = source @ luma
+    model_y = rgb @ luma
+    blend = enlarge(weight)
+    for index in range(3):
+        # Weight before interpolation so colorful neighbors cannot bleed into gray.
+        chroma = enlarge(weight * (source[..., index] - source_y))
+        rgb[..., index] += chroma + blend * (model_y - rgb[..., index])
+    np.clip(rgb, 0, 1, out=rgb)
+
+
 def run(context, parameters):
     """Upscale one image to twice its size and preserve its alpha."""
     import numpy as np
@@ -55,6 +82,7 @@ def run(context, parameters):
         filename = "upscale.npy"
         rgb = resize_float(prediction, size)
         del prediction
+        restore_shadow_chroma(rgb, source)
         alpha = resize_float(rgba[..., 3:4], size)
         np.save(context.directory / filename, np.concatenate((rgb, alpha), axis=2), allow_pickle=False)
     else:

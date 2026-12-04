@@ -47,10 +47,28 @@ def compensated_rgba(rgba, scene):
         return None
     source_rgb = srgb_to_linear_rgb(rgba[..., :3])
     if space == "ACES 2.0 sRGB":
+        _restore_aces_shadow_color(linear[..., :3], source_rgb, rgba[..., :3])
         _restore_aces_highlight_color(linear[..., :3], source_rgb, rgba[..., :3])
     linear[..., :3] *= factor
     linear[..., :3] += (1 - factor) * source_rgb
     return linear
+
+
+def _restore_aces_shadow_color(inverse, source, encoded):
+    """Keep near-black channel differences small at the inverse luminance."""
+    import numpy as np
+
+    peak = encoded.max(axis=-1)
+    mask = peak < 16 / 255
+    if not mask.any():
+        return
+    # Use absolute code differences because ratios are unstable near zero.
+    spread = np.ptp(encoded[mask], axis=-1) * 255
+    weight = (1 - peak[mask] * 255 / 16) * np.clip((4 - spread) / 3, 0, 1)
+    weight = weight * weight * (3 - 2 * weight)
+    delta = source[mask] - inverse[mask]
+    delta -= (delta @ np.array([.2126, .7152, .0722], np.float32))[:, None]
+    inverse[mask] += weight[:, None] * delta
 
 
 def _restore_aces_highlight_color(inverse, source, encoded):

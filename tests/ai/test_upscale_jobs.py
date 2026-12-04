@@ -111,3 +111,14 @@ def test_linear_upscale_keeps_float_precision_across_tiles(tmp_path):
     output = np.load(context.directory / result["upscale"])
     assert output.dtype == np.float32
     np.testing.assert_allclose(output, source.repeat(2, 0).repeat(2, 1), atol=1e-6)
+
+
+def test_hdr_shadow_chroma_keeps_model_luma_and_colored_shadows():
+    source = np.array([[[.02, .02, .02], [.01, .02, .06], [.4, .4, .4]]], np.float32)
+    rgb = np.array([[[.04, .02, .04], [.02, .03, .06], [.45, .4, .41]]], np.float32)
+    original = rgb.copy()
+    upscale.restore_shadow_chroma(rgb, source)
+    luma = np.array([.2126, .7152, .0722])
+    np.testing.assert_allclose(rgb @ luma, original @ luma, atol=1e-7)
+    assert np.ptp(rgb[0, 0]) < 1e-7
+    np.testing.assert_array_equal(rgb[:, 1:], original[:, 1:])

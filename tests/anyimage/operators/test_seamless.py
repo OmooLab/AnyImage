@@ -34,6 +34,7 @@ def test_chain_and_members(scene):
     assert a.node_tree.color_tag == "FILTER"
     assert list(a.inputs.keys())[:4] == ["Image", "Depth", "Matte", "ID"]
     assert a.inputs["Matte"].hide_value
+    assert a.inputs["Depth Tolerance"].default_value == pytest.approx(0.2)
     assert list(a.outputs.keys()) == ["Image", "Blend"]
     assert a.node_tree.interface.items_tree["Transition Width"].max_value == pytest.approx(0.2)
     downstream = [link.to_socket for link in a.outputs["Image"].links]

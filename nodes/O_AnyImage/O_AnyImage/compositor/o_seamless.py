@@ -16,7 +16,7 @@ class OSeamless(CustomCompositorGroup):
         strength = tree.inputs.float("Strength", 1.0, description="原图与过渡效果的混合强度。0 为原图，1 为完整效果。", min_value=0.0, max_value=1.0, subtype="FACTOR")
         with tree.inputs.panel("Options", default_closed=True):
             screen_width_limit = tree.inputs.float("Screen Width Limit", 5.0, description="过渡带在画面中的宽度上限，以画面对角线百分比表示。", min_value=0.01, max_value=10.0, subtype="PERCENTAGE")
-            depth_tolerance = tree.inputs.float("Depth Tolerance", 0.1, description="允许的局部深度变化量，以场景单位表示。较低值更容易保留遮挡轮廓；零表示最严格。", min_value=0.0, max_value=100.0)
+            depth_tolerance = tree.inputs.float("Depth Tolerance", 0.2, description="允许的局部深度变化量，以场景单位表示。较低值更容易保留遮挡轮廓；零表示最严格。", min_value=0.0, max_value=100.0)
             depth_smoothing = tree.inputs.float("Depth Smoothing", 1.0, description="筛选遮挡轮廓前平滑深度差的范围，以画面对角线百分比表示。零使用未平滑的深度差。", min_value=0.0, max_value=100.0, subtype="PERCENTAGE")
         result = tree.outputs.color("Image", (0.0, 0.0, 0.0, 1.0))
         blend = tree.outputs.float("Blend")

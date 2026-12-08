@@ -6,7 +6,8 @@ from ...properties import (
     cutout_edge_length_property,
     cutout_gesture_property,
 )
-from ...common.image import image_rgba, require_image_empty, is_animated_image
+from ...common.animation import current_frame
+from ...common.image import image_rgba, require_image_empty
 from ...common.selection import ImageEditWarning, SelectionPath
 from ...common.image_gesture import ImageGesture
 from ...common.viewport import report_image_edit_exception
@@ -34,11 +35,10 @@ class CreateCutoutShape(bpy.types.Operator):
     def execute(self, context):
         try:
             source = require_image_empty(self.source_object_name)
-            if is_animated_image(source.data):
-                raise ValueError("Cutout currently supports still images")
             if self.shape not in {"FLAT", "SOLID"}:
                 raise ValueError(f"Unsupported Cutout shape: {self.shape}")
-            rgba = image_rgba(source.data)
+            with current_frame(source) as frame:
+                rgba = image_rgba(frame)
             selection = cutout_selection_mask(
                 rgba, SelectionPath.from_json(self.selection_path_json), alpha_threshold=self.alpha_threshold,
             )

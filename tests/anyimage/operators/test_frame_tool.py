@@ -131,7 +131,7 @@ class FrameToolTest(BlenderTestCase):
         space.draw_handler_remove.assert_called_once_with("handle", "WINDOW")
 
 
-    def test_frame_rejects_an_animated_selected_image(self):
+    def test_frame_accepts_an_animated_selected_image(self):
         active = SimpleNamespace(
             name="Active",
             type="EMPTY",
@@ -149,5 +149,4 @@ class FrameToolTest(BlenderTestCase):
             selected_objects=(active, video),
         )
 
-        with self.assertRaisesRegex(ValueError, "still images"):
-            self.image_frame.selected_frame_sources(context)
+        self.assertEqual(self.image_frame.selected_frame_sources(context), (video, active))

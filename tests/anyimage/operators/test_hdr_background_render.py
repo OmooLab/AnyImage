@@ -15,7 +15,7 @@ def test_hdr_texture_preserves_premultiplied_color(hdr_texture, tmp_path, use_al
     source.pixels.foreach_set(np.tile([4, 2, 0.5, 1], 12).astype(np.float32))
     alpha = np.tile([0, 0.25, 0.5, 1], (3, 1)).astype(np.float32)
     path = tmp_path / "alpha.npy"
-    np.save(path, alpha)
+    np.save(path, alpha[None])
     snapshot = BackgroundInput.prepare(source, image_rgba(source))
     try:
         result = snapshot.apply(ImageEditTarget.capture(texture_context(hdr_texture))[0], path)

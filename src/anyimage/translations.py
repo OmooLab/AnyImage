@@ -4,8 +4,6 @@
 # 公共界面与图像目标
 COMMON = {
     'The selected image and its owner must be editable': '所选图像及其所属数据必须可编辑',
-    'Only still images are supported': '仅支持静态图像',
-    'Image gestures only support a still image': '图像手势仅支持静态图像',
     'The selection contains no visible image pixels': '选区不包含可见的图像像素',
     'The edit contains no visible image pixels': '编辑结果不包含可见的图像像素',
     'Select an Image Empty or a shader texture with an image': '请选择图像空物体或带有图像的着色器纹理节点',
@@ -62,7 +60,12 @@ CLIPBOARD = {
     'Clipboard replacement supports still images only': '剪贴板替换仅支持静态图像',
     'Unable to paste clipboard image: {error}': '无法粘贴剪贴板图像：{error}',
     'Paste Clipboard Image': '粘贴剪贴板图像',
-    'Paste and pack the clipboard image for the current editor': '在当前编辑器中粘贴并打包剪贴板图像',
+    'Paste an image or reference a video from the clipboard': '粘贴剪贴板图像或引用视频原文件',
+    'Video linked to original file: {path}': '视频依赖原文件：{path}',
+    'Cannot read the video': '无法读取视频',
+    'Extract Frames': '提取帧',
+    'Extracting Frames': '正在提取帧',
+    'Save the playback range as a PNG sequence and use it on this Image Empty': '将播放范围保存为 PNG 序列并用于当前图像空物体',
 }
 
 
@@ -87,7 +90,6 @@ COLOR = {
 # 重设画框
 FRAME = {
     'Frame\u200b': '重设画框',
-    'Frame only supports still images': '重设画框仅支持静态图像',
     'The active Image Empty is not a Frame source': '活动图像空物体不在重设画框来源中',
     'Frame does not overlap the active Image Empty': '画框区域与活动图像空物体没有重叠',
     'The selected Image Empties changed during Frame': '选中的图像空物体在重设画框期间发生了变化',
@@ -108,7 +110,6 @@ FRAME = {
 # 透视校正
 RECTIFY = {
     'Rectify Image Perspective': '校正图像透视',
-    'Rectify only supports a still image': '透视校正仅支持静态图像',
     'Rectify quad does not overlap the source image': '校正区域与原图没有重叠',
     'Rectify': '透视校正',
     'Select four corners of an image area to correct its perspective into a rectangle.': '选择图像区域的四个角，将其透视校正为矩形。',
@@ -171,6 +172,8 @@ GEOMETRY = {
     'Panorama conversion requires an image at least 2 x 1 pixels': '全景转换需要至少 2 x 1 像素的图像',
     'Convert to World': '转为世界环境',
     'Use the Image Empty as the scene environment': '将图像空物体用作场景的世界环境',
+    'Save the Blender file before processing a video or image sequence': '处理视频或图像序列前，请先保存 Blender 工程',
+    'Converting to Plane': '正在转为面片',
     'Convert to Plane': '转为面片',
     'Convert the complete Image Empty into a rectangular plane': '将完整的图像空物体转换为矩形平面',
 }

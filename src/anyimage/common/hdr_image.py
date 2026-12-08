@@ -40,10 +40,13 @@ def source_encoded_rgba(image, rgba):
     """Read float source samples, retaining unsaved or externally replaced pixels."""
     space = image.colorspace_settings.name
     mode = image.alpha_mode
-    if image.source == "FILE" and not image.is_dirty:
+    if image.source == "FILE" and (not image.is_dirty or image.packed_file):
         # Reading raw avoids lossy OCIO round trips and preserves hidden colors.
         reader = image.copy()
         try:
+            if image.is_dirty:
+                # In-place replacement can mark the packed file dirty without changing its pixels.
+                reader.buffers_free()
             if tuple(reader.size) == tuple(image.size) and np.array_equal(image_rgba(reader), rgba, equal_nan=True):
                 reader.colorspace_settings.name = "Non-Color"
                 reader.alpha_mode = "CHANNEL_PACKED"

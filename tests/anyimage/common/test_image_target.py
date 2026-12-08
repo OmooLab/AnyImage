@@ -1,4 +1,4 @@
-from anyimage.operators.upscale import apply_upscale_result, load_upscale_result
+from anyimage.operators.upscale import UpscaleImage, load_upscale_result
 from unittest.mock import patch
 
 import bpy
@@ -7,7 +7,7 @@ import pytest
 
 from anyimage.common import image as images
 from anyimage.common import image_target as targets
-from tests.support.image_texture import texture, texture_context, write_result
+from tests.support.image_texture import image_job_state, texture, texture_context, write_result
 
 
 @pytest.mark.parametrize("change", ["pixels", "colorspace", "alpha_mode"])
@@ -22,7 +22,7 @@ def test_in_place_edits_share_the_same_job_target(texture, tmp_path, change):
         texture.image.alpha_mode = "CHANNEL_PACKED"
     current, _ = targets.ImageEditTarget.capture(texture_context(texture))
     assert current is old
-    apply_upscale_result(old, write_result(tmp_path))
+    old.commit(load_upscale_result(old.image, write_result(tmp_path), tmp_path, output_size=(8, 6)), prepare_undo=True)
     assert tuple(texture.image.size) == (8, 6)
     current.validate_binding()
 
@@ -35,20 +35,19 @@ def test_target_uses_edit_tree_and_survives_renaming(texture, tmp_path):
     other = texture.id_data.nodes.new("ShaderNodeTexImage")
     texture.id_data.nodes.active = other
     context.space_data.edit_tree = None
-    write_result(tmp_path)
-    apply_upscale_result(target, tmp_path / "foreground.png")
+    target.commit(load_upscale_result(target.image, write_result(tmp_path), tmp_path, output_size=(8, 6)), prepare_undo=True)
     assert tuple(texture.image.size) == (8, 6)
     assert other.image is None
 
 
-@pytest.mark.parametrize("color_space,alpha_mode,filename,shared", [
-    ("sRGB", "PREMUL", "foreground.png", True),
-    ("AgX Base sRGB", "STRAIGHT", "upscale.png", False),
-    ("Filmic sRGB", "STRAIGHT", "foreground.png", False),
-    ("sRGB", "STRAIGHT", "upscale.png", True),
-    ("Non-Color", "CHANNEL_PACKED", "upscale.png", True),
+@pytest.mark.parametrize("color_space,alpha_mode,shared", [
+    ("sRGB", "PREMUL", True),
+    ("AgX Base sRGB", "STRAIGHT", False),
+    ("Filmic sRGB", "STRAIGHT", False),
+    ("sRGB", "STRAIGHT", True),
+    ("Non-Color", "CHANNEL_PACKED", True),
 ])
-def test_ai_result_uses_encoded_color_space_and_preserves_alpha(texture, tmp_path, color_space, alpha_mode, filename, shared):
+def test_ai_result_uses_encoded_color_space_and_preserves_alpha(texture, tmp_path, color_space, alpha_mode, shared):
     texture.image.colorspace_settings.name = color_space
     texture.image.alpha_mode = alpha_mode
     original = texture.image
@@ -57,8 +56,7 @@ def test_ai_result_uses_encoded_color_space_and_preserves_alpha(texture, tmp_pat
         other = texture.id_data.nodes.new("ShaderNodeTexImage")
         other.image = original
     target, _ = targets.ImageEditTarget.capture(texture_context(texture))
-    write_result(tmp_path, filename)
-    apply_upscale_result(target, tmp_path / filename)
+    target.commit(load_upscale_result(target.image, write_result(tmp_path), tmp_path, output_size=(8, 6)), prepare_undo=True)
     result = texture.image
     assert result.colorspace_settings.name == color_space
     assert result.alpha_mode == alpha_mode
@@ -115,8 +113,9 @@ def test_target_rejects_changed_identity_before_loading_result(texture, tmp_path
     else:
         bpy.data.images.remove(texture.image)
     count = len(bpy.data.images)
+    job = image_job_state(UpscaleImage, _image_target=target)
     with pytest.raises(RuntimeError, match="no longer available"):
-        apply_upscale_result(target, tmp_path / "foreground.png")
+        list(job.response(bpy.context, None))
     assert len(bpy.data.images) == count
 
 
@@ -150,8 +149,7 @@ def test_texture_commit_preserves_structure_and_isolates_users(texture, tmp_path
         area.spaces.active.image = original
     shared = reference in {"same_tree", "other_material", "empty", "brush"}
     links = [(link.from_socket, link.to_socket) for link in texture.id_data.links]
-    write_result(tmp_path)
-    apply_upscale_result(target, tmp_path / "foreground.png")
+    target.commit(load_upscale_result(target.image, write_result(tmp_path), tmp_path, output_size=(8, 6)), prepare_undo=True)
     assert (texture.image == original) == (not shared)
     assert tuple(texture.image.size) == (8, 6)
     assert texture.image.colorspace_settings.name == "Non-Color"
@@ -178,9 +176,9 @@ def test_texture_commit_preserves_structure_and_isolates_users(texture, tmp_path
 
 
 @pytest.mark.parametrize("source", ["MOVIE", "SEQUENCE"])
-def test_target_rejects_animated_image(texture, source):
+def test_target_rejects_unreadable_animation(texture, source):
     texture.image.source = source
-    with pytest.raises(RuntimeError, match="Only still images"):
+    with pytest.raises(ValueError, match="readable external file"):
         targets.ImageEditTarget.capture(texture_context(texture))
 
 
@@ -190,7 +188,7 @@ def test_failed_texture_assignment_restores_source(texture, tmp_path, shared):
     original.pixels.foreach_set(np.tile([0.1, 0.3, 0.7, 0.5], 12).astype(np.float32))
     packed = bytes(original.packed_file.data)
     pixels = images.image_pixels(original)
-    result = load_upscale_result(original, write_result(tmp_path))
+    result = load_upscale_result(original, write_result(tmp_path), tmp_path, output_size=(8, 6))
     count = len(bpy.data.images) - 1
 
     class FailingTarget:
@@ -210,9 +208,9 @@ def test_failed_texture_assignment_restores_source(texture, tmp_path, shared):
                 self.failed = True
                 raise RuntimeError("Assignment failed")
 
-    with patch.object(targets, "has_other_image_user", return_value=shared):
+    with patch.object(images, "has_other_image_user", return_value=shared):
         with pytest.raises(RuntimeError, match="Assignment failed"):
-            targets.replace_texture_image(FailingTarget(), result)
+            images.replace_image(FailingTarget(), result)
     assert texture.image == original
     assert tuple(original.size) == (4, 3)
     assert bytes(original.packed_file.data) == packed

@@ -4,6 +4,7 @@ from .operators.seamless import (
     CreateSeamlessGroup, SetSeamlessGroup, group_crypto, members, seamless_groups, selected_names,
 )
 from .operators.convert_to_plane import ConvertToPlane
+from .operators.extract_frames import ExtractFrames
 from .operators.convert_to_world import ConvertToWorld
 from .operators.color_match import MatchColorReference, SetColorReference
 from .operators.bake_mesh import BakeMesh
@@ -16,6 +17,9 @@ class ImageMenuLite(bpy.types.Menu):
     def draw(self, context):
         layout = self.layout
         layout.operator_context = "INVOKE_DEFAULT"
+        if ExtractFrames.poll(context):
+            layout.operator(ExtractFrames.bl_idname, icon="RENDER_ANIMATION")
+            layout.separator()
         layout.operator(ConvertToPlane.bl_idname, icon="IMAGE_PLANE")
         layout.operator(ConvertToWorld.bl_idname, icon="WORLD")
         layout.operator(SetColorReference.bl_idname, icon="EYEDROPPER")

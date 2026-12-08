@@ -4,21 +4,20 @@ from unittest.mock import patch
 import bpy
 import numpy as np
 import pytest
-from PIL import Image
 
 from anyimage.common.image import image_pixels
 from anyimage.common.image_target import ImageEditTarget
 from anyimage.operators.upscale import UpscaleImage
 from tests.support.blender import BlenderTestCase
+from tests.support.image_texture import image_job_state
 
 
 class UpscaleOperatorTest(BlenderTestCase):
     def test_upscale_operator_opens_setup_when_required_ai_is_missing(self):
         expected = {"CANCELLED"}
         operator = self.upscale.UpscaleImage()
-        with patch.object(
-            self.upscale,
-            "invoke_ai_setup_if_needed",
+        with patch(
+            "anyimage.common.ai.invoke_ai_setup_if_needed",
             return_value=expected,
         ) as setup:
             result = operator.invoke(None, None)
@@ -31,9 +30,8 @@ class UpscaleOperatorTest(BlenderTestCase):
         context = object()
         expected = {"FINISHED"}
         with (
-            patch.object(
-                self.upscale,
-                "invoke_ai_setup_if_needed",
+            patch(
+                "anyimage.common.ai.invoke_ai_setup_if_needed",
                 return_value=None,
             ),
             patch.object(
@@ -64,20 +62,20 @@ def test_upscale_result_replacement_undo_restores_source(tmp_path, shared, float
         bpy.context.scene.collection.objects.link(other)
     owner_name, source_name = owner.name, source.name
     other_name = other.name if other else None
-    path = tmp_path / "upscale.png"
-    Image.new("RGBA", (16, 16), (32, 64, 96, 128)).save(path)
+    path = tmp_path / "upscale.npy"
+    np.save(path, np.full((16, 16, 4), (32, 64, 96, 128), np.uint8)[None])
     bpy.context.preferences.edit.use_global_undo = True
     try:
         bpy.ops.ed.undo_push(message="Before Upscale")
         target, _ = ImageEditTarget.capture(SimpleNamespace(object=owner))
-        operator = SimpleNamespace(_image_target=target,
-                                   _model="HAT_GAN_X4_SHARPER", _linear_range=None)
+        operator = image_job_state(UpscaleImage, _image_target=target, _temporary=SimpleNamespace(name=tmp_path),
+                                   _model="HAT_GAN_X4_SHARPER", _ranges=[None], _output_size=(16, 16))
         source.alpha_mode = "CHANNEL_PACKED"
         source.pixels[0] = .25
         source.update()
         before = image_pixels(source)
 
-        UpscaleImage.response(operator, bpy.context, SimpleNamespace(file=lambda _: path))
+        list(UpscaleImage.response(operator, bpy.context, SimpleNamespace(file=lambda _: path)))
         assert tuple(owner.data.size) == (16, 16)
         assert owner.data.is_float == floating
         assert owner.data.alpha_mode == "CHANNEL_PACKED"

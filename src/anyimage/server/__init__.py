@@ -24,7 +24,7 @@ def _run_model_job(handler, context, parameters):
 def create_model_manager(job_server):
     from .model_manager import ModelManager
 
-    return ModelManager(job_server.storage_root / "models")
+    return ModelManager(job_server.root / "models")
 
 
 @server.job("download_model")

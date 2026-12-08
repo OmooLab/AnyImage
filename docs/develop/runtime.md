@@ -19,9 +19,9 @@ flowchart TD
 | `generate_cutout_artifacts` | `jobs/cutout.py` 按请求生成深度和法线 |
 | `generate_panorama_geometry` | `jobs/panorama.py` 生成全景径向深度、法线和烘焙权重 |
 
-`media/input.py` 校验输入图片，`media/resolution.py` 限制分析尺寸，Server 处理静态图片。Job 在阶段边界直接调用 BlendJob 的 `context.check_cancelled()`；分块推理将同一回调传入处理循环。进度通过 `context.progress()` 返回，Operator 清理 Blender 导出的临时输入。
+`media/input.py` 校验静态图片并限制分析尺寸，`media/frames.py` 按选定范围读取序列帧并顺序写入 NPY。Job 在阶段边界直接调用 BlendJob 的 `context.check_cancelled()`；分块推理将同一回调传入处理循环。进度通过 `context.progress()` 返回，Operator 清理 Blender 导出的临时输入。
 
-背景移除与放大的 Job 负责源图读取、模型选择、Alpha 合成和结果保存；`models/onnx_*.py` 负责各模型的输入转换与推理。背景移除先生成一份 Alpha，再按请求保存连续值或与原图 Alpha 相乘写出前景。放大将模型结果缩放为源图的两倍尺寸，并恢复对应尺寸的原图 Alpha。
+背景移除与放大的 Job 各自加载一次模型会话，逐帧推理并保存结果。`models/onnx_*.py` 负责各模型的输入转换与推理。背景移除将前景遮罩交给 Blender 与源 Alpha 相乘。放大将模型结果缩放为源图的两倍尺寸，并恢复对应尺寸的原图 Alpha。
 
 `geometry/prediction_artifacts.py` 一次读取源图，分别保留 RGB、Alpha 和原始尺寸；RGB 在内存中缩放后交给 `models/geometry.py` 的 `infer_geometry()` 推理，返回统一的 `GeometryFrame`。深度、法线和元数据写入器共享这次预测及缩放到预测尺寸的 Alpha，法线保留源图尺寸。参考深度由 Blender 侧按产物 Alpha 计算，文件协议见 [Job 产物](outputs.md)。
 

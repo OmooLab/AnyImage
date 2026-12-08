@@ -6,7 +6,8 @@ import time
 import bpy
 
 from . import polygon as polygon_geometry
-from .image import image_empty_bounds, is_animated_image, is_image_empty
+from .animation import image_size
+from .image import image_empty_bounds, is_image_empty
 from .selection import ImageEditWarning, SelectionPath
 from .tool_status import set_tool_status
 from .viewport import (
@@ -231,9 +232,6 @@ class ImageGesture:
             if source_object is None:
                 return {"PASS_THROUGH"}
             point = (event.mouse_region_x, event.mouse_region_y)
-        if is_animated_image(source_object.data):
-            self.report({"WARNING"}, "Image gestures only support a still image")
-            return {"CANCELLED"}
         self._source_object = source_object
         self._source_image = source_object.data
         self._source_matrix = source_object.matrix_world.copy()
@@ -276,7 +274,7 @@ class ImageGesture:
             context.region_data,
             self._source_matrix,
             image_empty_bounds(source_object),
-            tuple(source_object.data.size),
+            image_size(source_object.data),
         )
         selection_path = SelectionPath(
             points=selection_path,

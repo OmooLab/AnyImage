@@ -6,8 +6,25 @@ import bpy
 
 from ..ai_preferences import configured_device, configured_geometry_model
 from ..preferences import addon_preferences
-from ..runtime import runtime
+from ..runtime import JobOperator, runtime
+from .animation import animation_needs_save
+from .image_target import editable_ai_image
 from ..server import model_catalog as shared_model_catalog
+
+
+def load_result_frames(path, count):
+    import numpy as np
+
+    try:
+        array = np.load(path, mmap_mode="r" if count > 1 else None, allow_pickle=False)
+    except (OSError, ValueError, EOFError) as error:
+        raise RuntimeError(f"Unable to read the {Path(path).stem} result") from error
+    if not isinstance(array, np.ndarray):
+        array.close()
+        raise RuntimeError(f"Invalid {Path(path).stem} result")
+    if not array.ndim or array.shape[0] != count:
+        raise RuntimeError("Unexpected sequence result")
+    return array
 
 
 def server_root(location):
@@ -44,7 +61,7 @@ def model_files_installed(root, model):
 def model_catalog():
     """Read local model installation state and the current server snapshot."""
     errors = runtime.resource("model_manager").get("validation_errors", {})
-    root = runtime.storage_root()
+    root = runtime.root()
     return tuple(
         {
             **shared_model_catalog.model_record(model, model_files_installed(root, model)),
@@ -110,7 +127,7 @@ def require_model(model_key):
     if model is None:
         raise RuntimeError(f"Unknown model: {model_key}")
     errors = runtime.resource("model_manager").get("validation_errors", {})
-    if errors.get(model_key) or not model_files_installed(runtime.storage_root(), model):
+    if errors.get(model_key) or not model_files_installed(runtime.root(), model):
         raise RuntimeError(f"Download {model.label} first")
 
 
@@ -128,3 +145,25 @@ def geometry_job_parameters(context):
     if model == "MOGE3_VITL":
         parameters["refine_steps"] = int(getattr(preferences, "geometry_refine_steps", 1))
     return parameters
+
+
+def invoke_edit(operator, context):
+    if animation_needs_save(operator, editable_ai_image(context)):
+        return {"CANCELLED"}
+    setup = invoke_ai_setup_if_needed(operator)
+    return setup if setup is not None else operator.execute(context)
+
+
+def execute_edit(operator, context):
+    image = editable_ai_image(context)
+    if animation_needs_save(operator, image):
+        return {"CANCELLED"}
+    if getattr(image, "source", None) == "MOVIE":
+        status = bpy.ops.anyimage.extract_frames(after_extract=operator.job_type)
+        return {"FINISHED"} if "RUNNING_MODAL" in status else status
+    return JobOperator.execute(operator, context)
+
+
+def push_edit_undo(label):
+    if "FINISHED" not in bpy.ops.ed.undo_push(message=label):
+        raise RuntimeError(f"Unable to create the {label} Undo step")

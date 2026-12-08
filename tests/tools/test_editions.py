@@ -87,6 +87,9 @@ import scipy.optimize
 from materialyoucolor.quantize import QuantizeCelebi
 import bpy
 
+for module in Path(bpy.utils.resource_path("LOCAL")).glob("python/lib/**/site-packages/PyOpenColorIO"):
+    sys.path.insert(0, str(module.parent))
+
 package_root = (Path(__file__).parent / 'second_repo' / 'anyimage').resolve()
 def audit_readonly_package(event, args):
     if event == 'open' and isinstance(args[0], (str, bytes, os.PathLike)):
@@ -108,7 +111,7 @@ lite.register()
 settings = bpy.context.scene.anyimage_settings
 assert settings.cutout_edge_length > 0
 assert not hasattr(settings, 'cutout_generate_normal')
-assert not hasattr(lite.PreferencesLite, 'storage_root')
+assert not hasattr(lite.PreferencesLite, 'root')
 assert 'blendjob' not in sys.modules
 image = bpy.data.images.new('Lite source', width=4, height=4, alpha=True)
 image.pixels.foreach_set(np.ones(4 * 4 * 4, dtype=np.float32))
@@ -139,6 +142,29 @@ assert tuple(texture.image.size) == (4, 2)
 assert bpy.data.objects.get('Lite source') is None
 bpy.context.view_layer.objects.active = plane_source
 assert bpy.ops.anyimage.convert_to_plane() == {'FINISHED'}
+from PIL import Image
+folder = Path(__file__).parent
+for number in (4, 5):
+    Image.new('RGBA', (8, 4), (number * 32, 0, 0, 128)).save(folder / f'clip{number:04}.png')
+clip = bpy.data.objects.new('Lite sequence', None)
+clip.empty_display_type = 'IMAGE'
+clip.data = bpy.data.images.load(str(folder / 'clip0004.png'))
+clip.data.source = 'SEQUENCE'
+clip.image_user.use_cyclic = False
+clip.image_user.use_auto_refresh = False
+clip.image_user.frame_start = 76
+clip.image_user.frame_duration = 2
+clip.image_user.frame_offset = 3
+bpy.context.collection.objects.link(clip)
+bpy.context.view_layer.objects.active = clip
+bpy.ops.wm.save_as_mainfile(filepath=str(folder / 'lite.blend'))
+assert bpy.ops.anyimage.convert_to_plane() == {'FINISHED'}
+node = next(n for n in bpy.context.object.active_material.node_tree.nodes if n.type == 'TEX_IMAGE')
+assert node.image.source == 'SEQUENCE' and node.image.colorspace_settings.name == 'Linear Rec.709'
+assert node.image_user.use_cyclic and node.image_user.use_auto_refresh
+assert (node.image_user.frame_start, node.image_user.frame_offset, node.image_user.frame_duration) == (76, 3, 2)
+assert len(list((folder / 'AnyImage').rglob('*.exr'))) == 2
+assert 'blendjob' not in sys.modules
 lite.unregister()
 sys.meta_path.remove(blocker)
 full = importlib.import_module('first_repo.anyimage')

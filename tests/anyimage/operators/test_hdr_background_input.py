@@ -4,14 +4,13 @@ from unittest.mock import patch
 import bpy
 import numpy as np
 import pytest
-from anyimage.server.media.input import load_ai_input
 
 from anyimage.operators.remove_background import BackgroundInput
 from anyimage.common.hdr_image import save_hdr_image
 from anyimage.common.image import image_pixels, image_content_state, image_rgba, restore_image_content
 from anyimage.common.image_input import cleanup_image_input
 from anyimage.common.image_target import ImageEditTarget
-from anyimage.common import image_target as targets
+from anyimage.common import image as images
 from tests.support.image_texture import hdr_texture, texture, texture_context
 
 
@@ -20,7 +19,7 @@ def test_hdr_recognition_has_straight_color_and_source_opacity(hdr_texture):
     rgba = np.array([[[1, 1, 1, .5], [2, 2, 2, 1]]], dtype=np.float32)
     snapshot = BackgroundInput.prepare(source, rgba)
     try:
-        preview = load_ai_input(snapshot.path, as_bytes=True)
+        preview = np.load(snapshot.path)
         np.testing.assert_array_equal(preview, [[[213, 213, 213, 128], [213, 213, 213, 255]]])
     finally:
         cleanup_image_input(snapshot.path)
@@ -37,7 +36,7 @@ def test_failed_hdr_undo_preserves_pixels_with_unused_alpha(hdr_texture, tmp_pat
     target, rgba = ImageEditTarget.capture(texture_context(hdr_texture))
     snapshot = BackgroundInput.prepare(image, rgba)
     path = tmp_path / "alpha.npy"
-    np.save(path, np.ones((3, 4), np.float32))
+    np.save(path, np.ones((3, 4), np.float32)[None])
     try:
         with patch.object(background_image, "bpy", SimpleNamespace(
             data=bpy.data, ops=SimpleNamespace(ed=SimpleNamespace(undo_push=lambda **_: {"CANCELLED"})),
@@ -60,7 +59,7 @@ def test_queued_hdr_results_follow_successful_target_replacements(hdr_texture, t
     before = image_rgba(first_target.image).copy()
     path = tmp_path / "alpha.npy"
     try:
-        np.save(path, np.full(before.shape[:2], 0.2, np.float32))
+        np.save(path, np.full(before.shape[:2], 0.2, np.float32)[None])
         first.apply(first_target, path)
         previous_result = image_rgba(first_target.image).copy()
         first_target.image.pixels.foreach_set(np.flipud(previous_result).ravel())
@@ -72,7 +71,7 @@ def test_queued_hdr_results_follow_successful_target_replacements(hdr_texture, t
             undo_baselines.append(image_rgba(first_target.image).copy())
             return {"FINISHED"}
 
-        np.save(path, np.full(before.shape[:2], 0.7, np.float32))
+        np.save(path, np.full(before.shape[:2], 0.7, np.float32)[None])
         with patch.object(background_image, "bpy", SimpleNamespace(
             data=bpy.data, ops=SimpleNamespace(ed=SimpleNamespace(undo_push=push_undo)),
         )):
@@ -123,7 +122,7 @@ def test_hdr_commit_keeps_float_pixels_and_transaction(hdr_texture, tmp_path, so
     original_state = image_content_state(source)
     alpha = np.linspace(0.03, 0.91, 12, dtype=np.float32).reshape(3, 4)
     alpha_path = tmp_path / "alpha.npy"
-    np.save(alpha_path, alpha)
+    np.save(alpha_path, alpha[None])
     try:
         preview = np.load(snapshot.path)
         assert preview.shape == (3, 4, 4)
@@ -165,7 +164,7 @@ def test_hdr_rejects_invalid_result_and_source_changes(hdr_texture, tmp_path, in
     if invalid == "nan": alpha[0, 0] = np.nan
     if invalid == "range": alpha[0, 0] = 2
     path = tmp_path / "alpha.npy"
-    np.save(path, alpha)
+    np.save(path, alpha[None])
     if invalid == "corrupt": path.write_bytes(b"broken")
     if invalid == "source": target.image.pixels[4] = 20
     if invalid == "colorspace": target.image.colorspace_settings.name = "ACEScg"
@@ -223,7 +222,7 @@ def test_straight_exr_only_changes_alpha(hdr_texture, tmp_path):
     np.testing.assert_allclose(before[..., :3], encoded[..., :3] * encoded[..., 3:4], atol=1e-7)
     snapshot = BackgroundInput.prepare(source, image_rgba(source))
     alpha_path = tmp_path / "alpha.npy"
-    np.save(alpha_path, np.full((3, 4), 0.3, np.float32))
+    np.save(alpha_path, np.full((3, 4), 0.3, np.float32)[None])
     try:
         result = snapshot.apply(ImageEditTarget.capture(texture_context(hdr_texture))[0], alpha_path)
         rgba = image_rgba(result)
@@ -239,16 +238,17 @@ def test_hdr_failed_commit_restores_unsaved_source(hdr_texture, tmp_path):
     before = image_rgba(target.image).copy()
     original_source = target.image.source
     alpha_path = tmp_path / "alpha.npy"
-    np.save(alpha_path, np.full((3, 4), 0.3, np.float32))
-    pack_result = targets.pack_image_result
+    np.save(alpha_path, np.full((3, 4), 0.3, np.float32)[None])
+    restore = images.restore_image_content
 
-    def fail_after_write(*args):
-        pack_result(*args)
-        raise RuntimeError("Commit failed")
+    def fail_after_write(image, state):
+        restore(image, state)
+        if state["source"] != original_source:
+            raise RuntimeError("Commit failed")
 
     count = len(bpy.data.images)
     try:
-        with patch.object(targets, "pack_image_result", side_effect=fail_after_write):
+        with patch.object(images, "restore_image_content", side_effect=fail_after_write):
             with pytest.raises(RuntimeError, match="Commit failed"):
                 snapshot.apply(target, alpha_path, prepare_undo=True)
         np.testing.assert_array_equal(image_rgba(target.image), before)

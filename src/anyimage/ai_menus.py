@@ -1,9 +1,11 @@
 import bpy
+from .common.animation import image_size
 from .common.image_target import is_image_object
 from .menus import SeamlessGroupMenu
 
-from .common.image_target import editable_still_image
+from .common.image_target import editable_ai_image
 from .operators.convert_to_plane import ConvertToPlane
+from .operators.extract_frames import ExtractFrames
 from .operators.convert_to_world import ConvertToWorld
 from .operators.color_match import MatchColorReference, SetColorReference
 from .operators.bake_mesh import BakeMesh
@@ -22,6 +24,9 @@ class ImageMenu(bpy.types.Menu):
     def draw(self, context):
         layout = self.layout
         layout.operator_context = "INVOKE_DEFAULT"
+        if ExtractFrames.poll(context):
+            layout.operator(ExtractFrames.bl_idname, icon="RENDER_ANIMATION")
+            layout.separator()
         layout.operator(ConvertToPlane.bl_idname, icon="IMAGE_PLANE")
         layout.operator(ConvertToDepthPlane.bl_idname, icon="MOD_DISPLACE")
         layout.operator(ConvertToReliefPlane.bl_idname, icon="MOD_DISPLACE")
@@ -83,7 +88,10 @@ def draw_image_actions(layout, context, *, seamless=False):
 
 
 def upscale_menu_label(context):
-    output_size = upscale_output_size(editable_still_image(context))
+    try:
+        output_size = upscale_output_size(image_size(editable_ai_image(context)))
+    except ValueError:
+        return "Upscale"
     if output_size is None:
         return "Upscale"
     width, height = output_size

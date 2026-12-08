@@ -195,7 +195,7 @@ class BlenderTestCase(unittest.TestCase):
             unregister=timer_callbacks.remove,
         )
         preferences = SimpleNamespace(
-            storage_root=server_storage.name,
+            root=server_storage.name,
             device="CUDA",
             upscale_model="REALESRGAN_GENERAL_WDN_X4V3",
             max_ai_input_size=2048,

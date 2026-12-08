@@ -25,7 +25,11 @@ from ...common.viewport import (
 )
 from ...common.selection import ImageEditWarning
 from ...common.object import conversion_source
-from ...common.image import image_content_signature, create_linear_image_edit_result, image_pixels, image_empty_bounds, replace_empty_image, require_image_empty, is_animated_image
+from ...common.animation import current_frame, image_size
+from ...common.image import (
+    create_linear_image_edit_result, image_content_signature, image_empty_bounds,
+    image_pixels, replace_image, require_image_empty,
+)
 from ...common.projective_image import premultiplied_rgba, warp_projective_pixels
 from ...common.color_space import image_rgba_to_linear
 from .geometry import (
@@ -93,7 +97,8 @@ def aspect_ratio_label(aspect_ratio, preset_label=None):
 def read_rectify_source(operator):
     """Read and check the source of an interactive perspective preview."""
     source = conversion_source(operator)
-    pixels = image_pixels(source.data)
+    with current_frame(source) as frame:
+        pixels = image_pixels(frame)
     if image_content_signature(source.data, pixels) != operator._source_signature:
         raise RuntimeError("The conversion source image has changed")
     return source, pixels
@@ -101,7 +106,7 @@ def read_rectify_source(operator):
 
 def _rectify_sampling_pixels(image, pixels):
     linear = image_rgba_to_linear(image, pixels.reshape(-1, 4))
-    return premultiplied_rgba(linear, image.size)
+    return premultiplied_rgba(linear, image_size(image))
 
 
 class RectifyImagePerspective(bpy.types.Operator):
@@ -217,16 +222,15 @@ class RectifyImagePerspective(bpy.types.Operator):
         source_object = clicked_image_source(context, event)
         if source_object is None:
             return {"PASS_THROUGH"}
-        if is_animated_image(source_object.data):
-            self.report(
-                {"WARNING"},
-                "Rectify only supports a still image",
-            )
+        try:
+            with current_frame(source_object) as frame:
+                self._source_signature = image_content_signature(source_object.data, image_pixels(frame))
+        except ValueError as error:
+            self.report({"WARNING"}, str(error))
             return {"CANCELLED"}
         self.source_object_name = source_object.name
         self._source_object = source_object
         self._source_image = source_object.data
-        self._source_signature = image_content_signature(source_object.data)
         self._source_matrix = source_object.matrix_world.copy()
         self._phase = "POINTS"
         self._preview_texture = None
@@ -312,13 +316,13 @@ class RectifyImagePerspective(bpy.types.Operator):
         validated_corner_ring(self._points, MIN_QUAD_AREA)
         source, pixels = read_rectify_source(self)
         image = source.data
-        image_size = tuple(image.size)
+        size = image_size(image)
         quad = screen_path_to_image_pixels(
             self._points, context.region, context.region_data, self._source_matrix,
-            image_empty_bounds(source), image_size,
+            image_empty_bounds(source, size), size,
         )
         quad = canonical_perspective_quad(quad)
-        if not perspective_quad_overlaps_image(quad, image_size):
+        if not perspective_quad_overlaps_image(quad, size):
             raise ImageEditWarning("Rectify quad does not overlap the source image")
 
         self._source_premultiplied = _rectify_sampling_pixels(image, pixels)
@@ -348,20 +352,19 @@ class RectifyImagePerspective(bpy.types.Operator):
                 else require_image_empty(self.source_object_name)
             )
             self.source_object_name = source_object.name
-            if is_animated_image(source_object.data):
-                raise RuntimeError("Rectify only supports a still image")
             quad = np.asarray(self.corners).reshape(4, 2)
             sampling_pixels = self._source_premultiplied
             if sampling_pixels is None:
                 validate_perspective_quad(quad)
-                if not perspective_quad_overlaps_image(quad, tuple(source_object.data.size)):
+                if not perspective_quad_overlaps_image(quad, image_size(source_object.data)):
                     raise ImageEditWarning("Rectify quad does not overlap the source image")
-                sampling_pixels = _rectify_sampling_pixels(source_object.data, image_pixels(source_object.data))
+                with current_frame(source_object) as frame:
+                    sampling_pixels = _rectify_sampling_pixels(frame, image_pixels(frame))
             rgba, placement_bounds = extract_perspective_pixels(
                 sampling_pixels, quad, self.aspect_ratio,
             )
             result_image = create_linear_image_edit_result(source_object.data, rgba)
-            replace_empty_image(
+            replace_image(
                 source_object,
                 result_image,
                 placement_bounds=placement_bounds,

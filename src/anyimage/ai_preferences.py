@@ -21,7 +21,7 @@ from .server.model_catalog import (
     UPSCALE_MODELS,
 )
 
-DEFAULT_STORAGE_ROOT = Path.home() / ".anyimage"
+DEFAULT_ROOT = Path.home() / ".anyimage"
 DEVICE_LABELS = {
     "directml": ("DirectML", "Windows GPU (DirectML)"),
     "coreml": ("CoreML", "Apple CoreML"),
@@ -37,20 +37,30 @@ BACKGROUND_MODEL_ITEMS = tuple(
 )
 
 
-def storage_root(path=None):
+def migrate_root_preference():
+    """Move the saved server location to the renamed Blender property once."""
+    preferences = addon_preferences()
+    if not isinstance(preferences, Preferences) or "storage_root" not in preferences:
+        return
+    if not preferences.is_property_set("root"):
+        preferences.root = preferences["storage_root"]
+    del preferences["storage_root"]
+
+
+def root(path=None):
     """Read the Server location or persist a new one in Blender preferences."""
     preferences = addon_preferences()
     if path is not None:
-        previous = preferences.storage_root
-        preferences.storage_root = str(path)
+        previous = preferences.root
+        preferences.root = str(path)
         try:
             if "FINISHED" not in bpy.ops.wm.save_userpref():
                 raise RuntimeError("Unable to save the Server location")
         except Exception:
-            preferences.storage_root = previous
+            preferences.root = previous
             raise
-    configured = getattr(preferences, "storage_root", "")
-    return Path(bpy.path.abspath(configured)) if configured else DEFAULT_STORAGE_ROOT
+    configured = getattr(preferences, "root", "")
+    return Path(bpy.path.abspath(configured)) if configured else DEFAULT_ROOT
 
 
 def _configured_model(context, property_name, models, default):
@@ -124,14 +134,14 @@ def geometry_model_items(_owner, _context):
 class Preferences(PreferencesLite):
     bl_idname = ADDON_PACKAGE
 
-    storage_root: bpy.props.StringProperty(
+    root: bpy.props.StringProperty(
         name="Server Root Folder",
         description=(
             "Choose where Any Image stores its AI environment, downloaded models, and job files."
         ),
         subtype="DIR_PATH",
         options={"HIDDEN"},
-        default=str(DEFAULT_STORAGE_ROOT),
+        default=str(DEFAULT_ROOT),
     )
 
     device: bpy.props.EnumProperty(
@@ -150,10 +160,7 @@ class Preferences(PreferencesLite):
 
     max_ai_input_size: bpy.props.IntProperty(
         name="Maximum AI Input Size",
-        description=(
-            "Limit the longest image edge used for depth, normal, and selection refinement. "
-            "Upscale requires a source image smaller than this limit."
-        ),
+        description="Limit the longest input edge for depth and normal generation and upscaling",
         default=DEFAULT_MAX_AI_INPUT_SIZE,
         min=MIN_MAX_AI_INPUT_SIZE,
         max=MAX_MAX_AI_INPUT_SIZE,
@@ -205,7 +212,7 @@ class Preferences(PreferencesLite):
 
         server = self._draw_box(layout, "AI Server")
         location_row = server.row(align=True)
-        location_row.label(text=str(storage_root()), icon="FILE_FOLDER")
+        location_row.label(text=str(root()), icon="FILE_FOLDER")
         if not status["environment_ready"]:
             setup_row = server.row(align=True)
             setup_row.enabled = (runtime.state() == "UNAVAILABLE")
@@ -214,8 +221,9 @@ class Preferences(PreferencesLite):
                 icon="IMPORT",
             )
         else:
-            migrate_row = location_row.row(align=True)
-            migrate_row.operator("anyimage.migrate_storage", icon="FILE_FOLDER")
+            storage_actions = location_row.row(align=True)
+            storage_actions.operator("anyimage.migrate_storage", icon="FILE_FOLDER")
+            storage_actions.operator("anyimage.clear_storage", icon="TRASH")
             server.label(text="Installed", icon="CHECKMARK")
             draw_ai_setup(server, status)
 

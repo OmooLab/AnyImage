@@ -46,7 +46,7 @@ def source():
     return obj
 
 
-def test_world_conversion_requires_a_static_panorama_source(source):
+def test_world_conversion_requires_readable_panorama_dimensions(source):
     assert ConvertToWorld.poll(bpy.context)
     source.data.scale(1, 8)
     assert not ConvertToWorld.poll(bpy.context)
@@ -81,7 +81,7 @@ def test_entry_crops_arbitrary_aspect_before_submitting_and_warns(source, monkey
         bpy.utils.unregister_class(convert_to_panorama.ConvertToPanorama)
 
 
-@pytest.mark.parametrize("image_source,size", [("MOVIE", (32, 16)), ("SEQUENCE", (32, 16)), ("FILE", (1, 32))])
+@pytest.mark.parametrize("image_source,size", [("MOVIE", (1, 32)), ("SEQUENCE", (32, 16)), ("FILE", (1, 32))])
 def test_invalid_input_is_rejected_before_setup(image_source, size, monkeypatch):
     setup = Mock()
     monkeypatch.setattr(convert_to_panorama, "invoke_ai_setup_if_needed", setup)
@@ -108,7 +108,7 @@ def artifacts(tmp_path, source):
                                _highlight_threshold=None,
                                crop_bounds=panorama_crop_bounds(*source.data.size))
     left, top, right, bottom = operator.crop_bounds
-    operator._color_path = write_material_color(tmp_path, operator._color_format, image_rgba(source.data)[top:bottom, left:right])
+    operator._color_path = write_material_color(tmp_path / "color", operator._color_format, image_rgba(source.data)[top:bottom, left:right])
     return result, operator
 
 
@@ -224,7 +224,7 @@ def test_panorama_preserves_hdr_pixels_color_space_and_alpha(source, artifacts, 
     source.data = hdr
     operator._source_image = hdr
     operator._color_format = ImageFormat.capture(hdr)
-    operator._color_path = write_material_color(operator._color_path.parent, operator._color_format, image_rgba(hdr))
+    operator._color_path = write_material_color(operator._color_path.with_name("color"), operator._color_format, image_rgba(hdr))
     if shared:
         other = source.copy()
         bpy.context.collection.objects.link(other)

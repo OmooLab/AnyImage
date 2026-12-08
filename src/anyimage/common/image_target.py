@@ -6,19 +6,18 @@ from weakref import WeakValueDictionary
 
 import bpy
 
+from .animation import current_frame
 from .image import (
     TEMPORARY_IMAGE_PREVIEW_PROPERTY,
     image_content_state,
     pack_image_result,
-    has_other_image_user,
-    image_pixels,
     image_rgba,
     is_static_image,
     owner_image,
-    image_user_settings,
+    set_playback,
     is_animated_image,
     is_image_empty,
-    replace_empty_image,
+    replace_image,
     restore_image_content,
 )
 
@@ -133,40 +132,9 @@ def image_edit_owner(context):
     return owner
 
 
-def editable_still_image(context):
-    """Return the current image when it can be edited as a still."""
+def editable_ai_image(context):
     image = owner_image(image_edit_owner(context))
-    return image if is_static_image(image) else None
-
-
-def replace_texture_image(node, result_image):
-    """Commit one texture image transaction while preserving other users."""
-    try:
-        source_image = node.image
-        original_timing = image_user_settings(node)
-        original_auto_refresh = node.image_user.use_auto_refresh
-        original_content = None
-        try:
-            if has_other_image_user(node):
-                pack_image_result(result_image)
-                final_image = result_image
-            else:
-                original_content = image_content_state(source_image)
-                pack_image_result(result_image, source_image)
-                final_image = source_image
-            node.image = final_image
-        except Exception:
-            if original_content is not None:
-                restore_image_content(source_image, original_content)
-            node.image = source_image
-            user = node.image_user
-            (user.frame_start, user.frame_offset, user.frame_duration, user.use_cyclic) = original_timing
-            user.use_auto_refresh = original_auto_refresh
-            raise
-        return final_image
-    finally:
-        if result_image.users == 0:
-            bpy.data.images.remove(result_image)
+    return image if is_animated_image(image) or is_static_image(image) else None
 
 
 def prepare_image_undo(image):
@@ -208,13 +176,17 @@ class ImageEditTarget:
 
     @classmethod
     def capture(cls, context):
-        """Return the target and its current top-down RGBA from one pixel read."""
+        """Bind the owner and capture still image pixels."""
+        target = cls.bind(context)
+        with current_frame(target.owner) as image:
+            return target, image_rgba(image)
+
+    @classmethod
+    def bind(cls, context):
         owner = image_edit_owner(context)
         if owner is None:
             raise RuntimeError("Select an Image Empty or a shader texture with an image")
         image = owner_image(owner)
-        if is_animated_image(image):
-            raise RuntimeError("Only still images are supported")
         tree = None if is_image_empty(owner) else owner.id_data
         object_owner = None
         if tree is not None and getattr(getattr(context, "space_data", None), "type", None) != "NODE_EDITOR":
@@ -228,14 +200,15 @@ class ImageEditTarget:
                 identity = uuid4().hex
                 owner["anyimage_identity"] = identity
         key = (object_owner or owner).as_pointer()
-        pixels = image_pixels(image)
         target = cls(owner, image, tree, identity, object_owner, material, material_slot)
+        if is_animated_image(image):
+            return target
         pending = _image_targets.get(key)
         if pending == target:
             target = pending
         else:
             _image_targets[key] = target
-        return target, image_rgba(image, pixels)
+        return target
 
     def validate_binding(self):
         """Reject a removed owner or a changed image assignment."""
@@ -268,29 +241,31 @@ class ImageEditTarget:
             pass
         raise RuntimeError("The source image target is no longer available or has changed")
 
-    def commit(self, result_image, *, prepare_undo=False):
+    def commit(self, result_image, *, prepare_undo=False, timing=None, show_alpha=False):
         """Commit an owned, fully prepared image through the target transaction."""
         try:
             self.validate_binding()
+            if show_alpha and result_image.alpha_mode in {"NONE", "CHANNEL_PACKED"}:
+                result_image.alpha_mode = "STRAIGHT"
             if prepare_undo:
                 prepare_image_undo(self.image)
         except Exception:
             bpy.data.images.remove(result_image)
             raise
-        if self.tree is None:
-            image = replace_empty_image(self.owner, result_image)
-        elif self.object_owner is not None and material_has_other_object_user(
+        if self.object_owner is not None and material_has_other_object_user(
             self.material,
             self.object_owner,
         ):
-            image = self._commit_isolated_material(result_image)
+            image = self._commit_isolated_material(result_image, timing)
         else:
-            image = replace_texture_image(self.owner, result_image)
+            image = replace_image(self.owner, result_image, timing=timing)
+        if show_alpha and is_image_empty(self.owner):
+            self.owner.use_empty_image_alpha = True
         # Pending edits of the same owner follow only our successful replacements.
         self.image = image
         return image
 
-    def _commit_isolated_material(self, result_image):
+    def _commit_isolated_material(self, result_image, timing=None):
         """Copy a shared material before committing this object's Color result."""
         slot = self.object_owner.material_slots[self.material_slot]
         original_link = slot.link
@@ -298,8 +273,11 @@ class ImageEditTarget:
         try:
             material = self.material.copy()
             node = material.node_tree.nodes[self.owner.name]
-            pack_image_result(result_image)
+            if timing is None:
+                pack_image_result(result_image)
             node.image = result_image
+            if timing is not None:
+                set_playback(node, timing)
             if self.object_owner.data.users > 1:
                 slot.link = "OBJECT"
             slot.material = material

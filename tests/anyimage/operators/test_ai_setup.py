@@ -158,13 +158,13 @@ class AiSetupTest(BlenderTestCase):
             operator = self.ai_setup.SetupAIServer()
             operator.location = directory
             operator.use_mirror = True
-            self.fake_bpy.context.preferences.addons["anyimage"].preferences.storage_root = str(Path(directory) / "current")
-            original = self.anyimage.ai_preferences.storage_root()
+            self.fake_bpy.context.preferences.addons["anyimage"].preferences.root = str(Path(directory) / "current")
+            original = self.anyimage.ai_preferences.root()
             parameters = operator.request(None)
             self.assertEqual(Path(parameters["target"]), Path(directory).resolve() / ".anyimage")
             self.assertTrue(parameters["mirror"])
             self.assertTrue(parameters["online"])
-            self.assertEqual(self.anyimage.ai_preferences.storage_root(), original)
+            self.assertEqual(self.anyimage.ai_preferences.root(), original)
 
 
     def test_ai_environment_ui_types_are_registered(self):
@@ -225,7 +225,7 @@ class AiSetupTest(BlenderTestCase):
                 patch.dict(catalog.DOWNLOADABLE_MODELS, specs),
                 patch.object(
                     self.anyimage.runtime,
-                    "storage_root",
+                    "root",
                     return_value=root,
                 ),
                 patch.object(

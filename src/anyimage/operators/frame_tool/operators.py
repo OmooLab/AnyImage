@@ -2,13 +2,14 @@
 
 import bpy
 
+from ...common.animation import current_frame
 from ...common.image import (
     create_image_edit_result,
     image_empty_bounds,
     image_pixels,
     is_animated_image,
     is_image_empty,
-    replace_empty_image,
+    replace_image,
 )
 from ...common.projective_image import premultiplied_rgba
 from ...common.color_space import image_rgba_to_linear, linear_rgba_to_image
@@ -50,14 +51,11 @@ def _project_frame_object(source_object, view3d, region_size):
 
 
 def selected_frame_sources(context):
-    """Return selected still Image Empties with the active object last."""
+    """Return selected Image Empties with the active object last."""
     active = active_image_edit_source(context)
     sources = [
         source for source in context.selected_objects if is_image_empty(source)
     ]
-    for source in sources:
-        if is_animated_image(source.data):
-            raise ValueError("Frame only supports still images")
     sources.remove(active)
     sources.append(active)
     return tuple(sources)
@@ -86,17 +84,18 @@ def apply_frame(context, source_objects, frame_quad):
     for obj in source_objects:
         is_active = obj == active
         source = active_source if is_active else _project_frame_object(obj, view3d, region_size)
-        image = obj.data
-        if image not in buffers:
-            width, height = image.size
-            pixels = image_rgba_to_linear(image, image_pixels(image).reshape((-1, 4)))
-            buffers[image] = {
+        key = obj if is_animated_image(obj.data) else obj.data
+        if key not in buffers:
+            with current_frame(obj) as image:
+                width, height = image.size
+                pixels = image_rgba_to_linear(image, image_pixels(image).reshape((-1, 4)))
+            buffers[key] = {
                 "image_size": (width, height),
                 "rgba": np.flipud(pixels.reshape((height, width, 4))),
             }
             if len(source_objects) > 1:
-                buffers[image]["pixels"] = premultiplied_rgba(pixels, (width, height))
-        source.update(buffers[image], active=is_active, name=obj.name)
+                buffers[key]["pixels"] = premultiplied_rgba(pixels, (width, height))
+        source.update(buffers[key], active=is_active, name=obj.name)
         sources.append(source)
     pixels = composite_frame_pixels(sources, frame_quad, output_size)
     depth_location = frame_depth_location(active_source, active_overlap, active.matrix_world.translation)
@@ -119,7 +118,7 @@ def apply_frame(context, source_objects, frame_quad):
         active.matrix_world = matrix
         active.empty_display_size = display_size
         active.empty_image_offset = (-0.5, -0.5)
-        replace_empty_image(
+        replace_image(
             active, result_image,
             removed_objects=tuple(source for source in source_objects if source != active),
         )

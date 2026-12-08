@@ -10,7 +10,7 @@ def test_model_rgb_is_independent_of_visible_opacity(tmp_path, dtype):
     pixels = np.array([[[24, 65, 192, 128], [99, 99, 99, 0]]], np.uint8)
     path = tmp_path / "input.npy"
     np.save(path, pixels if dtype == np.uint8 else pixels.astype(np.float32) / 255)
-    np.testing.assert_array_equal(media.load_ai_input(path, as_bytes=True), pixels)
+    assert media.load_rgba_array(path).dtype == dtype
     np.testing.assert_allclose(media.load_ai_input(path), pixels / 255, atol=1e-7)
 
 

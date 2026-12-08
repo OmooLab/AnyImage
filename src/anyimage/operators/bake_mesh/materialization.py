@@ -5,8 +5,9 @@ import numpy as np
 
 from ...common.bake import BAKE_MARGIN, bake_context
 from ...common.hdr_image import source_encoded_rgba
+from ...common.animation import current_frame
 from ...common.image import (
-    create_image_edit_result, has_other_image_user, image_content_state, image_pixels,
+    create_image_edit_result, has_other_image_user, image_content_state, image_pixels, is_animated_image,
     pack_image_result, restore_image_content,
 )
 from ...common.image_target import material_has_other_object_user
@@ -30,7 +31,7 @@ def build_color_tiles(image, tiles):
     return result
 
 
-def bake_tangent_normal(mesh, material, layer, matrix, size):
+def bake_tangent_normal(mesh, material, layer, matrix, size, normal_frame):
     """Bake the unscaled normal map in the atlas tangent basis."""
     image = bpy.data.images.new("Mesh bake normal", width=size[0], height=size[1],
                                 alpha=True, float_buffer=True)
@@ -43,6 +44,7 @@ def bake_tangent_normal(mesh, material, layer, matrix, size):
         tree = temporary.node_tree
         tree.animation_data_clear()
         bake_layer = tree.nodes[layer.name]
+        bake_layer.inputs["Normal Texture"].links[0].from_node.image = normal_frame
         # The original layer applies strength, edge reduction and bump after baking.
         if reduction is not None:
             reduction.name = "_anyimage_bake_reduction"
@@ -102,19 +104,24 @@ def materialize_mesh_and_textures(context, obj, modifiers):
         if not mesh.polygons:
             raise ValueError("The evaluated image object has no faces")
         tiles = build_layout(mesh, single_region=single_region)
-        if tiles != ((0,),):
-            pixels = build_color_tiles(source_color, tiles)
-            size = (pixels.shape[1], pixels.shape[0])
-            baked_color = create_image_edit_result(source_color, pixels.ravel(), size)
+        if tiles != ((0,),) or is_animated_image(source_color):
+            with current_frame(color) as frame:
+                pixels = build_color_tiles(frame, tiles)
+                size = (pixels.shape[1], pixels.shape[0])
+                baked_color = create_image_edit_result(frame, pixels.ravel(), size)
             updates.append((color.name, source_color, baked_color))
             del pixels
             if baked_color.is_float and baked_color.alpha_mode == "STRAIGHT":
                 baked_color.pack()
                 baked_color.reload()
         bake_normal = normal is not None and (tiles != ((0,),) or layer.inputs["Object Space"].default_value)
-        if bake_normal:
-            size = (source_normal.size[0] * len(tiles[0]), source_normal.size[1] * len(tiles))
-            baked_normal = bake_tangent_normal(mesh, material, layer, obj.matrix_world, size)
+        if bake_normal or is_animated_image(source_normal):
+            with current_frame(normal) as frame:
+                if bake_normal:
+                    size = (frame.size[0] * len(tiles[0]), frame.size[1] * len(tiles))
+                    baked_normal = bake_tangent_normal(mesh, material, layer, obj.matrix_world, size, frame)
+                else:
+                    baked_normal = create_image_edit_result(frame, image_pixels(frame), frame.size)
             updates.append((normal.name, source_normal, baked_normal))
         if not single_region:
             mesh.uv_layers.remove(mesh.uv_layers["UVMap"])
@@ -141,7 +148,7 @@ def materialize_mesh_and_textures(context, obj, modifiers):
                 result.name = source.name
             else:
                 originals.append((node_name, source, image_content_state(source)))
-                pack_image_result(result, source, filepath=source.filepath_raw)
+                pack_image_result(result, source, filepath=None if is_animated_image(source) else source.filepath_raw)
         if bake_normal:
             static_nodes[layer.name].inputs["Object Space"].default_value = False
         transferred = True

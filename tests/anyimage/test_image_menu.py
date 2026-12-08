@@ -19,7 +19,7 @@ class ImageMenuTest(BlenderTestCase):
                     operator=lambda identifier, **options: calls.append(identifier),
                     separator=lambda: None, menu=Mock(),
                 )
-                base_type.draw(SimpleNamespace(layout=layout), SimpleNamespace(object=Mock(type="MESH")))
+                base_type.draw(SimpleNamespace(layout=layout), SimpleNamespace(object=SimpleNamespace(type="MESH", active_material=None, get={"o_image_object": True}.get)))
                 self.assertEqual(calls, expected)
                 self.assertEqual(layout.operator_context, "INVOKE_DEFAULT")
                 self.assertEqual(base_type.bl_label, "Any Image")
@@ -58,8 +58,8 @@ class ImageMenuTest(BlenderTestCase):
         self.assertEqual(calls, [(self.anyimage.ObjectMenu.bl_idname, {"icon": "OUTLINER_OB_IMAGE"}), ("separator", {})])
 
     def test_image_menu_reflects_target_size_and_available_models(self):
-        context = SimpleNamespace(object=SimpleNamespace(
-            type="EMPTY", empty_display_type="IMAGE", data=SimpleNamespace(size=(640, 480), get={}.get),
+        context = SimpleNamespace(mode="OBJECT", object=SimpleNamespace(
+            type="EMPTY", empty_display_type="IMAGE", data=SimpleNamespace(source="FILE", size=(640, 480), get={}.get),
         ))
         for missing, action in (
             (("BEN2_BASE",), "anyimage.download_required_models"),

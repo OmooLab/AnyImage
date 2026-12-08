@@ -91,7 +91,7 @@ def test_image_edit_result_uses_complete_shared_source_name():
         np.zeros(4 * 4 * 4, dtype=np.float32),
         (4, 4),
     )
-    result_image = image_data.replace_empty_image(source, result_image)
+    result_image = image_data.replace_image(source, result_image)
 
     assert shared.data == source_image
     assert source_image.alpha_mode == "STRAIGHT"
@@ -115,7 +115,7 @@ def test_image_edit_result_recovers_unshared_source_name():
         np.zeros(4 * 4 * 4, dtype=np.float32),
         (4, 4),
     )
-    result_image = image_data.replace_empty_image(source, result_image)
+    result_image = image_data.replace_image(source, result_image)
 
     assert source.data == result_image
     assert result_image.name == "Poster.png"

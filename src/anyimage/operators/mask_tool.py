@@ -1,11 +1,12 @@
 import bpy
 
 from ..common import polygon as polygon_geometry
+from ..common.animation import current_frame, image_size
 from ..common.image import (
     create_image_edit_result,
     image_empty_bounds,
     image_rgba,
-    replace_empty_image,
+    replace_image,
 )
 from ..common.selection import (
     rasterize_selection_path,
@@ -179,7 +180,7 @@ class EditImageAlpha(ImageGesture, bpy.types.Operator):
 
     def _submit_selection_path(self, context, source_object, selection_path):
         selection_mask = rasterize_selection_path(
-            tuple(source_object.data.size),
+            image_size(source_object.data),
             selection_path,
             antialias=True,
         )
@@ -201,10 +202,10 @@ class EditImageAlpha(ImageGesture, bpy.types.Operator):
         if self.gesture != "BRUSH":
             return super()._complete(context)
         source_object = gesture_source(self)
-        image_size = tuple(source_object.data.size)
+        size = image_size(source_object.data)
         local_bounds = image_empty_bounds(source_object)
         selection_mask = rasterize_brush_path(
-            image_size,
+            size,
             self._path,
             self.radius,
             lambda path: screen_path_to_image_pixels(
@@ -213,7 +214,7 @@ class EditImageAlpha(ImageGesture, bpy.types.Operator):
                 context.region_data,
                 self._source_matrix,
                 local_bounds,
-                image_size,
+                size,
                 simplify=False,
             ),
         )
@@ -222,18 +223,18 @@ class EditImageAlpha(ImageGesture, bpy.types.Operator):
 
     def _apply_mask(self, context, source_object, selection_mask):
         try:
-            source_image = source_object.data
-            pixels = apply_alpha_mask(
-                image_rgba(source_image),
-                selection_mask,
-                self.mode,
-            )
-            result_image = create_image_edit_result(
-                source_image,
-                pixels,
-                tuple(source_image.size),
-            )
-            replace_empty_image(source_object, result_image)
+            with current_frame(source_object) as source_image:
+                pixels = apply_alpha_mask(
+                    image_rgba(source_image),
+                    selection_mask,
+                    self.mode,
+                )
+                result_image = create_image_edit_result(
+                    source_image,
+                    pixels,
+                    tuple(source_image.size),
+                )
+            replace_image(source_object, result_image)
         except (RuntimeError, TypeError, ValueError) as error:
             report_image_edit_exception(self, error)
             return {"CANCELLED"}

@@ -51,7 +51,7 @@ class CutoutSource:
         threshold = material_highlight_threshold(image, rgba, context.scene)
         left, top, right, bottom = bounds
         return cls(source.name, image_base_name(image), source.matrix_world.copy(), context.collection,
-                   crop_plane_bounds(source, bounds, image.size), rgba[top:bottom, left:right].copy(), fmt, threshold)
+                   crop_plane_bounds(source, bounds, rgba.shape[1::-1]), rgba[top:bottom, left:right].copy(), fmt, threshold)
 
 
 def create_cutout_mesh_object(source, bounds, base_shape, material):

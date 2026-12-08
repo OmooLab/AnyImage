@@ -22,6 +22,27 @@ class ClipboardImageTest(BlenderTestCase):
             "anyimage.operators.clipboard_image.clipboard"
         )
 
+    def test_local_movie_uri(self):
+        parse = self.clipboard._single_file_uri
+        uri = "file:///tmp/%E5%BD%95%20screen.mp4"
+        for prefix in ("# files", "copy", "cut"):
+            self.assertEqual(parse(prefix + "\r\n" + uri + "\n").name, "录 screen.mp4")
+        for value in ("", uri + "\n" + uri, "file://other/a.mov", "https://example.org/a.mov"):
+            self.assertIsNone(parse(value))
+
+    def test_file_clipboard_commands(self):
+        uri = b"file:///tmp/clip%201.mov"
+        with patch.object(sys, "platform", "darwin"), patch.object(
+                self.clipboard.subprocess, "check_output", return_value=uri):
+            self.assertEqual(self.clipboard.read_clipboard_file().name, "clip 1.mov")
+        for tool in ("wl-paste", "xclip"):
+            with patch.object(sys, "platform", "linux"), patch.object(
+                    self.clipboard.shutil, "which", side_effect=lambda name: name if name == tool else None), patch.object(
+                    self.clipboard, "_run_image_command", side_effect=[None, b"copy\n" + uri]) as run:
+                self.assertEqual(self.clipboard.read_clipboard_file().name, "clip 1.mov")
+                self.assertEqual(run.call_args.args[0][0], tool)
+                self.assertIn("x-special/gnome-copied-files", run.call_args.args[0])
+
     def test_registers_and_removes_shortcuts(self):
 
         keymaps = bpy.context.window_manager.keyconfigs.addon.keymaps
@@ -195,6 +216,7 @@ class ClipboardImageTest(BlenderTestCase):
     def test_empty_clipboard_leaves_selected_target_untouched(self):
         operator = self.clipboard_image.PasteClipboardImage()
         with (
+            patch.object(self.clipboard_image, "read_clipboard_file", return_value=None),
             patch.object(self.clipboard_image, "read_clipboard_image",
                          side_effect=self.clipboard.ClipboardImageUnavailable),
             patch.object(self.clipboard_image, "replacement_for_context") as resolve,

@@ -6,6 +6,7 @@ import tempfile
 
 import numpy as np
 
+from .animation import frame_path
 from .image import byte_pixels
 from .color_space import linear_rgb_to_srgb
 from .hdr_image import is_hdr_source, source_encoded_rgba
@@ -36,7 +37,7 @@ def build_hdr_recognition_rgba(rgba, alpha_mode):
     return preview
 
 
-def prepare_ai_input(image, rgba, *, bounds=None, max_input_size=None, panorama=False, source_rgba=None):
+def prepare_ai_input(image, rgba, *, bounds=None, max_input_size=None, panorama=False, source_rgba=None, as_bytes=False, path=None):
     """Write the current pixel buffer, mapping HDR only for model recognition."""
     from PIL import Image
 
@@ -65,18 +66,20 @@ def prepare_ai_input(image, rgba, *, bounds=None, max_input_size=None, panorama=
             for index, channel in enumerate(rgba.transpose(2, 0, 1))
         ], axis=-1)
         np.clip(rgba, 0, 1, out=rgba)
-    elif not image.is_float:
+    elif as_bytes or not image.is_float:
         rgba = byte_pixels(rgba)
-    return save_ai_input(rgba)
+    return save_ai_input(rgba, path)
 
 
-def save_ai_input(rgba):
+def save_ai_input(rgba, path=None):
     """Store a prepared RGBA snapshot for a model job."""
-    path = Path(tempfile.mkdtemp(prefix="anyimage-input-")) / "input.npy"
+    owned = path is None
+    path = Path(tempfile.mkdtemp(prefix="anyimage-input-")) / "input.npy" if owned else Path(path)
     try:
         np.save(path, np.ascontiguousarray(rgba), allow_pickle=False)
     except BaseException:
-        cleanup_image_input(path)
+        if owned:
+            cleanup_image_input(path)
         raise
     return path
 
@@ -97,3 +100,19 @@ def cleanup_image_input(path):
         directory.rmdir()
     except OSError:
         pass
+
+
+def prepare_edit_inputs(parameters, source):
+    """Set job inputs and return the temporary directory owned by the operator."""
+    if source and not source["format"].is_float:
+        parameters["inputs"] = [str(frame_path(source, i)) for i in range(source["count"])]
+        if source["format"].alpha_mode != "STRAIGHT":
+            parameters["alpha_mode"] = source["format"].alpha_mode
+        return None
+    temporary = tempfile.TemporaryDirectory(prefix="anyimage-input-")
+    directory = Path(temporary.name)
+    if source:
+        parameters["inputs"] = [str(directory / f"{i + 1:06}.npy") for i in range(source["count"])]
+    else:
+        parameters["inputs"] = [str(directory / "input.npy")]
+    return temporary

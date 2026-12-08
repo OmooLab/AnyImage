@@ -51,7 +51,7 @@ def _material(kind="PLAIN", image=None):
 
 
 def test_pending_edits_follow_shared_material_replacement(tmp_path):
-    from anyimage.operators.upscale import apply_upscale_result
+    from anyimage.operators.upscale import load_upscale_result
     bpy.ops.wm.read_factory_settings(use_empty=True)
     material, image = _material()
     first_owner = _image_object(material, "First")
@@ -59,8 +59,8 @@ def test_pending_edits_follow_shared_material_replacement(tmp_path):
     first, _ = ImageEditTarget.capture(_context(first_owner))
     second, _ = ImageEditTarget.capture(_context(first_owner))
     write_result(tmp_path)
-    apply_upscale_result(first, tmp_path / "foreground.png")
-    apply_upscale_result(second, tmp_path / "foreground.png")
+    first.commit(load_upscale_result(first.image, tmp_path / "upscale.npy", tmp_path, output_size=(8, 6)), prepare_undo=True)
+    second.commit(load_upscale_result(second.image, tmp_path / "upscale.npy", tmp_path, output_size=(8, 6)), prepare_undo=True)
     assert first_owner.active_material != material
     assert second_owner.active_material == material
     assert object_image_texture(second_owner).image == image
@@ -202,7 +202,7 @@ def test_object_commit_isolates_shared_image():
 @pytest.mark.parametrize(
     "operation,filename",
     [
-        (upscale.UpscaleImage, "upscale.png"),
+        (upscale.UpscaleImage, "upscale.npy"),
         (remove_background.RemoveImageBackground, "alpha.npy"),
     ],
 )
@@ -223,12 +223,15 @@ def test_object_action_undo_redo_restores_shared_material(
         operator._image_target, rgba = ImageEditTarget.capture(_context(current))
         if operation == upscale.UpscaleImage:
             operator._model = "HAT_GAN_X4_SHARPER"
+            operator._output_size = (8, 6)
+            operator._ranges = [None]
+            operator._temporary = SimpleNamespace(name=tmp_path)
         else:
             operator._background_input = BackgroundInput(rgba, ImageFormat.capture(operator._image_target.image), tmp_path / "input.npy")
-        operator.response(
+        list(operator.response(
             context,
             SimpleNamespace(file=lambda key: tmp_path / filename),
-        )
+        ))
         return {"FINISHED"}
 
     bpy.context.preferences.edit.use_global_undo = True

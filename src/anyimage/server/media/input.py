@@ -28,17 +28,8 @@ def limited_image_size(image_size, max_input_size=DEFAULT_MAX_AI_INPUT_SIZE):
     return max(1, round(width * scale)), max(1, round(height * scale))
 
 
-def limit_image(image, max_input_size=DEFAULT_MAX_AI_INPUT_SIZE):
-    from PIL import Image
-
-    size = limited_image_size(image.size, max_input_size)
-    if size == image.size:
-        return image
-    return image.resize(size, Image.Resampling.LANCZOS)
-
-
-def load_ai_input(path, *, as_bytes=False):
-    """Read normalized float RGBA or byte RGBA for Pillow-based model adapters."""
+def load_rgba_array(path):
+    """Read a validated RGBA snapshot without changing its precision."""
     import numpy as np
 
     try:
@@ -51,16 +42,19 @@ def load_ai_input(path, *, as_bytes=False):
     if rgba.ndim != 3 or rgba.shape[2] != 4 or not rgba.size:
         raise ValueError("AI input must be a nonempty RGBA image")
     if rgba.dtype == np.uint8:
-        if as_bytes:
-            return rgba
-        # Match Blender's byte-to-float conversion.
-        return rgba.astype(np.float32) * np.float32(1 / 255)
+        return rgba
     if rgba.dtype != np.float32 or not (rgba.min() >= 0 and rgba.max() <= 1):
         raise ValueError("AI input must contain uint8 or normalized float32 values")
-    if as_bytes:
-        rgba *= 255
-        rgba += 0.5
-        return rgba.astype(np.uint8)
+    return rgba
+
+
+def load_ai_input(path):
+    """Read normalized float RGBA for geometry models."""
+    import numpy as np
+
+    rgba = load_rgba_array(path)
+    if rgba.dtype == np.uint8:
+        return rgba.astype(np.float32) * np.float32(1 / 255)
     return rgba
 
 

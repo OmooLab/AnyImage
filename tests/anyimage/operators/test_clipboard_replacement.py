@@ -37,6 +37,7 @@ def image_empty(image=None):
 def view_context(*objects, mode="OBJECT", brush=None):
     return SimpleNamespace(
         area=SimpleNamespace(type="VIEW_3D", tag_redraw=lambda: None),
+        space_data=SimpleNamespace(type="VIEW_3D", overlay=SimpleNamespace()),
         mode=mode, selected_objects=objects, brush=brush,
         scene=bpy.context.scene, collection=bpy.context.collection,
         view_layer=bpy.context.view_layer,
@@ -44,6 +45,7 @@ def view_context(*objects, mode="OBJECT", brush=None):
 
 
 def paste(context, monkeypatch, data=None, *, location=None):
+    monkeypatch.setattr(operators, "read_clipboard_file", lambda: None)
     monkeypatch.setattr(operators, "read_clipboard_image", lambda: (
         clipboard_bytes() if data is None else data, ".png",
     ))
@@ -54,6 +56,17 @@ def paste(context, monkeypatch, data=None, *, location=None):
     )
     result = operators.PasteClipboardImage.execute(operator, context)
     return result, operator, reports
+
+
+def test_invalid_movie_does_not_paste_thumbnail(tmp_path, monkeypatch):
+    path = tmp_path / "missing.mp4"
+    monkeypatch.setattr(operators, "read_clipboard_file", lambda: path)
+    monkeypatch.setattr(operators, "read_clipboard_image", lambda: pytest.fail("unexpected thumbnail"))
+    operator = SimpleNamespace(properties=SimpleNamespace(is_property_set=lambda key: False),
+                               report=lambda level, message: None)
+    before = list(bpy.data.images)
+    assert operators.PasteClipboardImage.execute(operator, view_context()) == {"CANCELLED"}
+    assert not bpy.data.objects and list(bpy.data.images) == before
 
 
 def owner_image():

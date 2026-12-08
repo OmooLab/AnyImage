@@ -3,7 +3,6 @@ from types import SimpleNamespace
 import bpy
 import numpy as np
 import pytest
-from PIL import Image
 
 
 @pytest.fixture
@@ -51,10 +50,28 @@ def texture_context(node, **space_options):
     )
 
 
-def write_result(directory, filename="foreground.png"):
+def write_result(directory, filename="upscale.npy"):
     path = directory / filename
     if filename == "alpha.npy":
-        np.save(path, np.full((3, 4), 0.5, dtype=np.float32))
+        np.save(path, np.full((1, 3, 4), 0.5, dtype=np.float32))
     else:
-        Image.new("RGBA", (8, 6), (128, 64, 32, 80)).save(path)
+        np.save(path, np.full((1, 6, 8, 4), (128, 64, 32, 80), np.uint8))
     return path
+
+
+def image_job_state(operator, **values):
+    """Run the operator's Python methods without registering a Blender RNA object."""
+    class State(SimpleNamespace):
+        def __getattr__(self, name):
+            value = getattr(operator, name)
+            return value.__get__(self) if hasattr(value, "__get__") else value
+
+    return State(**values)
+
+
+def finish_steps(steps):
+    while True:
+        try:
+            next(steps)
+        except StopIteration as done:
+            return done.value

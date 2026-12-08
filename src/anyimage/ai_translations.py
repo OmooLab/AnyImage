@@ -5,7 +5,6 @@
 ENVIRONMENT = {
     'AI Server': 'AI 服务器',
     'Danger Zone': '危险操作',
-    'Set Up AI Server': '设置 AI 服务器',
     'Install the environment and required AI models': '安装运行环境和所需的 AI 模型',
     'Open the Any Image add-on preferences': '打开「任意图！」插件偏好设置',
     'Server Root Folder': '服务器根目录',
@@ -58,7 +57,7 @@ PROCESSING = {
     'AI Processing Device': 'AI 运算设备',
     'Choose the CPU or GPU used to run AI models.': '选择运行 AI 模型的 CPU 或 GPU。',
     'Maximum AI Input Size': '处理分辨率上限',
-    'Limit the longest image edge used for depth, normal, and selection refinement. Upscale requires a source image smaller than this limit.': '限制深度、法线生成和选区优化时的图像最长边。2倍高清功能要求原图尺寸小于此上限。',
+    'Limit the longest input edge for depth and normal generation and upscaling': '仅限制深度生成、法线生成和2倍高清的输入长边',
     'Image long edge must be smaller than Maximum AI Input Size ({size} px)': '图像最长边必须小于处理分辨率上限（{size} 像素）',
     '{job}  [ {tier} ]': '{job}  [ {tier} ]',
 }
@@ -100,7 +99,6 @@ AI_GEOMETRY = {
 PANORAMA = {
     'Convert to Panorama': '转为立体全景',
     'Turn a still panoramic image into a surrounding 3D surface using AI-estimated depth.': '使用 AI 估计的深度，将静态全景图像转换为环绕的三维表面。',
-    'Panorama conversion requires a static image': '全景转换需要静态图像',
     'Not enough memory to prepare the image': '内存不足，无法准备图像',
     'Preparing panorama conversion': '全景转换准备中',
     'Generating panorama view {index}/{total}': '全景视角生成中 {index}/{total}',
@@ -144,11 +142,12 @@ BACKGROUND_REMOVAL = {
     'AI Remove Background': 'AI 移除背景',
     'Remove Background': '移除背景',
     'Remove the image background with the selected AI model': '使用所选 AI 模型移除图像背景',
+    'Preparing frames': '正在准备序列帧',
+    'Saving frames': '正在保存序列帧',
     'Starting image background removal': '背景移除启动中',
     'Removing background': '背景移除中',
     'Writing transparent PNG': '透明 PNG 写入中',
     'Image background is removed': '图像背景已移除',
-    'Background removed in {inference} ms (model load {load} ms, total {total} ms)': '背景移除耗时 {inference} 毫秒（模型加载 {load} 毫秒，总计 {total} 毫秒）',
 }
 
 

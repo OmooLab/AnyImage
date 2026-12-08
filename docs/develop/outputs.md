@@ -4,11 +4,13 @@ Server 将结果写入 Job 目录，在结果字典中返回相对文件名和�
 
 | Job | 文件 | 消费方 |
 | --- | --- | --- |
-| `remove_background` | `alpha.npy` | Blender 将前景遮罩应用到源图 |
-| `upscale_image` | `upscale.png` | 图像替换 |
+| `remove_background` | `alpha.npy` | Blender 将 float32 遮罩乘入原 Alpha，静态图为 H×W，动图为 N×H×W |
+| `upscale_image` | `upscale.npy` | 静态图为 H×W×4，动图为 N×H×W×4。SDR 使用 uint8 RGBA，HDR 使用 float32 RGBA |
 | `generate_depth_plane_geometry` | `depth.exr` 和法线贴图 | Depth / **浮雕** |
 | `generate_cutout_artifacts` | `object-normal.png`，深度预设另有 `depth.exr` | **立体裁切** |
 | `generate_panorama_geometry` | `depth.exr`、`object-normal.png` | **立体全景** |
+
+动图的 N 为实际处理帧数。Blender 按帧读取 NPY，将结果写入已保存工程旁的 `AnyImage/<素材名>-<操作>-<任务 ID>/`。文件按实际素材帧号命名，如 `alpha.0021.png` 和 `upscale.0021.png`。Start 沿用原值，Offset 为首文件编号减一，结果开启循环与自动刷新。
 
 ## 深度与法线协议
 

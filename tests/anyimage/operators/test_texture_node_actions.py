@@ -1,6 +1,6 @@
 from anyimage.common.image import ImageFormat
 from anyimage.operators.remove_background import BackgroundInput
-from anyimage.operators.upscale import apply_upscale_result
+from anyimage.operators.upscale import load_upscale_result
 from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
@@ -64,7 +64,7 @@ def test_world_texture_menu_and_result(texture, node_type, tmp_path):
     layout.menu.assert_called_once_with(menu.TextureNodeMenu.bl_idname, icon="OUTLINER_OB_IMAGE")
     write_result(tmp_path)
     target, _ = ImageEditTarget.capture(context)
-    apply_upscale_result(target, tmp_path / "foreground.png")
+    target.commit(load_upscale_result(target.image, tmp_path / "upscale.npy", tmp_path, output_size=(8, 6)), prepare_undo=True)
     assert tuple(node.image.size) == (8, 6)
     assert tuple(texture.image.size) == (4, 3)
 
@@ -77,7 +77,7 @@ def test_shader_editor_edits_the_shared_material(shader_editor, tmp_path):
     node = active_texture_node(shader_editor)
 
     target, _ = ImageEditTarget.capture(shader_editor)
-    apply_upscale_result(target, write_result(tmp_path))
+    target.commit(load_upscale_result(target.image, write_result(tmp_path), tmp_path, output_size=(8, 6)), prepare_undo=True)
 
     assert obj.active_material == other.active_material == material
     assert tuple(node.image.size) == (8, 6)
@@ -103,8 +103,7 @@ def test_shader_editor_pin_and_shared_group_target(shader_editor, tmp_path):
     second_instance.node_tree = group
     source = nested.image
     target, _ = ImageEditTarget.capture(context)
-    write_result(tmp_path)
-    apply_upscale_result(target, tmp_path / "foreground.png")
+    target.commit(load_upscale_result(target.image, write_result(tmp_path), tmp_path, output_size=(8, 6)), prepare_undo=True)
     assert nested.image == source
     assert tuple(source.size) == (8, 6)
     assert second_instance.node_tree.nodes[nested.name].image == source
@@ -159,7 +158,7 @@ def test_texture_poll_applies_busy_and_size_limits(texture, busy, limit, expecte
 
 
 @pytest.mark.parametrize("operation,filename,shared", [
-    (upscale.UpscaleImage, "upscale.png", True),
+    (upscale.UpscaleImage, "upscale.npy", True),
     (remove_background.RemoveImageBackground, "alpha.npy", False),
 ])
 def test_texture_action_undo_redo_restores_image_and_binding(texture, tmp_path, operation, filename, shared):
@@ -176,9 +175,12 @@ def test_texture_action_undo_redo_restores_image_and_binding(texture, tmp_path, 
         operator._image_target, rgba = ImageEditTarget.capture(texture_context(node))
         if operation == upscale.UpscaleImage:
             operator._model = "HAT_GAN_X4_SHARPER"
+            operator._output_size = (8, 6)
+            operator._ranges = [None]
+            operator._temporary = SimpleNamespace(name=tmp_path)
         else:
             operator._background_input = BackgroundInput(rgba, ImageFormat.capture(operator._image_target.image), tmp_path / "input.npy")
-        operator.response(context, SimpleNamespace(file=lambda key: tmp_path / filename))
+        list(operator.response(context, SimpleNamespace(file=lambda key: tmp_path / filename)))
         return {"FINISHED"}
 
     bpy.context.preferences.edit.use_global_undo = True
@@ -214,9 +216,9 @@ def test_texture_action_undo_redo_restores_image_and_binding(texture, tmp_path, 
 
 
 @pytest.mark.parametrize("operation,filename,outcome", [
-    (upscale.UpscaleImage, "upscale.png", "succeeded"),
+    (upscale.UpscaleImage, "upscale.npy", "succeeded"),
     (remove_background.RemoveImageBackground, "alpha.npy", "succeeded"),
-    (upscale.UpscaleImage, "upscale.png", "failed"),
+    (upscale.UpscaleImage, "upscale.npy", "failed"),
     (remove_background.RemoveImageBackground, "alpha.npy", "cancelled"),
     (remove_background.RemoveImageBackground, "alpha.npy", "invalid_target"),
 ])
@@ -259,8 +261,8 @@ def test_texture_job_request_and_completion(texture, tmp_path, operation, filena
             assert parameters["device"] == "cpu"
             assert parameters["model"] == ("HAT_GAN_X4_SHARPER" if operation == upscale.UpscaleImage else "BIREFNET_LITE")
             if operation == upscale.UpscaleImage:
-                assert parameters["max_input_size"] == 2048
-            input_path = parameters["input"]
+                assert "max_input_size" not in parameters
+            input_path = parameters["inputs"][0]
             assert Path(input_path).is_file()
             # Selection changes must not redirect completion.
             other = texture.id_data.nodes.new("ShaderNodeTexImage")

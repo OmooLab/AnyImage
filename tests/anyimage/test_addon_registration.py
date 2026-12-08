@@ -10,7 +10,8 @@ class AddonRegistrationTest(BlenderTestCase):
         runtime = self.anyimage.runtime
         entrypoint = Path(self.anyimage.__file__).parent / "server" / "__init__.py"
         self.assertEqual(runtime._config.server_entrypoint, f"{entrypoint.resolve()}:server")
-        self.assertIs(runtime.storage_root_setting, self.runtime.storage_root)
+        self.assertIs(runtime.root_setting, self.runtime.root)
+        self.assertEqual(runtime.config["progress_width"], 15)
         self.assertIs(runtime.post_setup, self.runtime.prepare_models)
         self.assertIn("anyimage.server.model_catalog", sys.modules)
         self.assertNotIn("anyimage.server.model_manager", sys.modules)
@@ -25,6 +26,7 @@ class AddonRegistrationTest(BlenderTestCase):
         frame_operator = self.image_frame.FrameImages
         self.assertIn(operator, self.anyimage.CLASSES)
         self.assertIn(frame_operator, self.anyimage.CLASSES)
+        self.assertIn(self.anyimage.ExtractFrames, self.anyimage.CLASSES)
         self.assertIn(
             self.rectify.RectifyImagePerspective,
             self.anyimage.CLASSES,

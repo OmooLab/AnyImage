@@ -8,6 +8,7 @@ import pytest
 from PIL import Image
 
 from anyimage.common import image as images, material
+from anyimage.common.color_space import srgb_to_linear_rgb
 from anyimage.operators import convert_to_plane as operators
 from anyimage.operators import depth_plane as conversion
 
@@ -98,7 +99,8 @@ def test_conversion_selects_source_by_empty_identity(source, monkeypatch, entry,
 
 def test_depth_plane_uses_submitted_color_and_aspect_after_resize(source, monkeypatch):
     bpy.context.scene.view_settings.view_transform = "Standard"
-    expected = images.image_pixels(source.data)
+    expected = images.image_rgba(source.data)
+    expected[..., :3] = srgb_to_linear_rgb(expected[..., :3]) * expected[..., 3:4]
     check_binding = conversion.conversion_source
 
     def resize_then_check(operator, scene):
@@ -110,7 +112,8 @@ def test_depth_plane_uses_submitted_color_and_aspect_after_resize(source, monkey
     obj = run_conversion(source, "DEPTH", monkeypatch)
     color = next(node.image for node in obj.active_material.node_tree.nodes if node.type == "TEX_IMAGE")
     assert tuple(color.size) == (2, 1)
-    np.testing.assert_allclose(images.image_pixels(color), expected, atol=1 / 255)
+    assert color.colorspace_settings.name == "Linear Rec.709"
+    np.testing.assert_allclose(images.image_rgba(color), expected, atol=.0005)
     vertices = np.array([vertex.co for vertex in obj.data.vertices])
     assert np.ptp(vertices[:, 0]) == pytest.approx(2 * np.ptp(vertices[:, 2]))
 

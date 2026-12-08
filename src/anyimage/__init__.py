@@ -3,7 +3,7 @@
 import bpy
 
 from . import keymaps
-from .ai_preferences import Preferences
+from .ai_preferences import Preferences, migrate_root_preference
 from .ai_properties import Settings
 from .common.color_reference import register_color_references, unregister_color_references
 
@@ -11,6 +11,7 @@ from .operators.clipboard_image import PasteClipboardImage
 from .operators.bake_mesh import BakeMesh
 from .operators.color_match import MatchColorReference, SetColorReference
 from .operators.convert_to_plane import ConvertToPlane
+from .operators.extract_frames import ExtractFrames
 from .operators.convert_to_world import ConvertToWorld
 from .operators.cutout_tool import CreateCutoutShape
 from .operators.cutout_tool.ai_operators import CutoutSelectionToShape, SelectCutoutSelection
@@ -94,6 +95,7 @@ CLASSES = (
     SetColorReference,
     MatchColorReference,
     ConvertToPlane,
+    ExtractFrames,
     ConvertToWorld,
     CreateCutoutShape,
     SelectCutoutSelection,
@@ -171,6 +173,7 @@ def register():
     bpy.app.translations.register(__package__, TRANSLATIONS)
     for cls in CLASSES:
         bpy.utils.register_class(cls)
+    migrate_root_preference()
     bpy.types.Scene.anyimage_settings = bpy.props.PointerProperty(
         type=Settings)
     for tool, options in TOOLS:

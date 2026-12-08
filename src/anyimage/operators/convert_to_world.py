@@ -1,9 +1,10 @@
-"""Convert a static Image Empty into the scene World."""
+"""Convert the current Image Empty frame into the scene World."""
 
 import bpy
 
 from ..common.color_image import material_color_image
-from ..common.image import is_image_empty, is_static_image
+from ..common.animation import current_frame, image_size
+from ..common.image import image_rgba, is_image_empty
 from ..common.panorama import create_panorama_world, panorama_crop_bounds, report_panorama_crop
 from ..common.viewport import apply_material_preview
 
@@ -17,23 +18,28 @@ class ConvertToWorld(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         obj = context.object
-        return is_image_empty(obj) and is_static_image(obj.data) and obj.data.size[0] >= 2
+        try:
+            return is_image_empty(obj) and image_size(obj.data)[0] >= 2
+        except ValueError:
+            return False
 
     def execute(self, context):
         source = context.object
         try:
-            bounds = panorama_crop_bounds(*source.data.size)
-            report_panorama_crop(self, source.data.size, bounds)
-            with material_color_image(source.data, bounds=bounds) as color:
-                previous_world = context.scene.world
-                world = create_panorama_world(source.data, color)
-                try:
-                    context.scene.world = world
-                    bpy.data.objects.remove(source, do_unlink=True)
-                except Exception:
-                    context.scene.world = previous_world
-                    bpy.data.worlds.remove(world)
-                    raise
+            with current_frame(source) as image:
+                bounds = panorama_crop_bounds(*image.size)
+                report_panorama_crop(self, image.size, bounds)
+                rgba = image_rgba(image)
+                with material_color_image(image, bounds=bounds, rgba=rgba) as color:
+                    previous_world = context.scene.world
+                    world = create_panorama_world(source.data, color)
+                    try:
+                        context.scene.world = world
+                        bpy.data.objects.remove(source, do_unlink=True)
+                    except Exception:
+                        context.scene.world = previous_world
+                        bpy.data.worlds.remove(world)
+                        raise
         except ValueError as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}

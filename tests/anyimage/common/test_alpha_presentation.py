@@ -196,15 +196,15 @@ def test_mask_pack_reopen_extend_and_repeat_frame_preserve_hidden_color(tmp_path
 
 def test_job_loader_reads_only_the_returned_file(tmp_path):
     Image.new("RGBA", (2, 2), (255, 0, 0, 255)).save(tmp_path / "foreground.png")
-    Image.new("RGBA", (4, 4), (0, 0, 255, 255)).save(tmp_path / "upscale.png")
-    original = bpy.data.images.new("Source", width=1, height=1, alpha=True)
-    result = load_upscale_result(original, tmp_path / "upscale.png")
+    np.save(tmp_path / "upscale.npy", np.full((4, 4, 4), (0, 0, 255, 255), np.uint8)[None])
+    original = bpy.data.images.new("Source", width=2, height=2, alpha=True)
+    result = load_upscale_result(original, tmp_path / "upscale.npy", tmp_path, output_size=(4, 4))
     try:
         assert tuple(result.size) == (4, 4)
-        assert result.source == "FILE"
+        assert result.source == "GENERATED"
         assert result.packed_file is None
         with pytest.raises(RuntimeError, match="Color result image does not exist"):
-            load_upscale_result(original, tmp_path / "missing.png")
+            load_upscale_result(original, tmp_path / "missing.npy", tmp_path, output_size=(4, 4))
     finally:
         bpy.data.images.remove(result)
         bpy.data.images.remove(original)

@@ -4,7 +4,8 @@ import bpy
 
 from ..ai_preferences import configured_max_ai_input_size
 from ..common.ai import geometry_job_parameters, invoke_ai_setup_if_needed
-from ..common.color_image import load_material_color, require_static_color_image, write_material_color
+from ..common.animation import current_frame
+from ..common.color_image import load_material_color, write_material_color
 from ..common.depth_geometry import (
     depth_plane_limit_preset,
     depth_node_direction,
@@ -108,11 +109,6 @@ class DepthPlaneJob(JobOperator):
 
     def execute(self, context):
         source = context.object
-        try:
-            require_static_color_image(source.data)
-        except ValueError as error:
-            self.report({"ERROR"}, str(error))
-            return {"CANCELLED"}
         setup = invoke_ai_setup_if_needed(self)
         if setup is not None:
             return setup
@@ -123,19 +119,19 @@ class DepthPlaneJob(JobOperator):
 
     def request(self, context):
         parameters = geometry_job_parameters(context)
-        image = self._source_image
-        rgba = image_rgba(image)
-        self._input_path = prepare_ai_input(
-            image, rgba, max_input_size=configured_max_ai_input_size(context),
-        )
-        self._color_format = ImageFormat.capture(image)
-        self._color_path = write_material_color(self._input_path.parent, self._color_format, rgba)
-        return {
-            **parameters,
-            "input": str(self._input_path),
-            "output_size": tuple(image.size),
-            "plane_type": self.plane_type,
-        }
+        with current_frame(self._source_object) as image:
+            rgba = image_rgba(image)
+            self._input_path = prepare_ai_input(
+                image, rgba, max_input_size=configured_max_ai_input_size(context),
+            )
+            self._color_format = ImageFormat.capture(image)
+            self._color_path = write_material_color(self._input_path.with_name("color.exr"), self._color_format, rgba)
+            return {
+                **parameters,
+                "input": str(self._input_path),
+                "output_size": tuple(image.size),
+                "plane_type": self.plane_type,
+            }
 
     def response(self, context, result):
         plane_type = self.plane_type

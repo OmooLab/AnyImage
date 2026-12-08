@@ -132,6 +132,7 @@ class PreferencesTest(BlenderTestCase):
         ready = {"environment_ready": True, "missing_models": (), "ready": True}
         operators = self.draw_preferences(ready, catalog)
         self.assertIn("anyimage.migrate_storage", [identifier for identifier, _operator in operators])
+        self.assertIn("anyimage.clear_storage", [identifier for identifier, _operator in operators])
         downloads = [
             operator.model
             for identifier, operator in operators
@@ -158,7 +159,7 @@ class PreferencesTest(BlenderTestCase):
             state = {"resources": {"model_manager": {"validation_errors": {spec.key: "Checksum mismatch"}}}}
             with (
                 patch.dict(properties.shared_model_catalog.DOWNLOADABLE_MODELS, {spec.key: spec}, clear=True),
-                patch.object(properties.runtime, "storage_root", return_value=root),
+                patch.object(properties.runtime, "root", return_value=root),
                 patch.object(properties.runtime.server, "snapshot", state),
                 patch.object(properties.runtime.server.control, "send", side_effect=AssertionError("UI contacted server")),
                 patch.object(hashlib, "file_digest", side_effect=AssertionError("UI hashed files")),
@@ -189,3 +190,31 @@ class PreferencesTest(BlenderTestCase):
             preferences.draw(None)
         self.assertIn("auto_material_preview", preferences.layout.properties)
         return operators
+
+
+def test_root_preference_upgrade(tmp_path):
+    import bpy
+    from anyimage.ai_preferences import Preferences, migrate_root_preference, root
+
+    addons = bpy.context.preferences.addons
+    bpy.utils.register_class(Preferences)
+    addon = addons.new()
+    try:
+        addon.module = Preferences.bl_idname
+        preferences = addon.preferences
+        default = root()
+        migrate_root_preference()
+        assert root() == default
+        previous = tmp_path / "custom" / ".anyimage"
+        preferences["storage_root"] = str(previous)
+        migrate_root_preference()
+        assert root() == previous
+        assert "storage_root" not in preferences
+        preferences["storage_root"] = str(tmp_path / "older")
+        migrate_root_preference()
+        assert root() == previous
+        assert "storage_root" not in preferences
+        assert not previous.exists()
+    finally:
+        addons.remove(addon)
+        bpy.utils.unregister_class(Preferences)

@@ -21,7 +21,8 @@ from ...common.ai import (
     invoke_ai_setup_if_needed,
     geometry_job_parameters,
 )
-from ...common.image import image_rgba, require_image_empty, is_animated_image
+from ...common.animation import current_frame
+from ...common.image import image_rgba, require_image_empty
 from ...common.geometry_image import (
     load_depth_result_image,
     load_normal_result_image,
@@ -65,11 +66,10 @@ class CutoutSelectionToShape(JobOperator, bpy.types.Operator):
         try:
             source_object = require_image_empty(self.source_object_name)
             self._source_object = source_object
-            if is_animated_image(source_object.data):
-                raise ValueError("Cutout currently supports still images")
             if self.shape not in CUTOUT_NODE_GROUP_NAMES:
                 raise ValueError(f"Unsupported Cutout shape: {self.shape}")
-            source_rgba = image_rgba(source_object.data)
+            with current_frame(source_object) as frame:
+                source_rgba = image_rgba(frame)
             self._selection = cutout_selection_mask(
                 source_rgba, SelectionPath.from_json(self.selection_path_json), alpha_threshold=self.alpha_threshold,
             )

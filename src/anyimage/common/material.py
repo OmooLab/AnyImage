@@ -2,7 +2,7 @@
 
 import bpy
 
-from .image import image_base_name, image_rgba
+from .image import image_base_name, image_rgba, set_playback
 from . import color_image as color_images
 from .node import load_node_group
 
@@ -23,6 +23,7 @@ def create_image_material(
     panorama=False,
     highlight_threshold=None,
     material_name=None,
+    timing=None,
 ):
     if color_image.source == "GENERATED" or color_image.is_dirty:
         color_image.pack()
@@ -54,6 +55,9 @@ def create_image_material(
                     source_image, image_rgba(source_image), scene or bpy.context.scene, panorama=panorama,
                 )
         material_inputs.inputs["Highlight Threshold"].default_value = highlight_threshold
+        if timing is not None:
+            color_image.source = "SEQUENCE"
+            set_playback(color_texture, timing)
         if normal_space not in {"TANGENT", "OBJECT"}:
             raise ValueError(f"Unsupported normal space: {normal_space}")
         # Without a normal texture, the neutral tangent input follows the mesh.

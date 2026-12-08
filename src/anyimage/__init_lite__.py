@@ -11,6 +11,7 @@ from .operators.clipboard_image import PasteClipboardImage
 from .operators.bake_mesh import BakeMesh
 from .operators.color_match import MatchColorReference, SetColorReference
 from .operators.convert_to_plane import ConvertToPlane
+from .operators.extract_frames import ExtractFrames
 from .operators.convert_to_world import ConvertToWorld
 from .operators.cutout_tool import CreateCutoutShape, SelectCutoutSelection
 from .operators.frame_tool import FrameImages
@@ -60,6 +61,7 @@ CLASSES = (
     SetColorReference,
     MatchColorReference,
     ConvertToPlane,
+    ExtractFrames,
     ConvertToWorld,
     CreateCutoutShape,
     SelectCutoutSelection,

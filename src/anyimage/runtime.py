@@ -1,6 +1,7 @@
 import bpy
 from blendjob import JobRuntime
-from .ai_preferences import storage_root
+from .ai_preferences import root
+from .common.frame_progress import PROGRESS_WIDTH
 
 
 ENVIRONMENT = {
@@ -29,9 +30,10 @@ def prepare_models(runtime):
 
 runtime = JobRuntime(
     "anyimage",
-    storage_root=storage_root,
+    root=root,
     environment=ENVIRONMENT,
     post_setup=prepare_models,
+    config={"progress_width": PROGRESS_WIDTH},
 )
 
 

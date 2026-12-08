@@ -30,6 +30,7 @@ def test_build_plane_keeps_one_quad_and_generates_topology_in_geometry_nodes():
         bpy.context,
         source,
         material,
+        source.data.size,
     )
 
     assert result["o_image_object"] is True
@@ -101,6 +102,7 @@ def test_converted_planes_center_the_origin_without_moving_world_corners():
         bpy.context,
         plane_source,
         plane_material,
+        plane_source.data.size,
     )
     assert_centered(plane, plane_bounds, plane_matrix)
     assert plane["o_image_object"] is True

@@ -58,6 +58,7 @@ class ImageEditToolTest(BlenderTestCase):
             cutout_gesture="POLYLINE", mask_gesture="POLYLINE", mask_mode="SUBTRACT", mask_radius=25,
         ))
         with patch.object(self.fake_bpy.types, "SpaceView3D", Mock(), create=True), \
+             patch.object(self.rectify, "image_pixels"), \
              patch.object(self.rectify, "image_content_signature", return_value=()):
             for operator in (self.rectify.RectifyImagePerspective(), self.edit_mask.EditImageAlpha(),
                              self.cutout_operators.SelectCutoutSelection()):

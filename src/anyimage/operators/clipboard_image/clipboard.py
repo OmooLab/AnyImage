@@ -8,8 +8,10 @@ import sys
 import tempfile
 from ctypes import wintypes
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 
+CF_HDROP = 15
 CF_DIB = 8
 CF_DIBV5 = 17
 BI_RGB = 0
@@ -135,6 +137,60 @@ def _info_dib_pixel_offset(dib_data, header_size):
 def _validate_pixel_offset(dib_data, pixel_offset):
     if pixel_offset > len(dib_data):
         raise ClipboardImageError("Clipboard DIB pixel offset is out of range")
+
+
+def _single_file_uri(data):
+    lines = [line for line in data.splitlines()
+             if line and not line.startswith("#") and line not in {"copy", "cut"}]
+    if len(lines) != 1:
+        return None
+    uri = urlsplit(lines[0])
+    if uri.scheme == "file" and uri.netloc in {"", "localhost"} and uri.path.startswith("/"):
+        return Path(unquote(uri.path))
+
+
+def _windows_file():
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    _configure_windows_api(user32, ctypes.WinDLL("kernel32", use_last_error=True))
+    if not user32.IsClipboardFormatAvailable(CF_HDROP) or not user32.OpenClipboard(None):
+        return None
+    try:
+        drop = user32.GetClipboardData(CF_HDROP)
+        query = ctypes.WinDLL("shell32").DragQueryFileW
+        query.argtypes = [wintypes.HANDLE, wintypes.UINT, wintypes.LPWSTR, wintypes.UINT]
+        query.restype = wintypes.UINT
+        if drop and query(drop, 0xFFFFFFFF, None, 0) == 1:
+            buffer = ctypes.create_unicode_buffer(query(drop, 0, None, 0) + 1)
+            if query(drop, 0, buffer, len(buffer)):
+                return Path(buffer.value)
+    finally:
+        user32.CloseClipboard()
+
+
+def read_clipboard_file():
+    """Return a single local file offered by the clipboard."""
+    if sys.platform == "win32":
+        return _windows_file()
+    if sys.platform == "darwin":
+        script = """
+        ObjC.import('AppKit')
+        const items = $.NSPasteboard.generalPasteboard.pasteboardItems
+        if (items.count === 1) {
+            ObjC.unwrap(items.objectAtIndex(0).stringForType('public.file-url')) || ''
+        }
+        """
+        try:
+            data = subprocess.check_output(["osascript", "-l", "JavaScript", "-e", script],
+                                           timeout=CLIPBOARD_COMMAND_TIMEOUT)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return _single_file_uri(data.decode())
+    if sys.platform.startswith("linux"):
+        for command in _linux_commands():
+            for mime in ("text/uri-list", "x-special/gnome-copied-files"):
+                data = _run_image_command(command(mime))
+                if data:
+                    return _single_file_uri(data.decode())
 
 
 def read_clipboard_image():
@@ -306,7 +362,7 @@ if (image) {{
     )
 
 
-def _read_linux_clipboard_image():
+def _linux_commands():
     commands = []
     wl_paste = shutil.which("wl-paste")
     if wl_paste is not None:
@@ -332,6 +388,11 @@ def _read_linux_clipboard_image():
             ]
         )
 
+    return commands
+
+
+def _read_linux_clipboard_image():
+    commands = _linux_commands()
     for command_for_type in commands:
         for mime_type, suffix in LINUX_IMAGE_FORMATS:
             image_data = _run_image_command(

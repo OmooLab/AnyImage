@@ -6,25 +6,27 @@ from tests.support.blender import BlenderTestCase
 
 
 class PlaneOperatorsTest(BlenderTestCase):
-    def test_plane_rejects_animated_images_before_creating_resources(self):
+    def test_plane_rejects_missing_animated_media(self):
         for kind in ("MOVIE", "SEQUENCE"):
             for duration in (1, 24):
                 source = SimpleNamespace(data=SimpleNamespace(source=kind, frame_duration=duration))
                 operator = SimpleNamespace(report=Mock())
-                result = self.convert_to_plane.ConvertToPlane.execute(
-                    operator, SimpleNamespace(object=source))
+                with patch.object(self.convert_to_plane.bpy.data, "is_saved", True, create=True):
+                    result = self.convert_to_plane.ConvertToPlane.execute(
+                        operator, SimpleNamespace(object=source))
                 self.assertEqual(result, {"CANCELLED"})
-                operator.report.assert_called_once_with({"ERROR"}, "Material conversion supports static images only")
+                operator.report.assert_called_once_with({"ERROR"}, "Animated image requires a readable external file")
 
 
-    def test_depth_plane_rejects_animation_and_requests_ai_setup(self):
+    def test_depth_plane_requests_ai_setup_for_movie_and_still(self):
         module = self.depth_plane
         operator = SimpleNamespace(report=Mock())
         source = SimpleNamespace(source="MOVIE")
         context = SimpleNamespace(object=SimpleNamespace(data=source))
         with patch.object(module, "invoke_ai_setup_if_needed", return_value={"FINISHED"}) as setup:
-            self.assertEqual(module.ConvertToDepthPlane.execute(operator, context), {"CANCELLED"})
-            setup.assert_not_called()
+            self.assertEqual(module.ConvertToDepthPlane.execute(operator, context), {"FINISHED"})
+            setup.assert_called_once()
+            setup.reset_mock()
             source.source = "FILE"
             self.assertEqual(module.ConvertToDepthPlane.execute(operator, context), {"FINISHED"})
             setup.assert_called_once()

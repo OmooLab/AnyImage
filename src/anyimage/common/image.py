@@ -10,7 +10,9 @@ image_content_handlers = []
 TEMPORARY_IMAGE_PREVIEW_PROPERTY = "anyimage_temporary_preview"
 CLIPBOARD_HASH_PROPERTY = "anyimage_clipboard_sha256"
 
+MOVIE_EXTENSIONS = {".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v", ".mts", ".mpg", ".mpeg"}
 IMAGE_NAME_SUFFIXES = (
+    *MOVIE_EXTENSIONS,
     ".jpeg",
     ".jpg",
     ".png",
@@ -93,6 +95,23 @@ def image_user_settings(source_object):
     )
 
 
+def playback_frame(timing):
+    """Map the scene frame to the one-based media frame."""
+    start, offset, duration, cyclic = timing
+    position = bpy.context.scene.frame_current - start
+    if duration > 0:
+        position = position % duration if cyclic else min(max(position, 0), duration - 1)
+    return offset + position + 1
+
+
+def set_playback(owner, timing, refresh=True):
+    user = owner.image_user
+    user.frame_start, user.frame_offset, user.frame_duration, user.use_cyclic = timing
+    user.use_auto_refresh = refresh
+    if user.frame_duration > 0:
+        user.frame_current = playback_frame(timing)
+
+
 def image_base_name(image):
     name = image.name
     lower_name = name.lower()
@@ -154,14 +173,18 @@ def byte_pixels(rgba):
     return pixels
 
 
+def set_edit_settings(image, source):
+    image.name = source.name
+    image.colorspace_settings.name = source.colorspace_settings.name
+    image.alpha_mode = source.alpha_mode
+    image.use_view_as_render = source.use_view_as_render
+
+
 def load_image_edit_result(path, source):
     """Interpret the encoded result using the source image settings."""
     image = bpy.data.images.load(str(path), check_existing=False)
     try:
-        image.name = source.name
-        image.colorspace_settings.name = source.colorspace_settings.name
-        image.alpha_mode = source.alpha_mode
-        image.use_view_as_render = source.use_view_as_render
+        set_edit_settings(image, source)
         return image
     except Exception:
         bpy.data.images.remove(image)
@@ -184,9 +207,7 @@ def create_image_edit_result(source_image, pixels, output_size):
         float_buffer=fmt.is_float,
     )
     try:
-        image.colorspace_settings.name = fmt.color_space
-        image.alpha_mode = fmt.alpha_mode
-        image.use_view_as_render = source_image.use_view_as_render
+        set_edit_settings(image, source_image)
         image.pixels.foreach_set(pixels)
         image.update()
     except Exception:
@@ -253,16 +274,23 @@ def image_content_state(image):
     """Capture encoded content and pixels that must survive image reloading."""
     import numpy as np
 
+    state = {
+        "source": image.source,
+        "filepath": image.filepath_raw,
+        "colorspace": image.colorspace_settings.name,
+        "alpha_mode": image.alpha_mode,
+        "packed": None,
+        "pixels": None,
+    }
+    if is_animated_image(image):
+        return state
     pixels = None
     # Reloading float images can change color and alpha representation.
     if image.is_dirty or image.is_float:
         pixels = np.empty(len(image.pixels), dtype=np.float32)
         image.pixels.foreach_get(pixels)
     return {
-        "source": image.source,
-        "filepath": image.filepath_raw,
-        "colorspace": image.colorspace_settings.name,
-        "alpha_mode": image.alpha_mode,
+        **state,
         "file_format": image.file_format,
         "packed": bytes(image.packed_file.data) if image.packed_file else None,
         "pixels": pixels,
@@ -289,7 +317,8 @@ def restore_image_content(image, state):
         image.generated_color = state["generated_color"]
     image.colorspace_settings.name = state["colorspace"]
     image.alpha_mode = state["alpha_mode"]
-    image.file_format = state["file_format"]
+    if "file_format" in state:
+        image.file_format = state["file_format"]
     if state["packed"] is not None:
         data = state["packed"]
         image.source = "FILE"
@@ -328,66 +357,53 @@ def refresh_image_content(image):
         handler(image)
 
 
-def replace_empty_image(source_object, result_image, *, placement_bounds=None,
-                        removed_objects=()):
-    """Replace one Empty image, retaining shared source images."""
+def replace_image(owner, result_image, *, timing=None, placement_bounds=None, removed_objects=()):
+    """Commit an edit to an Empty or texture, preserving other users and undoing partial writes."""
+    source = owner_image(owner)
+    empty = is_image_empty(owner)
+    attribute = "data" if empty else "image"
+    fake_user = source.use_fake_user
+    playback = image_user_settings(owner)
+    refresh = owner.image_user.use_auto_refresh
+    original = None
+    alignment = None
     try:
-        source_image = source_object.data
-        original_fake_user = source_image.use_fake_user
-        image_user = source_object.image_user
-        original_timing = image_user_settings(source_object)
-        original_auto_refresh = image_user.use_auto_refresh
-        alignment = (
-            empty_display_alignment(
-                source_object,
-                tuple(source_image.size),
-                tuple(result_image.size),
-                placement_bounds,
-            )
-            if placement_bounds is not None
-            else None
-        )
-
-        source_image.use_fake_user = True
-        original_alignment = (
-            (source_object.empty_display_size, tuple(source_object.empty_image_offset))
-            if alignment is not None else None
-        )
-        original_content = None
-        try:
-            shared = has_other_image_user(source_object, removed_objects=removed_objects)
-            if shared:
-                pack_image_result(result_image)
-                final_image = result_image
-            else:
-                original_content = image_content_state(source_image)
-                pack_image_result(result_image, source_image)
-                final_image = source_image
-            source_object.data = final_image
-            if alignment is not None:
-                source_object.empty_display_size = alignment[0]
-                source_object.empty_image_offset = alignment[1]
-        except Exception:
-            if original_content is not None:
-                restore_image_content(source_image, original_content)
-            source_object.data = source_image
-            if original_alignment is not None:
-                source_object.empty_display_size, source_object.empty_image_offset = original_alignment
-            (image_user.frame_start, image_user.frame_offset,
-             image_user.frame_duration, image_user.use_cyclic) = original_timing
-            image_user.use_auto_refresh = original_auto_refresh
-            source_image.use_fake_user = original_fake_user
-            raise
-
-        source_image.use_fake_user = original_fake_user
-        return final_image
+        if placement_bounds is not None:
+            from .animation import image_size
+            alignment = empty_display_alignment(owner, image_size(source), tuple(result_image.size), placement_bounds)
+            previous = owner.empty_display_size, tuple(owner.empty_image_offset)
+        source.use_fake_user = True
+        if not is_animated_image(result_image):
+            pack_image_result(result_image)
+        final = result_image
+        if not has_other_image_user(owner, removed_objects=removed_objects):
+            original = image_content_state(source)
+            restore_image_content(source, image_content_state(result_image))
+            final = source
+        setattr(owner, attribute, final)
+        if timing is not None:
+            set_playback(owner, timing)
+        if alignment is not None:
+            owner.empty_display_size, owner.empty_image_offset = alignment
+        return final
+    except Exception:
+        if original is not None:
+            restore_image_content(source, original)
+        setattr(owner, attribute, source)
+        if alignment is not None:
+            owner.empty_display_size, owner.empty_image_offset = previous
+        set_playback(owner, playback, refresh)
+        raise
     finally:
+        source.use_fake_user = fake_user
         if result_image.users == 0:
             bpy.data.images.remove(result_image)
 
 
-def image_empty_bounds(source_object, image_size=None):
-    image_width, image_height = source_object.data.size if image_size is None else image_size
+def image_empty_bounds(source_object, size=None):
+    from .animation import image_size
+
+    image_width, image_height = image_size(source_object.data) if size is None else size
     if image_width <= 0 or image_height <= 0:
         raise ValueError("The source image has no readable dimensions")
 
@@ -430,7 +446,7 @@ def empty_display_alignment(
         or bottom <= top
     ):
         raise ValueError("The edited image placement is invalid")
-    x_min, x_max, y_min, y_max = image_empty_bounds(source_object)
+    x_min, x_max, y_min, y_max = image_empty_bounds(source_object, source_size)
     local_width = x_max - x_min
     local_height = y_max - y_min
     desired_x_min = x_min + left * local_width / source_width

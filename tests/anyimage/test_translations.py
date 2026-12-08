@@ -26,8 +26,10 @@ class TranslationsTest(BlenderTestCase):
         lite = self.lite_addon.TRANSLATIONS["zh_HANS"]
         full = self.anyimage.TRANSLATIONS["zh_HANS"]
         self.assertLess(lite.items(), full.items())
-        self.assertNotIn(("*", "Set Up AI Server"), lite)
-        self.assertEqual(full[("*", "Set Up AI Server")], "设置 AI 服务器")
+        self.assertNotIn(("*", "Server setup failed"), full)
+        self.assertEqual(BLENDJOB_TRANSLATIONS["zh_HANS"]["*", "Server setup failed"], "服务器设置失败")
+        self.assertEqual(self.ai_setup.SetupAIServer.bl_label, "Set Up Server")
+        self.assertEqual(BLENDJOB_TRANSLATIONS["zh_HANS"]["Operator", "Set Up Server"], "设置服务器")
         for message in (
             "Automatic Viewport Setup",
             "Draw Frame",
@@ -66,7 +68,7 @@ class TranslationsTest(BlenderTestCase):
         self.assertIs(type(runtime), JobRuntime)
         business = self.anyimage.TRANSLATIONS["zh_HANS"]
         builtin = BLENDJOB_TRANSLATIONS["zh_HANS"]
-        for source in ("Installing Python", "Preparing Server", "Migrate Storage", "Downloading packages {count}"):
+        for source in ("Installing Python", "Preparing Server", "Move Folder", "Clear Folder", "Downloading packages {count}"):
             self.assertNotIn(("*", source), business)
             self.assertIn(("*", source), builtin)
         catalog = {**builtin, **business}
@@ -103,7 +105,7 @@ class TranslationsTest(BlenderTestCase):
         translate = self.fake_bpy.app.translations
         source = "Upscale ({width} × {height})"
         chinese = self.anyimage.TRANSLATIONS["zh_HANS"][("*", source)]
-        with patch.object(menu, "editable_still_image", return_value=SimpleNamespace(size=(640, 480))):
+        with patch.object(menu, "editable_ai_image", return_value=SimpleNamespace(size=(640, 480))):
             self.assertEqual(menu.upscale_menu_label(None), "Upscale (1280 × 960)")
             with patch.object(translate, "pgettext_iface", return_value=chinese) as lookup:
                 self.assertEqual(menu.upscale_menu_label(None), "2倍高清（1280 × 960）")

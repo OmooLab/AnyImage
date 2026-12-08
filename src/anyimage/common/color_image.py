@@ -33,8 +33,20 @@ def material_color_space_name(scene):
     return "sRGB"
 
 
+def _view_processor(space):
+    """Decode through Blender's active OCIO configuration."""
+    import PyOpenColorIO as ocio
+
+    config = ocio.GetCurrentConfig()
+    if config.getColorSpace(space) is None:
+        return None
+    return config.getProcessor(space, "scene_linear").getDefaultCPUProcessor()
+
+
 def compensated_rgba(rgba, scene):
     """Return straight scene-linear colors, or None for plain sRGB."""
+    from concurrent.futures import ThreadPoolExecutor
+    import numpy as np
     from ..preferences import addon_preferences
     from .color_space import srgb_to_linear_rgb
 
@@ -42,15 +54,33 @@ def compensated_rgba(rgba, scene):
     space = material_color_space_name(scene)
     if not factor or space == "sRGB":
         return None
-    linear = _decode_rgba(rgba, space, False, allow_missing=True)
-    if linear is None:
+    processor = _view_processor(space)
+    if processor is None:
         return None
-    source_rgb = srgb_to_linear_rgb(rgba[..., :3])
-    if space == "ACES 2.0 sRGB":
-        _restore_aces_shadow_color(linear[..., :3], source_rgb, rgba[..., :3])
-        _restore_aces_highlight_color(linear[..., :3], source_rgb, rgba[..., :3])
-    linear[..., :3] *= factor
-    linear[..., :3] += (1 - factor) * source_rgb
+    if not np.isfinite(rgba).all():
+        raise ValueError("Color decoding requires finite RGBA values")
+    linear = np.array(rgba, dtype=np.float32, order="C", copy=True)
+
+    def compensate_rows(top):
+        encoded = rgba[top:top + 64]
+        block = linear[top:top + 64]
+        block[..., 3] = 1
+        processor.applyRGBA(block)
+        if factor != 1 or space == "ACES 2.0 sRGB":
+            source = srgb_to_linear_rgb(encoded)
+            if space == "ACES 2.0 sRGB":
+                _restore_aces_shadow_color(block[..., :3], source[..., :3], encoded[..., :3])
+                _restore_aces_highlight_color(block[..., :3], source[..., :3], encoded[..., :3])
+            block *= factor
+            block += (1 - factor) * source
+        block[..., 3] = encoded[..., 3]
+
+    # Only independent NumPy buffers and the CPU processor enter worker threads.
+    if len(rgba) <= 64:
+        compensate_rows(0)
+    else:
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            list(workers.map(compensate_rows, range(0, len(rgba), 64)))
     return linear
 
 
@@ -91,48 +121,20 @@ def _restore_aces_highlight_color(inverse, source, encoded):
 
 def decode_color_image(image, color_space, rgba=None):
     """Evaluate RGB through Blender color management, preserving alpha."""
-    if rgba is None:
-        rgba = image_rgba(image)
-    return _decode_rgba(rgba, color_space, image.is_float)
-
-
-def _decode_rgba(rgba, color_space, is_float, *, allow_missing=False):
     import numpy as np
 
+    if rgba is None:
+        rgba = image_rgba(image)
+    processor = _view_processor(color_space)
+    if processor is None:
+        raise ValueError(f"Unknown color space: {color_space}")
     if not np.isfinite(rgba).all():
         raise ValueError("Color decoding requires finite RGBA values")
-    height, width = rgba.shape[:2]
-    reader = bpy.data.images.new("Color Decode", width=width, height=height, alpha=True, float_buffer=is_float)
-    scene = decoded = None
-    try:
-        try:
-            reader.colorspace_settings.name = color_space
-        except (TypeError, ValueError):
-            if allow_missing:
-                return None
-            raise
-        reader.alpha_mode = "STRAIGHT"
-        opaque = rgba.copy()
-        opaque[..., 3] = 1
-        reader.pixels.foreach_set(np.flipud(opaque).ravel())
-        scene = bpy.data.scenes.new("Color Decode")
-        settings = scene.render.image_settings
-        settings.file_format = "OPEN_EXR"
-        settings.color_mode = "RGB"
-        settings.color_depth = "32"
-        with tempfile.TemporaryDirectory(prefix="anyimage-color-") as directory:
-            path = Path(directory) / "linear.exr"
-            reader.save_render(str(path), scene=scene)
-            decoded = bpy.data.images.load(str(path), check_existing=False)
-            linear = image_rgba(decoded)
-            linear[..., 3] = rgba[..., 3]
-        return linear
-    finally:
-        if decoded is not None:
-            bpy.data.images.remove(decoded)
-        if scene is not None:
-            bpy.data.scenes.remove(scene)
-        bpy.data.images.remove(reader)
+    linear = np.array(rgba, dtype=np.float32, order="C", copy=True)
+    linear[..., 3] = 1
+    processor.applyRGBA(linear)
+    linear[..., 3] = rgba[..., 3]
+    return linear
 
 
 def linear_color_rgba(image, rgba=None, *, material_space=None):
@@ -260,10 +262,10 @@ def save_float_png(rgba, path):
 
 def create_material_color_image(source, bounds=None, rgba=None):
     """Pack the selected source pixels as a material PNG or scene-linear EXR."""
-    require_static_color_image(source)
-    width, height = map(int, source.size)
     if rgba is None:
+        require_static_color_image(source)
         rgba = image_rgba(source)
+    width, height = map(int, source.size)
     if rgba.shape != (height, width, 4):
         raise ValueError("The source RGBA does not match the Blender Image")
     left, top, right, bottom = (0, 0, width, height) if bounds is None else map(int, bounds)
@@ -283,23 +285,33 @@ def material_highlight_threshold(source, rgba, scene, *, panorama=False):
     return estimate_highlight_threshold(source, rgba=rgba, material_space=space, panorama=panorama)
 
 
-def write_material_color(directory, fmt, rgba):
+def write_material_color(path, fmt, rgba):
+    """An explicit EXR path requires linear output. A stem allows PNG fallback."""
     from .hdr_image import save_hdr_image
 
-    path = directory / "color.exr"
+    require_linear = path.suffix == ".exr"
+    path = path.with_suffix(".exr")
     if fmt.is_float:
         save_hdr_image(rgba, path)
         return path
+    if require_linear and fmt.color_space == "Linear Rec.709":
+        save_hdr_image(rgba, path, depth="16")
+        return path
     linear = compensated_rgba(rgba, bpy.context.scene)
+    if linear is None and require_linear:
+        from .color_space import srgb_to_linear_rgb
+
+        linear = rgba.copy()
+        linear[..., :3] = srgb_to_linear_rgb(rgba[..., :3])
     if linear is None:
-        path = directory / "color.png"
+        path = path.with_suffix(".png")
         save_color_png(rgba, path)
     else:
         save_hdr_image(linear, path, depth="16")
     return path
 
 
-def load_material_color(path, name, fmt):
+def load_material_color(path, name, fmt, *, sequence=False):
     image = bpy.data.images.load(str(path), check_existing=False)
     try:
         image.name = f"{name}_color{path.suffix}"
@@ -308,7 +320,10 @@ def load_material_color(path, name, fmt):
             image.alpha_mode = "PREMUL" if fmt.alpha_mode == "STRAIGHT" else fmt.alpha_mode
         else:
             image.alpha_mode = "STRAIGHT"
-        image.pack()
+        if sequence:
+            image.filepath_raw = bpy.path.relpath(str(path))
+        else:
+            image.pack()
         return image
     except Exception:
         bpy.data.images.remove(image)
@@ -318,13 +333,13 @@ def load_material_color(path, name, fmt):
 def create_crop_color_image(name, fmt, cropped):
     """Pack a captured material crop without accessing its source datablock."""
     with tempfile.TemporaryDirectory(prefix="anyimage-color-") as directory:
-        path = write_material_color(Path(directory), fmt, cropped)
+        path = write_material_color(Path(directory) / "color", fmt, cropped)
         return load_material_color(path, name, fmt)
 
 
 @contextmanager
 def material_color_image(source, *, bounds=None, rgba=None):
-    """Keep the packed image when the result uses it."""
+    """Keep an independent material image while it has users."""
     image = create_material_color_image(source, bounds, rgba)
     try:
         yield image
@@ -334,3 +349,10 @@ def material_color_image(source, *, bounds=None, rgba=None):
     else:
         if image.users == 0:
             bpy.data.images.remove(image)
+
+
+def create_plane_color(source):
+    fmt = ImageFormat.capture(source)
+    with tempfile.TemporaryDirectory(prefix="anyimage-color-") as temp:
+        path = write_material_color(Path(temp) / "color.exr", fmt, image_rgba(source))
+        return load_material_color(path, image_base_name(source), fmt)

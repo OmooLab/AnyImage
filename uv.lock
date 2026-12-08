@@ -43,7 +43,7 @@ models = [
 
 [package.metadata]
 requires-dist = [
-    { name = "blendjob", specifier = "==0.1.28" },
+    { name = "blendjob", specifier = "==0.1.32" },
     { name = "materialyoucolor", specifier = "==3.0.4" },
     { name = "numpy", specifier = ">=1.26,<2.0" },
     { name = "pillow", specifier = "==12.1.1" },
@@ -98,11 +98,11 @@ wheels = [
 
 [[package]]
 name = "blendjob"
-version = "0.1.28"
+version = "0.1.32"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/e0/d1/2de76789bed8b2326cbbf1ef79deb4457b14d6816d972afa2e17bc5d52b0/blendjob-0.1.28.tar.gz", hash = "sha256:69c67e1f3e293d02de57c9d7cf6b62f8bb222e6b6af62446435beec99e581456", size = 39859, upload-time = "2026-10-31T16:21:03.452Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/8b/f5/1cab9918c7ff6e513b884748eadb480f34eaa762e247450b7388112d28e0/blendjob-0.1.32.tar.gz", hash = "sha256:d1574433c56ba1849aebf009a48e62274e7a9a6df512a94d8bcf20cb1da912c9", size = 41410, upload-time = "2026-12-08T07:04:02.863Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e0/5e/60c99e0d3f8a91e646e6e3e77b2b62c374732ae29b75894d2c98f9c15cb8/blendjob-0.1.28-py3-none-any.whl", hash = "sha256:f56f8603332f181fe95c9f9f2c58d3ab1ae157020a435382907b718e3aaaa183", size = 48243, upload-time = "2026-10-31T16:21:02.314Z" },
+    { url = "https://files.pythonhosted.org/packages/6a/ca/0ddf82a679028e83a25d2be5266b2997e149559847885ca69bb0a9bc087a/blendjob-0.1.32-py3-none-any.whl", hash = "sha256:cfd0194847d780786222607b641b0cfe1f5cfa3ff162b2770e50689296134c11", size = 49836, upload-time = "2026-12-08T07:04:01.624Z" },
 ]
 
 [[package]]

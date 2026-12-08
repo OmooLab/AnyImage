@@ -12,7 +12,7 @@ from anyimage.common.image import image_rgba
 from anyimage.common.image_input import cleanup_image_input
 from anyimage.common.image_target import ImageEditTarget
 from anyimage.operators import remove_background
-from tests.support.image_texture import hdr_texture, texture, texture_context
+from tests.support.image_texture import finish_steps, image_job_state, hdr_texture, texture, texture_context
 
 
 @pytest.mark.parametrize("move_image", [True, False], ids=["image-empty", "other-object"])
@@ -33,16 +33,17 @@ def test_undo_move_after_removing_rgb_background(tmp_path, move_image):
     mask = np.ones((8, 8), dtype=np.float32)
     mask[:, :4] = 0
     alpha_path = tmp_path / "alpha.npy"
-    np.save(alpha_path, mask)
+    np.save(alpha_path, mask[None])
     try:
         bpy.ops.ed.undo_push(message="Original image")
         target, rgba = ImageEditTarget.capture(bpy.context)
-        operator = SimpleNamespace(
-            _image_target=target, _background_input=BackgroundInput.prepare(owner.data, rgba),
+        operator = image_job_state(
+            remove_background.RemoveImageBackground, _image_target=target, _background_input=BackgroundInput.prepare(owner.data, rgba),
         )
+        operator._input_path = operator._background_input.path
         result = SimpleNamespace(file=lambda _: alpha_path)
         try:
-            remove_background.RemoveImageBackground.response(operator, bpy.context, result)
+            list(remove_background.RemoveImageBackground.response(operator, bpy.context, result))
         finally:
             remove_background.RemoveImageBackground.cleanup(operator)
         np.testing.assert_array_equal(image_rgba(owner.data)[..., 3], mask)
@@ -78,7 +79,7 @@ def test_hdr_background_undo_redo(hdr_texture, tmp_path, owner_kind, shared):
         other = node.id_data.nodes.new("ShaderNodeTexImage")
         other.image = source
     alpha_path = tmp_path / "alpha.npy"
-    np.save(alpha_path, np.full((3, 4), 0.37123, np.float32))
+    np.save(alpha_path, np.full((3, 4), 0.37123, np.float32)[None])
 
     def current_owner():
         if owner_kind == "empty":
@@ -94,8 +95,9 @@ def test_hdr_background_undo_redo(hdr_texture, tmp_path, owner_kind, shared):
         target_context = SimpleNamespace(object=owner, space_data=None) if owner_kind == "empty" else texture_context(owner)
         operator._image_target, rgba = ImageEditTarget.capture(target_context)
         operator._background_input = BackgroundInput.prepare(operator._image_target.image, rgba)
+        operator._input_path = operator._background_input.path
         try:
-            operator.response(context, SimpleNamespace(file=lambda key: alpha_path))
+            list(operator.response(context, SimpleNamespace(file=lambda key: alpha_path)))
         finally:
             operator.cleanup()
         return {"FINISHED"}
@@ -121,7 +123,7 @@ def test_hdr_background_undo_redo(hdr_texture, tmp_path, owner_kind, shared):
 
 @pytest.mark.parametrize("outcome", ["cancel", "raise"])
 def test_hdr_submission_failure_releases_preview_and_snapshot(hdr_texture, outcome):
-    capture = ImageEditTarget.capture(texture_context(hdr_texture))
+    target = ImageEditTarget.bind(texture_context(hdr_texture))
     paths = []
     operation = remove_background.RemoveImageBackground
     original_cleanup = operation.cleanup
@@ -142,7 +144,7 @@ def test_hdr_submission_failure_releases_preview_and_snapshot(hdr_texture, outco
 
     from anyimage.runtime import runtime
     with (
-        patch.object(ImageEditTarget, "capture", return_value=capture),
+        patch.object(ImageEditTarget, "bind", return_value=target),
         patch.object(runtime, "can_submit", return_value=outcome == "raise"),
         patch.object(runtime, "enable"),
         patch.object(runtime.server, "poll"),
@@ -165,11 +167,11 @@ def test_hdr_submission_failure_releases_preview_and_snapshot(hdr_texture, outco
 
 def test_hdr_request_uses_alpha_output_and_current_still(hdr_texture):
     operation = remove_background.RemoveImageBackground
-    operator = SimpleNamespace(_input_path=None)
+    operator = image_job_state(operation, _input_path=None)
     try:
         with patch.object(remove_background, "model_job_parameters", return_value={}):
-            parameters = operation.request(operator, texture_context(hdr_texture))
-        assert Path(parameters["input"]).is_file()
+            parameters = finish_steps(operation.request(operator, texture_context(hdr_texture)))
+        assert Path(parameters["inputs"][0]).is_file()
         assert "start_frame" not in parameters and "video_frames" not in parameters
     finally:
         cleanup_image_input(operator._background_input.path)
@@ -186,17 +188,14 @@ def test_byte_background_mask_keeps_submitted_rgb_after_reload(texture, tmp_path
     snapshot = BackgroundInput.prepare(image, submitted)
     alpha = np.linspace(0, 1, 12, dtype=np.float32).reshape(3, 4)
     path = tmp_path / "alpha.npy"
-    np.save(path, alpha)
+    np.save(path, alpha[None])
     try:
         result = snapshot.apply(target, path)
         result.reload()
         restored = image_rgba(result)
         np.testing.assert_allclose(restored[..., :3], submitted[..., :3], atol=1 / 255)
-        assert result.alpha_mode == mode
-        expected = 1 if mode == "NONE" else submitted[..., 3] * alpha
+        assert result.alpha_mode == "STRAIGHT"
+        expected = alpha if mode == "NONE" else submitted[..., 3] * alpha
         np.testing.assert_allclose(restored[..., 3], expected, atol=1 / 255)
-        if mode == "NONE":
-            result.alpha_mode = "STRAIGHT"
-            np.testing.assert_allclose(image_rgba(result)[..., 3], submitted[..., 3] * alpha, atol=1 / 255)
     finally:
         cleanup_image_input(snapshot.path)

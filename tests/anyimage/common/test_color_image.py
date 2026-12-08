@@ -239,8 +239,8 @@ def test_wide_gamut_16bit_tiff_keeps_sdr_midtone_brightness(tmp_path):
         image.colorspace_settings.name = "Display P3"
         rgba = images.image_rgba(image)
         assert rgba[0, 0, 0] > 1 and not is_hdr_source(image, rgba)
-        snapshot = prepare_ai_input(image, rgba)
-        np.testing.assert_array_equal(load_ai_input(snapshot, as_bytes=True)[0, 1], (128, 128, 128, 255))
+        snapshot = prepare_ai_input(image, rgba, as_bytes=True)
+        np.testing.assert_array_equal(np.load(snapshot)[0, 1], (128, 128, 128, 255))
     finally:
         cleanup_image_input(snapshot)
         bpy.data.images.remove(image)

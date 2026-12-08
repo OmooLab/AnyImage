@@ -82,7 +82,7 @@ def test_failed_decode_restores_content_and_releases_resources(source, monkeypat
     def fail(*args, **kwargs):
         raise RuntimeError("Decode failed")
 
-    monkeypatch.setattr(color_image.tempfile, "TemporaryDirectory", fail)
+    monkeypatch.setattr(color_image, "_view_processor", fail)
     with pytest.raises(RuntimeError, match="Decode failed"):
         color_image.decode_color_image(source, "AgX Base sRGB")
     np.testing.assert_array_equal(images.image_pixels(source), before)

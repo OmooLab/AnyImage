@@ -24,7 +24,6 @@ class CutoutOperatorsTest(BlenderTestCase):
         with (
             patch.object(image_gesture, "clicked_image_source", return_value=source),
             patch.object(image_gesture, "active_image_edit_source", return_value=source),
-            patch.object(image_gesture, "is_animated_image", return_value=False),
             patch.object(image_gesture, "active_view3d_tool_id", return_value=None),
             patch.object(self.fake_bpy.types, "SpaceView3D", SimpleNamespace(draw_handler_add=Mock()), create=True),
         ):
@@ -68,7 +67,6 @@ class CutoutOperatorsTest(BlenderTestCase):
             mesh = SimpleNamespace(mask="Mask")
             with (
                 patch.object(module, "require_image_empty", return_value=source),
-                patch.object(module, "is_animated_image", return_value=False),
                 patch.object(module, "image_rgba", return_value=np.ones((10, 10, 4))),
                 patch.object(self.cutout_geometry, "rasterize_selection_path", return_value=selection),
                 patch.object(module.CutoutSource, "capture", return_value=source),
@@ -91,7 +89,7 @@ class CutoutOperatorsTest(BlenderTestCase):
         import numpy as np
 
         source = SimpleNamespace(
-            data=SimpleNamespace(size=(8, 4)),
+            type="EMPTY", empty_display_type="IMAGE", data=SimpleNamespace(size=(8, 4)),
             select_set=lambda _value: None,
         )
         context = SimpleNamespace(
@@ -120,7 +118,6 @@ class CutoutOperatorsTest(BlenderTestCase):
                 "require_image_empty",
                 return_value=source,
             ),
-            patch.object(self.cutout_main, "is_animated_image", return_value=False),
             patch.object(
                 self.cutout_main,
                 "image_rgba",

@@ -1,7 +1,7 @@
 import bpy
 
 from ..preferences import ADDON_PACKAGE
-from ..ai_preferences import storage_root
+from ..ai_preferences import root
 from ..runtime import JobOperator, runtime
 from ..server.model_catalog import DEFAULT_MODEL_KEYS, get_downloadable_model
 from ..common.ai import inspect_installation, require_environment, server_root
@@ -18,7 +18,7 @@ def model_download_size(model_key):
 
 class SetupAIServer(bpy.types.Operator):
     bl_idname = "anyimage.setup_ai_server"
-    bl_label = "Set Up AI Server"
+    bl_label = "Set Up Server"
     bl_description = "Install the environment and required AI models"
 
     def execute(self, context):
@@ -47,9 +47,9 @@ class SetupAIServer(bpy.types.Operator):
 
     def invoke(self, context, _event):
         self._location_preview = None
-        self.location = str(storage_root().parent)
+        self.location = str(root().parent)
         return context.window_manager.invoke_props_dialog(
-            self, width=520, title="Set Up AI Server", confirm_text="Continue"
+            self, width=520, confirm_text="Continue"
         )
 
     def _inspect_location(self):

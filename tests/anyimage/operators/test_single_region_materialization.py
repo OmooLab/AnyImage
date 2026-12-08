@@ -315,3 +315,23 @@ def test_baked_color_texture_supports_object_and_node_actions(image_object):
     with patch.object(menu, "draw_image_actions") as actions:
         anyimage.draw_texture_node_context_menu(SimpleNamespace(layout=layout), context)
     layout.menu.assert_called_once_with(menu.TextureNodeMenu.bl_idname, icon="OUTLINER_OB_IMAGE")
+
+
+@pytest.mark.parametrize("image_object", ["PLANE"], indirect=True)
+def test_bake_current_sequence_frame(image_object, tmp_path):
+    from PIL import Image
+    from anyimage.common.image import image_rgba, set_playback
+
+    obj, _, color, _normal = image_object
+    obj.data.materials[0] = shadeless_material(color)
+    node = next(n for n in obj.active_material.node_tree.nodes if n.type == "TEX_IMAGE")
+    for number in (1, 2):
+        Image.new("RGBA", (8, 4), (number * 60, 20, 40, 255)).save(tmp_path / f"bake.{number:04}.png")
+    node.image = bpy.data.images.load(str(tmp_path / "bake.0001.png"))
+    node.image.source = "SEQUENCE"
+    set_playback(node, (8, 0, 2, True))
+    bpy.context.scene.frame_set(9)
+    op = SimpleNamespace(report=Mock())
+    assert BakeMesh.execute(op, bpy.context) == {"FINISHED"}, op.report.call_args
+    assert node.image.source != "SEQUENCE" and node.image.packed_file
+    assert round(image_rgba(node.image)[0, 0, 0] * 255) == 120

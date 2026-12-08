@@ -1,4 +1,4 @@
-from ..media.input import DEFAULT_MAX_AI_INPUT_SIZE, limit_image, limited_image_size, load_ai_input
+from ..media.frames import job_frames, npy_output, write_frame
 from ..model_catalog import UPSCALE_MODELS
 from ..models import model_adapter
 
@@ -41,54 +41,51 @@ def restore_shadow_chroma(rgb, source):
     np.clip(rgb, 0, 1, out=rgb)
 
 
-def run(context, parameters):
-    """Upscale one image to twice its size and preserve its alpha."""
+def upscale_frame(context, model, adapter, tile_border, frame):
+    """Infer RGB and resize the original alpha at the same output resolution."""
     import numpy as np
     from PIL import Image
 
-    context.log(
-        f"Upscale model: {parameters['model']}; "
-        f"maximum AI input size: "
-        f"{parameters.get('max_input_size', DEFAULT_MAX_AI_INPUT_SIZE)} px"
-    )
-    context.progress(0.02, "Preparing upscale input")
-    context.check_cancelled()
-    context.directory.mkdir(parents=True, exist_ok=True)
-    context.progress(0.08, "Upscaling image")
-    if parameters["model"] not in UPSCALE_MODELS:
-        raise ValueError(f"Unknown upscale model: {parameters['model']}")
-    maximum = parameters.get("max_input_size", DEFAULT_MAX_AI_INPUT_SIZE)
-    linear_hdr = parameters.get("linear_hdr", False)
-    if linear_hdr:
-        rgba = load_ai_input(parameters["input"])
-        size = limited_image_size(rgba.shape[1::-1], maximum)
-        if size != rgba.shape[1::-1]:
-            rgba = resize_float(rgba, size)
-        source = rgba[..., :3]
-    else:
-        source = Image.fromarray(load_ai_input(parameters["input"], as_bytes=True))
-        source = limit_image(source, maximum)
-        size = source.size
-    model, _load_ms = context.resource("model_manager").get_session(
-        parameters["model"], parameters["device"],
-    )
-    prediction = model_adapter(parameters["model"]).infer(
+    linear = frame.dtype == np.float32
+    height, width = frame.shape[:2]
+    source = frame[..., :3] if linear else Image.fromarray(frame)
+    prediction = adapter.infer(
         model, source, cancel_check=context.check_cancelled,
-        tile_border=UPSCALE_MODELS[parameters["model"]].tile_border,
+        tile_border=tile_border,
     )
-    size = (size[0] * 2, size[1] * 2)
     context.check_cancelled()
-    if linear_hdr:
-        filename = "upscale.npy"
+    size = width * 2, height * 2
+    if linear:
         rgb = resize_float(prediction, size)
         del prediction
         restore_shadow_chroma(rgb, source)
-        alpha = resize_float(rgba[..., 3:4], size)
-        np.save(context.directory / filename, np.concatenate((rgb, alpha), axis=2), allow_pickle=False)
-    else:
-        filename = "upscale.png"
-        prediction = prediction.resize(size, Image.Resampling.LANCZOS)
-        prediction.putalpha(source.getchannel("A").resize(size, Image.Resampling.LANCZOS))
-        prediction.save(context.directory / filename, format="PNG", compress_level=1)
+        alpha = resize_float(frame[..., 3:4], size)
+        return np.concatenate((rgb, alpha), axis=2)
+    prediction = prediction.resize(size, Image.Resampling.LANCZOS)
+    prediction.putalpha(source.getchannel("A").resize(size, Image.Resampling.LANCZOS))
+    return prediction
+
+
+def run(context, parameters):
+    """Upscale each frame to twice its input dimensions."""
+    import numpy as np
+
+    key = parameters["model"]
+    if key not in UPSCALE_MODELS:
+        raise ValueError(f"Unknown upscale model: {key}")
+    context.log(f"Upscale model: {key}")
+    context.progress(0.02, "Preparing upscale input")
+    context.check_cancelled()
+    context.directory.mkdir(parents=True, exist_ok=True)
+    count = len(parameters["inputs"])
+
+    context.progress(0.08, "Upscaling image")
+    model, _ = context.resource("model_manager").get_session(key, parameters["device"])
+    adapter = model_adapter(key)
+    tile_border = UPSCALE_MODELS[key].tile_border
+    with npy_output(context, "upscale") as output:
+        for frame in job_frames(context, parameters, progress_start=0.08):
+            result = upscale_frame(context, model, adapter, tile_border, frame)
+            write_frame(output, np.asarray(result, dtype=frame.dtype), count)
     context.progress(1.0, "Image upscale complete")
-    return {"upscale": filename}
+    return {"upscale": "upscale.npy"}

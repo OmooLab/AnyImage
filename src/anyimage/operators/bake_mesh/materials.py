@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from ...common.color_image import require_static_color_image
+from ...common.image import is_animated_image
 from ...common.material import IMAGE_MATERIAL_NODE_GROUP_NAME
 from .geometry import SINGLE_REGION_GROUPS
 
@@ -80,7 +80,6 @@ def material_inputs(obj, modifiers):
         raise ValueError("Bake Mesh requires one O Texture to Layer")
     if color is None:
         raise ValueError("The Color texture is missing")
-    require_static_color_image(color.image)
     if layer is None:
         return MaterialInputs(material, color)
     normal = None
@@ -95,7 +94,7 @@ def material_inputs(obj, modifiers):
     for node in (color, normal):
         if node is None or (single_region and node == color):
             continue
-        if node.image.source not in {"FILE", "GENERATED"} or min(node.image.size) < 1:
+        if not is_animated_image(node.image) and (node.image.source not in {"FILE", "GENERATED"} or min(node.image.size) < 1):
             raise ValueError("Bake Mesh requires loaded static images")
         if not node.image.is_editable or node.image.library is not None:
             raise ValueError("Bake Mesh requires editable local images")

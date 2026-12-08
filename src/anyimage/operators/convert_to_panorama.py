@@ -10,7 +10,8 @@ from ..common.bake import BAKE_MARGIN, bake_context
 from ..common.ai import geometry_job_parameters, invoke_ai_setup_if_needed
 from ..common.color_image import load_material_color, material_highlight_threshold, write_material_color
 from ..common.geometry_image import depth_data_name, load_depth_result_image, normal_data_name
-from ..common.image import ImageFormat, image_base_name, image_pixels, image_rgba, is_animated_image, is_image_empty
+from ..common.animation import current_frame, image_size
+from ..common.image import ImageFormat, image_base_name, image_pixels, image_rgba, is_image_empty
 from ..common.image_input import cleanup_image_input, prepare_ai_input
 from ..common.image_target import prepare_image_undo
 from ..common.material import create_image_material
@@ -108,19 +109,16 @@ class ConvertToPanorama(JobOperator, bpy.types.Operator):
     def execute(self, context):
         source = context.object
         image = source.data
-        width, height = image.size
-        if is_animated_image(image):
-            self.report({"ERROR"}, "Panorama conversion requires a static image")
-            return {"CANCELLED"}
         try:
-            bounds = panorama_crop_bounds(width, height)
+            size = image_size(image)
+            bounds = panorama_crop_bounds(*size)
         except ValueError as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
         setup = invoke_ai_setup_if_needed(self)
         if setup is not None:
             return setup
-        report_panorama_crop(self, image.size, bounds)
+        report_panorama_crop(self, size, bounds)
         self._scene = context.scene
         self._source_object = source
         self._source_image = image
@@ -129,22 +127,22 @@ class ConvertToPanorama(JobOperator, bpy.types.Operator):
 
     def request(self, context):
         parameters = geometry_job_parameters(context)
-        image = self._source_image
-        rgba = image_rgba(image)
-        self._input_path = prepare_ai_input(
-            image, rgba, bounds=self.crop_bounds,
-            max_input_size=configured_max_ai_input_size(context), panorama=True,
-        )
-        self._color_format = ImageFormat.capture(image)
-        left, top, right, bottom = self.crop_bounds
-        self._highlight_threshold = None
-        if (right - left, bottom - top) != tuple(image.size):
-            self._highlight_threshold = material_highlight_threshold(image, rgba, context.scene, panorama=True)
-        self._color_path = write_material_color(self._input_path.parent, self._color_format, rgba[top:bottom, left:right])
-        return {
-            **parameters,
-            "input": str(self._input_path),
-        }
+        with current_frame(self._source_object) as image:
+            rgba = image_rgba(image)
+            self._input_path = prepare_ai_input(
+                image, rgba, bounds=self.crop_bounds,
+                max_input_size=configured_max_ai_input_size(context), panorama=True,
+            )
+            self._color_format = ImageFormat.capture(image)
+            left, top, right, bottom = self.crop_bounds
+            self._highlight_threshold = None
+            if (right - left, bottom - top) != tuple(image.size):
+                self._highlight_threshold = material_highlight_threshold(image, rgba, context.scene, panorama=True)
+            self._color_path = write_material_color(self._input_path.with_name("color"), self._color_format, rgba[top:bottom, left:right])
+            return {
+                **parameters,
+                "input": str(self._input_path),
+            }
 
     def response(self, context, result):
         source = conversion_source(self, context.scene)

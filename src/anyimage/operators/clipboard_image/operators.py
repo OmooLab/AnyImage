@@ -2,18 +2,20 @@ import bpy
 
 from .actions import (
     paste_image,
+    paste_movie,
     paste_location,
     replacement_for_context,
     replace_pasted_image,
     target_for_context,
 )
 from .cache import clipboard_source
+from ...common.image import MOVIE_EXTENSIONS
 from ...common.viewport import redraw_area
 from .brush import active_brush, set_brush_preview
 from .clipboard import (
-    ClipboardImageError,
     ClipboardImageUnavailable,
     clipboard_image_supported,
+    read_clipboard_file,
     read_clipboard_image,
 )
 
@@ -21,13 +23,14 @@ from .clipboard import (
 class PasteClipboardImage(bpy.types.Operator):
     bl_idname = "anyimage.paste_clipboard_image"
     bl_label = "Paste Clipboard Image"
-    bl_description = "Paste and pack the clipboard image for the current editor"
+    bl_description = "Paste an image or reference a video from the clipboard"
     bl_options = {"REGISTER", "UNDO"}
 
     location: bpy.props.FloatVectorProperty(
         size=3,
         options={"HIDDEN", "SKIP_SAVE"},
     )
+
     @classmethod
     def poll(cls, context):
         if not clipboard_image_supported():
@@ -43,14 +46,16 @@ class PasteClipboardImage(bpy.types.Operator):
 
     def execute(self, context):
         try:
+            if target_for_context(context) == "IMAGE_EMPTY":
+                path = read_clipboard_file()
+                if path and path.suffix.lower() in MOVIE_EXTENSIONS:
+                    location = self.location if self.properties.is_property_set("location") else None
+                    paste_movie(context, path, location)
+                    self.report({"INFO"}, bpy.app.translations.pgettext_rpt(
+                        "Video linked to original file: {path}").format(path=path))
+                    redraw_area(context)
+                    return {"FINISHED"}
             image_data, suffix = read_clipboard_image()
-        except ClipboardImageUnavailable:
-            return {"PASS_THROUGH"}
-        except ClipboardImageError as error:
-            self.report({"ERROR"}, str(error))
-            return {"CANCELLED"}
-
-        try:
             replacement = replacement_for_context(context)
             with clipboard_source(image_data, suffix) as image:
                 if replacement is not None:
@@ -58,6 +63,8 @@ class PasteClipboardImage(bpy.types.Operator):
                 else:
                     location = self.location if self.properties.is_property_set("location") else None
                     pasted = paste_image(context, image, location)
+        except ClipboardImageUnavailable:
+            return {"PASS_THROUGH"}
         except (OSError, RuntimeError, ValueError, TypeError) as error:
             self.report({"ERROR"}, bpy.app.translations.pgettext_rpt(
                 "Unable to paste clipboard image: {error}"

@@ -15,6 +15,7 @@ from ..common.color_match import (
 )
 from ..common.color_reference import get_color_reference, invalidate_color_reference
 from ..common.color_space import image_rgba_to_linear, linear_rgba_to_image
+from ..common.animation import current_frame
 from ..common.image import (
     image_content_signature,
     TEMPORARY_IMAGE_PREVIEW_PROPERTY,
@@ -22,12 +23,14 @@ from ..common.image import (
     create_linear_image_edit_result,
     image_rgba,
     is_static_image,
+    is_animated_image,
     owner_image,
 )
 from ..common.image_target import (
     ImageEditTarget,
     material_has_other_object_user,
-    editable_still_image,
+    editable_ai_image,
+    image_edit_owner,
 )
 from ..common.tool_status import draw_tool_status
 from ..common.viewport import drawing_in_region
@@ -82,10 +85,24 @@ class SetColorReference(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return editable_still_image(context) is not None
+        return editable_ai_image(context) is not None
 
     def execute(self, context):
-        image = editable_still_image(context)
+        image = editable_ai_image(context)
+        if is_animated_image(image):
+            try:
+                with current_frame(image_edit_owner(context)) as frame:
+                    rgba = image_rgba(frame)
+                    snapshot = create_image_edit_result(frame, rgba[::-1].ravel(), frame.size)
+                try:
+                    snapshot.pack()
+                except Exception:
+                    bpy.data.images.remove(snapshot)
+                    raise
+                image = snapshot
+            except (RuntimeError, ValueError) as error:
+                self.report({"ERROR"}, str(error))
+                return {"CANCELLED"}
         invalidate_color_reference(image)
         context.scene.anyimage_settings.color_reference = image
         return {"FINISHED"}
@@ -104,7 +121,7 @@ class MatchColorReference(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         reference = current_color_reference(context)
-        target = editable_still_image(context)
+        target = editable_ai_image(context)
         return (
             reference is not None
             and target is not None
@@ -288,7 +305,8 @@ class MatchColorReference(bpy.types.Operator):
             raise RuntimeError("The color reference changed during preview")
         self._target.validate_binding()
         image = self._target.image
-        rgba = image_rgba(image)
+        with current_frame(self._target.owner) as frame:
+            rgba = image_rgba(frame)
         if image_content_signature(image, rgba[::-1]) != self._preview_signature:
             raise RuntimeError("The source image content or settings have changed")
         if self._color == 0.0 and self._lightness == 0.0:

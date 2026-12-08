@@ -8,6 +8,7 @@ from ...common.image import (
     image_content_state,
     pack_image_result,
     is_image_empty,
+    set_playback,
     restore_image_content,
     has_other_image_user,
 )
@@ -161,6 +162,17 @@ def replace_pasted_image(target, image):
             bpy.data.images.remove(brush_image)
 
 
+def paste_movie(context, path, location):
+    image = bpy.data.images.load(str(path), check_existing=False)
+    try:
+        if image.source != "MOVIE" or min(image.size) <= 0 or image.frame_duration < 1:
+            raise ValueError("Cannot read the video")
+        add_reference_image(context, image, location)
+    except Exception:
+        bpy.data.images.remove(image)
+        raise
+
+
 def paste_image(context, image, location=None):
     target = target_for_context(context)
     if target in {"IMAGE_EMPTY", "NODE"} and not image.packed_file:
@@ -192,6 +204,8 @@ def add_reference_image(context, image, location=None):
     reference.data = image
     reference.empty_display_size = REFERENCE_IMAGE_SIZE
     try:
+        if getattr(image, "source", None) == "MOVIE":
+            set_playback(reference, (context.scene.frame_current, 0, image.frame_duration, True))
         context.collection.objects.link(reference)
         _place_in_view(context, reference, location)
         _select_only(context, reference)

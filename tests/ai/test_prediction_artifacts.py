@@ -1,12 +1,11 @@
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import numpy as np
 import pytest
 from PIL import Image
 
 from server.geometry import prediction_artifacts as artifacts
-from server.jobs import cutout, depth_plane
 from server.models import onnx_moge2
 from server.models.moge_geometry import depth_to_points
 from tests.anyimage.server.support import FakeJobContext
@@ -17,18 +16,12 @@ MODEL = {"model": "MOGE2_VITS_NORMAL", "device": "cpu", "resolution_level": 0}
 
 def make_frame(depth):
     depth = np.asarray(depth, dtype=np.float32)
-    height, width = depth.shape
-    normalized = np.array([[1.2, 0, 0.4], [0, 1.4, 0.6], [0, 0, 1]], np.float32)
-    intrinsics = normalized.copy()
-    intrinsics[0] *= width
-    intrinsics[1] *= height
-    return artifacts.GeometryFrame(
-        depth=depth,
-        validity=np.ones_like(depth),
-        intrinsics=intrinsics,
-        points=depth_to_points(depth, normalized),
-        normal=np.zeros((*depth.shape, 3), np.float32),
-    )
+    intrinsics = np.array([[1.2, 0, 0.4], [0, 1.4, 0.6], [0, 0, 1]], np.float32)
+    return {
+        "depth": depth, "mask": np.ones_like(depth), "intrinsics": intrinsics,
+        "points": depth_to_points(depth, intrinsics),
+        "normal": np.zeros((*depth.shape, 3), np.float32),
+    }
 
 
 def silhouette():
@@ -47,7 +40,7 @@ def test_alpha_resize_retains_threshold_values(tmp_path):
     np.save(path, rgba)
     context = FakeJobContext(tmp_path, "generate_cutout_artifacts")
     with (
-        patch.object(artifacts, "infer_geometry", return_value=make_frame(np.ones((2, 8)))),
+        patch.object(onnx_moge2, "infer", return_value=make_frame(np.ones((2, 8)))),
         patch.object(artifacts, "write_depth_texture") as depth,
     ):
         artifacts.generate_moge_artifacts(context, {**MODEL, "input": str(path), "output_size": (4, 1)}, generate_depth=True)
@@ -69,8 +62,8 @@ def test_artifacts_write_normals_and_optional_depth(tmp_path, generate_depth):
     np.save(path, rgba)
     context = FakeJobContext(tmp_path, "generate_cutout_artifacts")
     with (
-        patch.object(artifacts, "infer_geometry", return_value=frame) as infer,
-        patch.object(onnx_moge2, "infer_normal", return_value=frame.normal) as infer_normal,
+        patch.object(onnx_moge2, "infer", return_value=frame) as infer,
+        patch.object(onnx_moge2, "infer_normal", return_value=frame["normal"]) as infer_normal,
         patch.object(
             artifacts, "write_depth_texture",
             return_value=tmp_path / "depth.exr",
@@ -82,7 +75,7 @@ def test_artifacts_write_normals_and_optional_depth(tmp_path, generate_depth):
         result = artifacts.generate_moge_artifacts(
             context, {**MODEL, "input": str(path), "output_size": (70, 50)}, generate_depth=generate_depth,
         )
-    assert normal.call_args.args[0] is frame.normal
+    assert normal.call_args.args[0] is frame["normal"]
     np.testing.assert_array_equal(normal.call_args.args[1], alpha >= 0.1)
     assert normal.call_args.args[2] == (70, 50)
     if generate_depth:
@@ -90,9 +83,9 @@ def test_artifacts_write_normals_and_optional_depth(tmp_path, generate_depth):
         infer_normal.assert_not_called()
         written_frame = depth.call_args.args[0]
         np.testing.assert_array_equal(depth.call_args.kwargs["alpha"], alpha)
-        assert result["intrinsics"] == frame.intrinsics.tolist()
+        np.testing.assert_allclose(result["intrinsics"], [[42, 0, 14], [0, 35, 15], [0, 0, 1]])
         assert written_frame is frame
-        assert frame.depth[12, 24] == 20
+        assert frame["depth"][12, 24] == 20
     else:
         infer_normal.assert_called_once()
         infer.assert_not_called()
@@ -107,46 +100,18 @@ def test_geometry_frame_explicitly_converts_normalized_intrinsics():
     assert intrinsics[0, 0] == np.float32(0.8)
 
 
-def test_geometry_inference_preserves_model_fields():
-    mask = np.asarray(((1.0, 0.2), (0.7, 0.0)), dtype=np.float32)
-    prediction = {
-        "depth": np.ones((2, 2), dtype=np.float32),
-        "normal": np.zeros((2, 2, 3), dtype=np.float32),
-        "mask": mask,
-        "intrinsics": np.asarray(
-            ((1.0, 0.0, 0.5), (0.0, 1.0, 0.5), (0.0, 0.0, 1.0)),
-            dtype=np.float32,
-        ),
-        "points": np.ones((2, 2, 3), dtype=np.float32),
-    }
-
-    adapter = SimpleNamespace(infer=Mock(return_value=prediction))
-    frame = artifacts.infer_geometry(adapter, object(), np.zeros((2, 2, 3), np.float32), 9)
-
-    assert np.array_equal(frame.validity, mask.astype(np.float32))
-    assert np.array_equal(frame.normal, prediction["normal"])
-    np.testing.assert_array_equal(frame.points, prediction["points"])
-    assert np.array_equal(
-        frame.intrinsics,
-        np.asarray(((2.0, 0.0, 1.0), (0.0, 2.0, 1.0), (0.0, 0.0, 1.0))),
-    )
-
-
 def test_depth_alpha_multiplies_coverage_without_changing_geometry(tmp_path):
     validity = np.asarray([[0.75, 0, 1, 1]], dtype=np.float32)
     alpha = np.asarray([[0.8, 1, 0, 1]], dtype=np.float32)
     points = np.arange(12, dtype=np.float32).reshape(1, 4, 3)
-    frame = artifacts.GeometryFrame(
-        depth=points[..., 2], points=points,
-        validity=validity.copy(), intrinsics=np.eye(3, dtype=np.float32),
-    )
+    frame = {"depth": points[..., 2], "points": points, "mask": validity.copy()}
     output = tmp_path / "depth.exr"
     with patch.object(artifacts, "write_float_exr") as write:
         artifacts.write_depth_texture(frame, output, alpha=alpha)
         packed = write.call_args.args[0]
         np.testing.assert_allclose(packed[..., 3], [[0.6, 0, 0, 1]])
         np.testing.assert_array_equal(packed[..., :3], points)
-        np.testing.assert_array_equal(frame.validity, validity)
+        np.testing.assert_array_equal(frame["mask"], validity)
         assert packed.dtype == np.float32
         with pytest.raises(ValueError, match="Alpha.*dimensions"):
             artifacts.write_depth_texture(frame, output, alpha=np.ones((4, 1)))
@@ -230,18 +195,11 @@ def test_moge_artifact_orchestration_uses_one_geometry_frame(tmp_path):
     source[:2, 2:, 3] = 0
     np.save(input_path, source)
     output_directory = tmp_path / "job"
-    output_directory.mkdir()
     context = FakeJobContext(output_directory, "generate_depth_plane_geometry")
-    frame = artifacts.GeometryFrame(
-        depth=np.ones((2, 2), dtype=np.float32),
-        validity=np.ones((2, 2), dtype=np.float32),
-        intrinsics=np.eye(3, dtype=np.float32),
-        normal=np.zeros((2, 2, 3), dtype=np.float32),
-        points=np.ones((2, 2, 3), dtype=np.float32),
-    )
+    frame = make_frame(np.ones((2, 2)))
 
     with (
-        patch.object(artifacts, "infer_geometry", return_value=frame) as infer,
+        patch.object(onnx_moge2, "infer", return_value=frame) as infer,
         patch.object(artifacts, "write_float_exr", wraps=artifacts.write_float_exr) as write,
     ):
         result = artifacts.generate_moge_artifacts(
@@ -251,10 +209,10 @@ def test_moge_artifact_orchestration_uses_one_geometry_frame(tmp_path):
         )
 
     np.testing.assert_array_equal(write.call_args.args[0][..., 3], [[1, 0], [1, 1]])
-    np.testing.assert_array_equal(frame.validity, np.ones((2, 2)))
+    np.testing.assert_array_equal(frame["mask"], np.ones((2, 2)))
     assert result == {
         "depth": "depth.exr",
-        "intrinsics": frame.intrinsics.tolist(),
+        "intrinsics": artifacts._pixel_intrinsics(frame["intrinsics"], (2, 2)).tolist(),
         "tangent_normal": "tangent-normal.png",
     }
     assert {path.name for path in output_directory.iterdir()} == {"depth.exr", "tangent-normal.png"}
@@ -269,8 +227,8 @@ def test_generate_cutout_artifacts_only_returns_requested_outputs(tmp_path):
         check_cancelled=lambda: None,
     )
     parameters = {"input": str(input_path), "generate_depth": True}
-    with patch.object(cutout, "generate_moge_artifacts") as generate:
-        assert cutout.run(context, parameters) is generate.return_value
+    with patch.object(artifacts, "generate_moge_artifacts") as generate:
+        assert artifacts.generate_cutout(context, parameters) is generate.return_value
 
     generate.assert_called_once_with(
         context,
@@ -287,6 +245,6 @@ def test_generate_cutout_artifacts_only_returns_requested_outputs(tmp_path):
 def test_plane_job_requests_matching_normal_space(tmp_path, plane_type, normal_space):
     context = FakeJobContext(tmp_path / "result", "generate_depth_plane_geometry")
     parameters = {"input": str(tmp_path / "input.npy"), "plane_type": plane_type}
-    with patch.object(depth_plane, "generate_moge_artifacts") as generate:
-        assert depth_plane.run(context, parameters) is generate.return_value
+    with patch.object(artifacts, "generate_moge_artifacts") as generate:
+        assert artifacts.generate_depth_plane(context, parameters) is generate.return_value
     generate.assert_called_once_with(context, parameters, generate_depth=True, normal_space=normal_space)

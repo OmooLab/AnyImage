@@ -4,7 +4,6 @@ import bpy
 
 from . import keymaps
 from .ai_preferences import Preferences, migrate_root_preference
-from .ai_properties import Settings
 from .common.color_reference import register_color_references, unregister_color_references
 
 from .operators.clipboard_image import PasteClipboardImage
@@ -30,15 +29,13 @@ from .operators.ai_setup import (
 from .operators.remove_background import RemoveImageBackground
 from .operators.upscale import UpscaleImage
 
-from .ai_menus import ImageMenu, ObjectMenu, TextureNodeMenu
-from .ai_panels import DangerZonePanel, ServerPanel
+from .ai_ui import CutoutTool, DangerZonePanel, ImageMenu, ObjectMenu, ServerPanel, Settings, TextureNodeMenu
 from .menus import SeamlessGroupMenu
 from .operators.seamless import OBJECT_TYPES, CreateSeamlessGroup, SetSeamlessGroup
 from .panels import ColorMatchPanel, SeamlessGroupsPanel, redraw_seamless_groups, subscribe_seamless_names
 from .common.image import is_image_empty
 from .common.image_target import is_image_object, active_texture_node, object_image_texture
 from .tools import FrameTool, MaskTool, RectifyTool
-from .ai_tools import CutoutTool
 from .runtime import runtime
 from .translations import (
     build_translations,

@@ -81,7 +81,7 @@ def _evaluated_positions(obj):
 
 
 def packed_clipboard_image(data, suffix):
-    from anyimage.operators.clipboard_image.cache import clipboard_source
+    from anyimage.operators.clipboard_image.actions import clipboard_source
 
     with clipboard_source(data, suffix) as image:
         if image.packed_file:

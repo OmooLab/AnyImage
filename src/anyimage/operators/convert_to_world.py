@@ -3,8 +3,8 @@
 import bpy
 
 from ..common.color_image import material_color_image
-from ..common.animation import current_frame, image_size
-from ..common.image import image_rgba, is_image_empty
+from ..common.animation import current_frame
+from ..common.image import image_size, image_rgba, is_image_empty
 from ..common.panorama import create_panorama_world, panorama_crop_bounds, report_panorama_crop
 from ..common.viewport import apply_material_preview
 

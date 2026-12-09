@@ -18,6 +18,26 @@ class Session:
     pass
 
 
+def test_idle_server_unloads_models_and_allows_reload(tmp_path):
+    from blendjob import JobServer
+
+    server = JobServer("Unload models")
+    manager = server.add_resource("model_manager", ModelManager(tmp_path))
+    manager.validation_errors["other"] = "Invalid file"
+    try:
+        with patch.object(model_adapter("BEN2_BASE"), "create_session", side_effect=lambda *_: Session()):
+            previous = weakref.ref(manager.get_session("BEN2_BASE", "cpu"))
+            assert previous() is not None
+            assert server.clear_resource("model_manager")
+            assert previous() is None
+            snapshot = server.resource_snapshot("model_manager")
+            assert not any(snapshot["loaded"].values())
+            assert snapshot["validation_errors"] == {"other": "Invalid file"}
+            assert manager.get_session("BEN2_BASE", "cpu") is not None
+    finally:
+        server.close()
+
+
 @pytest.fixture(autouse=True)
 def installed_models(tmp_path, monkeypatch):
     content = b"verified"
@@ -39,10 +59,10 @@ def test_session_reuses_model_and_applies_catalog_device(tmp_path, key):
     manager = ModelManager(tmp_path)
     spec = model_catalog.get_downloadable_model(key)
     with patch.object(model_adapter(key), "create_session", return_value=Session()) as create:
-        first, _ = manager.get_session(key, "directml")
-        second, elapsed = manager.get_session(key, "directml")
+        first = manager.get_session(key, "directml")
+        second = manager.get_session(key, "directml")
     assert first is second
-    assert elapsed == 0.0
+    assert first is create.return_value
     assert spec.key in manager.snapshot()["loaded"].values()
     create.assert_called_once_with(manager.directory(key), spec.device or "directml")
     manager.close()
@@ -168,7 +188,7 @@ def test_verified_large_file_is_reused_until_identity_changes(tmp_path):
 def test_required_downloads_skip_ready_models_and_aggregate_progress(tmp_path):
     manager = ModelManager(tmp_path)
     context = SimpleNamespace(progress=Mock())
-    with patch.object(manager, "ready", side_effect=lambda key: key == "BEN2_BASE"), patch.object(manager, "_download") as download:
+    with patch.object(manager, "ready", side_effect=lambda key: key == "BEN2_BASE"), patch.object(manager, "download") as download:
         result = manager.download_missing(context, ("BEN2_BASE", "MOGE3_VITL"))
     assert result == {"downloaded": ["MOGE3_VITL"]}
     assert download.call_args.args[1] == "MOGE3_VITL"
@@ -180,7 +200,7 @@ def test_required_models_clear_stale_errors_after_files_are_repaired(tmp_path):
     manager = ModelManager(tmp_path)
     manager.validation_errors = {"BIREFNET_LITE": "Old failure", "BEN2_BASE": "Unrelated failure"}
     context = SimpleNamespace(progress=Mock())
-    with patch.object(manager, "_download") as download:
+    with patch.object(manager, "download") as download:
         assert manager.download_missing(context, ("BIREFNET_LITE",), online=False) == {"downloaded": []}
     download.assert_not_called()
     assert manager.snapshot()["validation_errors"] == {"BEN2_BASE": "Unrelated failure"}
@@ -190,7 +210,7 @@ def test_required_models_clear_stale_errors_after_files_are_repaired(tmp_path):
 def test_offline_preparation_only_accepts_verified_models(tmp_path, ready):
     manager = ModelManager(tmp_path)
     context = SimpleNamespace(progress=Mock())
-    with patch.object(manager, "ready", return_value=ready), patch.object(manager, "_download") as download:
+    with patch.object(manager, "ready", return_value=ready), patch.object(manager, "download") as download:
         if ready:
             assert manager.download_missing(context, ("BEN2_BASE",), online=False) == {"downloaded": []}
         else:
@@ -205,7 +225,7 @@ def test_corrupt_file_blocks_loading_and_repair_clears_only_its_state(tmp_path, 
     model = model_catalog.get_downloadable_model(key)
     other_key = "MOGE2_VITS_NORMAL"
     with patch.object(model_adapter(other_key), "create_session", return_value=Session()):
-        other, _ = manager.get_session(other_key, "cpu")
+        other = manager.get_session(other_key, "cpu")
     path = manager.directory(key) / model.files[0][0]
     path.write_bytes(b"damaged!")
     with patch.object(model_adapter(key), "create_session") as create:
@@ -225,7 +245,7 @@ def test_corrupt_file_blocks_loading_and_repair_clears_only_its_state(tmp_path, 
     with patch.object(model_adapter(key), "create_session", return_value=Session()) as create:
         manager.get_session(key, "cpu")
         create.assert_called_once()
-    assert manager.get_session(other_key, "cpu")[0] is other
+    assert manager.get_session(other_key, "cpu") is other
 
 
 def test_repair_failure_keeps_validation_error_and_releases_target_session(tmp_path, monkeypatch):

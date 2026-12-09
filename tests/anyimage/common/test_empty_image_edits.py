@@ -30,7 +30,7 @@ def create_empty(name, image):
 
 def edit_result(source):
     return images.create_image_edit_result(
-        source.data, np.tile([0.8, 0.3, 0.1, 0.0], 12).astype(np.float32), (4, 3),
+        source.data, np.tile([0.8, 0.3, 0.1, 0.0], (3, 4, 1)).astype(np.float32),
     )
 
 

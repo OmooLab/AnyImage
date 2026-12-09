@@ -1,12 +1,11 @@
 import numpy as np
 import pytest
 
-from tests.anyimage.server.support import load_server_module
+from server import media
 
 
 @pytest.mark.parametrize("dtype", [np.uint8, np.float32])
 def test_model_rgb_is_independent_of_visible_opacity(tmp_path, dtype):
-    media = load_server_module("media.input")
     pixels = np.array([[[24, 65, 192, 128], [99, 99, 99, 0]]], np.uint8)
     path = tmp_path / "input.npy"
     np.save(path, pixels if dtype == np.uint8 else pixels.astype(np.float32) / 255)
@@ -23,11 +22,10 @@ def test_invalid_array_is_rejected(tmp_path, pixels):
     path = tmp_path / "input.npy"
     np.save(path, pixels)
     with pytest.raises(ValueError):
-        load_server_module("media.input").load_ai_input(path)
+        media.load_ai_input(path)
 
 
 def test_archive_and_unreadable_input_are_rejected(tmp_path):
-    media = load_server_module("media.input")
     archive = tmp_path / "archive.npz"
     np.savez(archive, image=np.zeros((1, 1, 4), np.uint8))
     with pytest.raises(ValueError, match="single RGBA"):

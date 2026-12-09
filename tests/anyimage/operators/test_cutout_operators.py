@@ -1,4 +1,3 @@
-from contextlib import nullcontext
 import importlib
 import json
 from pathlib import Path
@@ -24,7 +23,6 @@ class CutoutOperatorsTest(BlenderTestCase):
         with (
             patch.object(image_gesture, "clicked_image_source", return_value=source),
             patch.object(image_gesture, "active_image_edit_source", return_value=source),
-            patch.object(image_gesture, "active_view3d_tool_id", return_value=None),
             patch.object(self.fake_bpy.types, "SpaceView3D", SimpleNamespace(draw_handler_add=Mock()), create=True),
         ):
             for gesture in ("LASSO", "POLYLINE"):
@@ -44,7 +42,7 @@ class CutoutOperatorsTest(BlenderTestCase):
                     result = operator.modal(context, release)
                     if gesture == "LASSO":
                         self.assertEqual(result, {"FINISHED"})
-                        operator._complete.assert_called_once_with(context)
+                        operator._complete.assert_called_once_with(context, release)
                     else:
                         operator._complete.assert_not_called()
 
@@ -66,24 +64,24 @@ class CutoutOperatorsTest(BlenderTestCase):
             color = Mock(users=1)
             mesh = SimpleNamespace(mask="Mask")
             with (
-                patch.object(module, "require_image_empty", return_value=source),
-                patch.object(module, "image_rgba", return_value=np.ones((10, 10, 4))),
+                patch.object(self.cutout_operators, "require_image_empty", return_value=source),
+                patch.object(self.cutout_operators, "image_rgba", return_value=np.ones((10, 10, 4))),
                 patch.object(self.cutout_geometry, "rasterize_selection_path", return_value=selection),
                 patch.object(module.CutoutSource, "capture", return_value=source),
                 patch.object(self.cutout_object, "create_crop_color_image", return_value=color),
                 patch.object(self.cutout_object, "build_cutout_shape", return_value=mesh),
                 patch.object(self.cutout_object, "pad_cutout_images") as pad,
-                patch.object(self.cutout_object, "push_cutout_undo") as undo,
+                patch.object(self.cutout_object, "push_edit_undo") as undo,
                 patch.object(self.cutout_object, "create_shape_object",
                              side_effect=lambda *args, **kw: self.assertEqual(shading.type, "MATERIAL")) as create,
             ):
                 self.assertEqual(module.CreateCutoutShape.execute(operator, context), {"FINISHED"})
             self.assertFalse(shading.use_scene_world)
-            self.assertEqual(create.call_args.args, (context, source, shape, (-4, 4, -4, 4), mesh))
+            self.assertEqual(create.call_args.args, (context, source, shape, mesh))
             self.assertEqual(create.call_args.kwargs["color_image"], color)
             self.assertEqual(create.call_args.kwargs["gesture"], "POLYLINE")
             self.assertEqual(pad.call_args.args[0].shape, (8, 8, 4))
-            undo.assert_called_once_with(shape)
+            undo.assert_called_once_with(f"Convert to {shape.replace('_', ' ').title()}")
 
     def test_ai_cutout_writes_the_selection_bounds_image(self):
         import numpy as np
@@ -113,37 +111,18 @@ class CutoutOperatorsTest(BlenderTestCase):
         operator.report = lambda *_args: None
 
         with (
-            patch.object(
-                self.cutout_main,
-                "require_image_empty",
-                return_value=source,
-            ),
-            patch.object(
-                self.cutout_main,
-                "image_rgba",
-                return_value=source_rgba,
-            ) as read_rgba,
+            patch.object(self.cutout_operators, "require_image_empty", return_value=source),
+            patch.object(self.cutout_operators, "image_rgba", return_value=source_rgba) as read_rgba,
             patch.object(self.cutout_main.CutoutSource, "capture"),
-            patch.object(
-                self.cutout_geometry,
-                "rasterize_selection_path",
-                return_value=selection_mask,
-            ) as rasterize,
-            patch.object(
-                self.cutout_main,
-                "invoke_ai_setup_if_needed",
-                return_value=None,
-            ),
-            patch.object(
-                self.cutout_main,
-                "prepare_ai_input",
-                return_value=Path(__file__),
-            ) as prepare_input,
+            patch.object(self.cutout_geometry, "rasterize_selection_path", return_value=selection_mask) as rasterize,
+            patch.object(self.cutout_main, "invoke_ai_setup_if_needed", return_value=None),
+            patch.object(self.cutout_main, "prepare_ai_input", return_value=Path(__file__)) as prepare_input,
             patch.object(self.cutout_main, "geometry_job_parameters", return_value={}),
             patch.object(self.cutout_main.JobOperator, "execute",
                          self.cutout_main.CutoutSelectionToShape.request),
         ):
             parameters = operator.execute(context)
+            self.addCleanup(operator.cleanup)
 
         self.assertEqual(parameters["input"], str(Path(__file__)))
         self.assertTrue(parameters["generate_depth"])
@@ -163,9 +142,9 @@ class CutoutOperatorsTest(BlenderTestCase):
         context = SimpleNamespace(view_layer=SimpleNamespace(objects=SimpleNamespace(active=None)))
         rgba = np.ones((8, 8, 4), dtype=np.float32)
         rgba[1:7, 1:7, 3] = 0
-        for module, operator_type, shape in (
-            (self.cutout_operators, self.cutout_operators.CreateCutoutShape, "FLAT"),
-            (self.cutout_main, self.cutout_main.CutoutSelectionToShape, "DEPTH_SOLID"),
+        for operator_type, shape in (
+            (self.cutout_operators.CreateCutoutShape, "FLAT"),
+            (self.cutout_main.CutoutSelectionToShape, "DEPTH_SOLID"),
         ):
             with self.subTest(shape=shape):
                 operator = operator_type()
@@ -175,8 +154,8 @@ class CutoutOperatorsTest(BlenderTestCase):
                 operator.alpha_threshold = 0.25
                 operator.report = Mock()
                 with (
-                    patch.object(module, "require_image_empty", return_value=source),
-                    patch.object(module, "image_rgba", return_value=rgba),
+                    patch.object(self.cutout_operators, "require_image_empty", return_value=source),
+                    patch.object(self.cutout_operators, "image_rgba", return_value=rgba),
                     patch.object(self.cutout_main, "invoke_ai_setup_if_needed") as setup,
                     patch.object(self.cutout_object, "create_crop_color_image") as local_color,
                     patch.object(self.cutout_main, "prepare_ai_input") as ai_color,
@@ -190,13 +169,13 @@ class CutoutOperatorsTest(BlenderTestCase):
 
     def test_cutout_request_only_adds_depth_for_depth_shapes(self):
         operator = self.cutout_main.CutoutSelectionToShape()
-        operator._selection = SimpleNamespace(bounds=(1, 2, 5, 5))
         with (
             patch.object(self.cutout_main.CutoutSource, "capture"),
             patch.object(self.cutout_main, "prepare_ai_input", return_value=Path("input.npy")),
             patch.object(self.cutout_main, "geometry_job_parameters", return_value={"model": "MOGE3_VITL"}),
         ):
             for shape in ("FLAT", "SOLID", "DEPTH_SOLID", "DEPTH_SYMMETRY"):
+                operator._selection = SimpleNamespace(bounds=(1, 2, 5, 5))
                 operator._source_object = Mock()
                 operator._input_rgba = SimpleNamespace(shape=(3, 4, 4))
                 operator.shape = shape
@@ -204,6 +183,7 @@ class CutoutOperatorsTest(BlenderTestCase):
                     "model": "MOGE3_VITL", "input": "input.npy", "output_size": (4, 3),
                     "generate_depth": shape in {"DEPTH_SOLID", "DEPTH_SYMMETRY"},
                 })
+                operator.cleanup()
 
 
     def test_cutout_tool_settings_gate_normal_generation(self):
@@ -237,8 +217,8 @@ class CutoutOperatorsTest(BlenderTestCase):
             "ready": False,
         }
         setup = ("operator", "anyimage.setup_ai_server", True)
-        with patch.object(self.ai, "ai_status", return_value=missing):
-            cutout_tool = importlib.import_module("anyimage.ai_tools").CutoutTool
+        with patch.object(self.ai_setup, "ai_status", return_value=missing):
+            cutout_tool = importlib.import_module("anyimage.ai_ui").CutoutTool
             layout = Layout()
             cutout_tool.draw_settings(context, layout, None)
             self.assertEqual(
@@ -254,7 +234,7 @@ class CutoutOperatorsTest(BlenderTestCase):
             )
 
         ready = {"environment_ready": True, "missing_models": (), "ready": True}
-        with patch.object(self.ai, "ai_status", return_value=ready):
+        with patch.object(self.ai_setup, "ai_status", return_value=ready):
             layout = Layout()
             cutout_tool.draw_settings(context, layout, None)
         self.assertNotIn(setup, layout.events)
@@ -265,8 +245,6 @@ class CutoutOperatorsTest(BlenderTestCase):
         import numpy as np
         from blendjob.result import JobResult
 
-        source = SimpleNamespace(data=SimpleNamespace(size=(24, 24)))
-        pixels = np.arange(24 * 24 * 4, dtype=np.float32)
         content_values = np.ones((3, 4), dtype=np.float32)
         content_values[:, 0] = 0.0
         bounds = (10, 20, 14, 23)
@@ -279,7 +257,6 @@ class CutoutOperatorsTest(BlenderTestCase):
         operator.report = Mock()
         operator.edge_length = 0.1
         operator._selection = self.image_selection.SelectionMask(content_values, bounds)
-        operator._source_object = source
         operator.boundary_padding = 3.5
         results = (
             JobResult("cutout", Path(__file__).parent, {}),

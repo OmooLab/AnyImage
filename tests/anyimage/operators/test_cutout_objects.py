@@ -1,8 +1,9 @@
-from anyimage.common import geometry_image
+from anyimage.common import depth_geometry
 from anyimage.common.depth_geometry import DEPTH_LIMIT_MEDIAN_FACTOR
 
 from unittest.mock import patch
 import bpy
+from anyimage.common.image import crop_plane_bounds, image_empty_bounds
 import numpy as np
 import pytest
 from mathutils import Vector
@@ -17,106 +18,61 @@ from anyimage.operators.cutout_tool import geometry as cutout_geometry
 from anyimage.operators.cutout_tool import object as cutout_main
 from anyimage.operators.cutout_tool import shape as cutout_shape
 from anyimage.operators.cutout_tool.boundary_padding import pad_cutout_images
-from anyimage.server.geometry.prediction_artifacts import (
-    GeometryFrame, write_depth_texture,
-)
+from anyimage.server.geometry.prediction_artifacts import write_depth_texture
 from tests.support.image_objects import _create_cutout_shape, _depth_image, _evaluated_positions, _group_node
 
 
-def test_depth_result_image_loads_camera_exr_and_keeps_data_name(tmp_path):
+@pytest.mark.parametrize(("validity", "alpha"), [
+    ([[1, 0], [0.5, 1]], [[0.8, 1], [0.75, 0]]),
+    ([[1, 1], [1, 1]], [[1, 1], [1, 1]]),
+    ([[1, 0]], [[1, 1]]),
+])
+def test_depth_result_preserves_camera_points_and_validity(tmp_path, validity, alpha):
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    source_image = bpy.data.images.new("Source.png", width=2, height=2)
+    validity = np.asarray(validity, dtype=np.float32)
+    alpha = np.asarray(alpha, dtype=np.float32)
+    height, width = validity.shape
     source = bpy.data.objects.new("Source", None)
-    source.data = source_image
-    points = np.arange(12, dtype=np.float32).reshape((2, 2, 3))
-    validity = np.asarray(((1.0, 0.0), (0.5, 1.0)), dtype=np.float32)
-    frame = GeometryFrame(
-        depth=points[..., 2].copy(),
-        validity=validity,
-        intrinsics=np.eye(3, dtype=np.float32),
-        points=points,
-    )
+    source.data = bpy.data.images.new("Source.png", width=width, height=height)
+    points = np.arange(validity.size * 3, dtype=np.float32).reshape(height, width, 3)
+    points[..., 0] -= 1
+    frame = {"points": points, "mask": validity, "depth": points[..., 2]}
     path = tmp_path / "depth.exr"
-    alpha = np.asarray(((0.8, 1.0), (0.75, 0.0)), dtype=np.float32)
     write_depth_texture(frame, path, alpha=alpha)
-
-    image = geometry_image.load_depth_result_image(path, geometry_image.depth_data_name(source))
-
-    packed = np.empty(16, dtype=np.float32)
-    image.pixels.foreach_get(packed)
-    packed = np.flipud(packed.reshape((2, 2, 4)))
-    assert np.array_equal(packed[..., :3], points)
-    assert np.array_equal(packed[..., 3], alpha * validity)
-    camera_depth, valid = geometry_image.camera_depth_values(image_data.image_rgba(image))
-    np.testing.assert_array_equal(camera_depth, points[..., 2])
-    np.testing.assert_array_equal(
-        valid,
-        alpha * validity > geometry_image.DEPTH_ALPHA_THRESHOLD,
+    image = depth_geometry.load_geometry_image(
+        path, depth_geometry.depth_data_name(source), packed_alpha=True, pack=False,
     )
+    assert tuple(image.size) == (width, height)
+    pixels = image_data.image_rgba(image)
+    np.testing.assert_array_equal(pixels[..., :3], points)
+    np.testing.assert_array_equal(pixels[..., 3], alpha * validity)
+    camera_depth, valid = depth_geometry.camera_depth_values(pixels)
+    np.testing.assert_array_equal(camera_depth, points[..., 2])
+    np.testing.assert_array_equal(valid, alpha * validity > depth_geometry.DEPTH_ALPHA_THRESHOLD)
     assert image.alpha_mode == "CHANNEL_PACKED"
     assert image.colorspace_settings.is_data
     assert image.name == "Source_depth.exr"
 
 
-def test_cutout_depth_result_keeps_the_single_server_image(tmp_path):
+def cutout_source(name, size=64):
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    source_image = bpy.data.images.new("Source.png", width=2, height=2)
-    source = bpy.data.objects.new("Source", None)
-    source.data = source_image
-    points = np.arange(12, dtype=np.float32).reshape((2, 2, 3))
-    frame = GeometryFrame(
-        depth=points[..., 2],
-        validity=np.ones((2, 2), dtype=np.float32),
-        intrinsics=np.eye(3, dtype=np.float32),
-        points=points,
-    )
-    path = tmp_path / "depth.exr"
-    write_depth_texture(frame, path, alpha=np.ones((2, 2)))
-
-    image = geometry_image.load_depth_result_image(path, geometry_image.depth_data_name(source))
-
-    assert tuple(image.size) == (2, 2)
-    camera_depth, valid = geometry_image.camera_depth_values(image_data.image_rgba(image))
-    np.testing.assert_array_equal(camera_depth, points[..., 2])
-    assert valid.all()
+    source = bpy.data.objects.new(name, None)
+    source.empty_display_type = "IMAGE"
+    source.data = bpy.data.images.new(name, width=size, height=size, alpha=True)
+    source.empty_display_size = 2.0
+    bpy.context.collection.objects.link(source)
+    return source
 
 
-def test_depth_texture_keeps_points_outside_positive_validity(tmp_path):
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    source_image = bpy.data.images.new("Source.png", width=2, height=1)
-    source = bpy.data.objects.new("Source", None)
-    source.data = source_image
-    frame = GeometryFrame(
-        depth=np.asarray(((2.0, 7.0),), dtype=np.float32),
-        points=np.asarray((((-1.0, 3.0, 2.0), (4.0, -2.0, 7.0)),), dtype=np.float32),
-        validity=np.asarray(((1.0, 0.0),), dtype=np.float32),
-        intrinsics=np.eye(3, dtype=np.float32),
-    )
-    path = tmp_path / "depth.exr"
-    write_depth_texture(frame, path, alpha=np.ones_like(frame.validity))
-
-    image = geometry_image.load_depth_result_image(path, geometry_image.depth_data_name(source))
-
-    packed = np.empty(8, dtype=np.float32)
-    image.pixels.foreach_get(packed)
-    packed = packed.reshape((1, 2, 4))
-    assert np.array_equal(packed[..., :3], frame.points)
-    assert np.array_equal(packed[..., 3], frame.validity)
+def surface_data():
+    y, x = np.indices((8, 8), dtype=np.float32)
+    points = np.stack(((x - 3.5) / 8, (y - 3.5) / 8, np.ones_like(x)), axis=-1)
+    intrinsics = np.asarray(((8, 0, 3.5), (0, 8, 3.5), (0, 0, 1)), dtype=np.float32)
+    return cutout_source("Surface"), points, np.ones_like(x, dtype=bool), intrinsics
 
 
 def test_balloon_build_starts_from_the_unified_single_sheet():
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    image = bpy.data.images.new("Balloon Sheet", width=64, height=64, alpha=True)
-    source = bpy.data.objects.new("Balloon Sheet", None)
-    source.empty_display_type = "IMAGE"
-    source.data = image
-    source.empty_display_size = 2.0
-    bpy.context.collection.objects.link(source)
-    result = _create_cutout_shape(
-        source,
-        "SOLID",
-        0.1,
-    )
+    result = _create_cutout_shape(cutout_source("Balloon Sheet"), "SOLID", 0.1)
 
     assert all(abs(vertex.co.y) < 1e-8 for vertex in result.data.vertices)
     assert len(result.data.vertices) > 4
@@ -140,25 +96,7 @@ def test_balloon_build_starts_from_the_unified_single_sheet():
 
 @pytest.mark.parametrize("gesture", ("LASSO", "POLYLINE"))
 def test_depth_surface_object_evaluates(gesture):
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    image = bpy.data.images.new("Surface", width=64, height=64)
-    source = bpy.data.objects.new("Surface", None)
-    source.empty_display_type = "IMAGE"
-    source.data = image
-    source.empty_display_size = 2.0
-    bpy.context.collection.objects.link(source)
-    size = 8
-    depth = np.ones((size, size), dtype=np.float32)
-    x, y = np.meshgrid(np.arange(size), np.arange(size))
-    intrinsics = np.asarray(
-        ((8.0, 0.0, 3.5), (0.0, 8.0, 3.5), (0.0, 0.0, 1.0)),
-        dtype=np.float32,
-    )
-    points = np.empty((size, size, 3), dtype=np.float32)
-    points[..., 0] = (x - intrinsics[0, 2]) / intrinsics[0, 0] * depth
-    points[..., 1] = (y - intrinsics[1, 2]) / intrinsics[1, 1] * depth
-    points[..., 2] = depth
-    valid = np.ones((size, size), dtype=bool)
+    source, points, valid, intrinsics = surface_data()
     depth_image = _depth_image(points, valid)
 
     result = _create_cutout_shape(
@@ -230,25 +168,7 @@ def test_depth_surface_object_evaluates(gesture):
         evaluated.to_mesh_clear()
 
 def test_depth_surface_keeps_continuous_points_across_zero_validity_edge():
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    image = bpy.data.images.new("Surface", width=64, height=64)
-    source = bpy.data.objects.new("Surface", None)
-    source.empty_display_type = "IMAGE"
-    source.data = image
-    source.empty_display_size = 2.0
-    bpy.context.collection.objects.link(source)
-    size = 8
-    depth = np.ones((size, size), dtype=np.float32)
-    x, y = np.meshgrid(np.arange(size), np.arange(size))
-    intrinsics = np.asarray(
-        ((8.0, 0.0, 3.5), (0.0, 8.0, 3.5), (0.0, 0.0, 1.0)),
-        dtype=np.float32,
-    )
-    points = np.empty((size, size, 3), dtype=np.float32)
-    points[..., 0] = (x - intrinsics[0, 2]) / intrinsics[0, 0] * depth
-    points[..., 1] = (y - intrinsics[1, 2]) / intrinsics[1, 1] * depth
-    points[..., 2] = depth
-    validity = np.ones((size, size), dtype=bool)
+    source, points, validity, intrinsics = surface_data()
     validity[[0, -1], :] = False
     validity[:, [0, -1]] = False
 
@@ -273,19 +193,9 @@ def test_depth_surface_keeps_continuous_points_across_zero_validity_edge():
 
 @pytest.mark.parametrize("gesture", ("LASSO", "POLYLINE"))
 def test_depth_symmetry_uses_metric_plane_inputs(gesture):
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    image = bpy.data.images.new("Depth Symmetry", width=100, height=100, alpha=True)
-    source = bpy.data.objects.new("Depth Symmetry", None)
-    source.empty_display_type = "IMAGE"
-    source.data = image
-    source.empty_display_size = 2.0
-    bpy.context.collection.objects.link(source)
+    source = cutout_source("Depth Symmetry", 100)
     crop_bounds = (50, 20, 90, 80)
-    local_bounds = cutout_geometry.crop_plane_bounds(
-        source,
-        crop_bounds,
-        (100, 100),
-    )
+    local_bounds = crop_plane_bounds(image_empty_bounds(source), crop_bounds, (100, 100))
     y, x = np.indices((61, 41), dtype=np.float32)
     normalized_x = x / 40.0 * 2.0 - 1.0
     normalized_y = y / 60.0 * 2.0 - 1.0
@@ -355,7 +265,7 @@ def test_depth_symmetry_uses_metric_plane_inputs(gesture):
         selection_values, depth_image.size, cutout_geometry.CUTOUT_ALPHA_THRESHOLD,
     )
     model_reference = value(modifier, "Reference Depth") / value(modifier, "Uniform Scale")
-    depth, valid = geometry_image.camera_depth_values(image_data.image_rgba(depth_image))
+    depth, valid = depth_geometry.camera_depth_values(image_data.image_rgba(depth_image))
     model_median = np.median(depth[valid & reference_mask])
     expected_limit = max(
         (
@@ -477,6 +387,7 @@ def test_local_cutout_builds_from_blender_image_pixels_without_a_job():
     assert len(result.data.vertices) > 4
     assert len(result.data.polygons) > 1
     assert all(polygon.use_smooth for polygon in result.data.polygons)
+    assert "sharp_face" not in result.data.attributes
     assert all(abs(vertex.co.y) < 1e-8 for vertex in result.data.vertices)
     assert cutout_shape.BALLOON_ATTRIBUTE_NAME in result.data.attributes
     source_inverse = source.matrix_world.inverted()
@@ -518,10 +429,10 @@ def modifier_value(modifier, identifier):
     return slot.value
 
 
-def test_job_creates_cutout_after_source_is_deleted(tmp_path, monkeypatch):
+@pytest.mark.parametrize("switch_selection", [False, True])
+def test_job_creates_cutout_after_source_is_deleted(tmp_path, monkeypatch, switch_selection):
     from types import SimpleNamespace
     from anyimage.operators.cutout_tool import ai_operators
-    from anyimage.common.image_input import cleanup_image_input
     from PIL import Image
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -550,6 +461,11 @@ def test_job_creates_cutout_after_source_is_deleted(tmp_path, monkeypatch):
     try:
         bpy.data.objects.remove(owner, do_unlink=True)
         bpy.data.images.remove(image)
+        if switch_selection:
+            selected = bpy.data.objects.new("Other", None)
+            bpy.context.collection.objects.link(selected)
+            bpy.context.view_layer.objects.active = selected
+            selected.select_set(True)
         normal = tmp_path / "normal.png"
         Image.new("RGB", (24, 24), (128, 128, 255)).save(normal)
         bpy.ops.ed.undo_push(message="Source deleted")
@@ -558,10 +474,14 @@ def test_job_creates_cutout_after_source_is_deleted(tmp_path, monkeypatch):
                 ai_operators.CutoutSelectionToShape.response(op, context, SimpleNamespace(file=lambda _: normal))
             assert other.spaces.active.shading.type == "SOLID"
             assert origin.spaces.active.shading.type == "MATERIAL"
-        obj = bpy.context.view_layer.objects.active
+        obj = bpy.data.objects["Cutout placement"]
+        if switch_selection:
+            assert bpy.context.object == selected and selected.select_get() and not obj.select_get()
+        else:
+            assert bpy.context.object == obj
         assert obj.type == "MESH" and obj.active_material.name == "Crop source"
         np.testing.assert_allclose(obj.matrix_world.translation, (2, 3, 4), atol=.1)
         assert bpy.ops.ed.undo() == {"FINISHED"}
         assert "Cutout placement" not in bpy.data.objects
     finally:
-        cleanup_image_input(op._input_path)
+        ai_operators.CutoutSelectionToShape.cleanup(op)

@@ -94,7 +94,7 @@ def test_material_pixels_survive_pack_and_library_reload(color_data, tmp_path, k
     restored = loaded.images[0]
     assert (restored.colorspace_settings.name, restored.alpha_mode) == selected
     np.testing.assert_allclose(images.image_pixels(restored), expected, atol=1 / 255)
-    edited = images.create_image_edit_result(restored, images.image_pixels(restored), (2, 1))
+    edited = images.create_image_edit_result(restored, images.image_rgba(restored))
     assert edited.alpha_mode == selected[1]
     np.testing.assert_allclose(images.image_pixels(edited), expected, atol=1 / 255)
 
@@ -119,12 +119,12 @@ def test_material_configures_the_image_selected_by_its_caller(color_data, with_n
         for key, image in data_textures.items()
     }
     color = color_images.create_material_color_image(source, (0, 0, 2, 2), images.image_rgba(source))
-    first = material.create_image_material(source, color, scene=scene, **data_textures)
+    first = material.create_image_material(color, **data_textures)
     original_color = color_texture(first)
     assert original_color.colorspace_settings.name == "Linear Rec.709"
     assert original_color.alpha_mode == "STRAIGHT"
     before_repeat = images.image_pixels(original_color)
-    second = material.create_image_material(source, original_color, scene=scene)
+    second = material.create_image_material(original_color)
     new_color = color_texture(second)
     assert new_color == original_color
     np.testing.assert_array_equal(images.image_pixels(new_color), before_repeat)

@@ -4,12 +4,9 @@ from pathlib import Path
 
 EDITIONS = ("full", "lite")
 AI_PATHS = (
-    "ai_menus.py",
-    "ai_panels.py",
+    "ai_ui.py",
     "ai_preferences.py",
-    "ai_properties.py",
     "ai_translations.py",
-    "ai_tools.py",
     "common/ai.py",
     "common/image_input.py",
     "operators/ai_setup.py",
@@ -30,6 +27,7 @@ def edition_sources(source, edition):
     if not (source / "__init__.py").is_file():
         raise RuntimeError(f"Missing edition source: {source / '__init__.py'}")
     files = {}
+    ai_paths = set(map(Path, AI_PATHS))
     for path in source.rglob("*"):
         relative = path.relative_to(source)
         if not path.is_file() or any(
@@ -43,7 +41,7 @@ def edition_sources(source, edition):
         if edition == "lite":
             if relative == Path("__init_lite__.py"):
                 continue
-            if any(relative == Path(name) or Path(name) in relative.parents for name in AI_PATHS):
+            if relative in ai_paths or any(parent in ai_paths for parent in relative.parents):
                 continue
             if relative == Path("__init__.py"):
                 path = source / "__init_lite__.py"

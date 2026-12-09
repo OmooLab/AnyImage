@@ -1,7 +1,3 @@
-from anyimage.common.image import ImageFormat
-from anyimage.operators.remove_background import BackgroundInput
-from anyimage.operators.upscale import load_upscale_result
-from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -11,13 +7,14 @@ import numpy as np
 import pytest
 
 import anyimage
-from anyimage import ai_menus as menu
+from anyimage import ai_ui as menu
 from anyimage.common import ai, image as images
 from anyimage.common.image_target import ImageEditTarget, active_texture_node
-from anyimage.operators import upscale
-from anyimage.operators import remove_background
+from anyimage.operators import remove_background, upscale
 from anyimage.runtime import runtime
-from tests.support.image_texture import texture, texture_context, write_result
+from tests.support.image_texture import (
+    assert_image_actions, commit_upscale, image_edit_undo, texture, texture_context, write_result,
+)
 
 
 @pytest.fixture
@@ -62,9 +59,8 @@ def test_world_texture_menu_and_result(texture, node_type, tmp_path):
     layout = Mock()
     anyimage.draw_texture_node_context_menu(SimpleNamespace(layout=layout), context)
     layout.menu.assert_called_once_with(menu.TextureNodeMenu.bl_idname, icon="OUTLINER_OB_IMAGE")
-    write_result(tmp_path)
     target, _ = ImageEditTarget.capture(context)
-    target.commit(load_upscale_result(target.image, tmp_path / "upscale.npy", tmp_path, output_size=(8, 6)), prepare_undo=True)
+    commit_upscale(target, tmp_path)
     assert tuple(node.image.size) == (8, 6)
     assert tuple(texture.image.size) == (4, 3)
 
@@ -77,7 +73,7 @@ def test_shader_editor_edits_the_shared_material(shader_editor, tmp_path):
     node = active_texture_node(shader_editor)
 
     target, _ = ImageEditTarget.capture(shader_editor)
-    target.commit(load_upscale_result(target.image, write_result(tmp_path), tmp_path, output_size=(8, 6)), prepare_undo=True)
+    commit_upscale(target, tmp_path)
 
     assert obj.active_material == other.active_material == material
     assert tuple(node.image.size) == (8, 6)
@@ -103,7 +99,7 @@ def test_shader_editor_pin_and_shared_group_target(shader_editor, tmp_path):
     second_instance.node_tree = group
     source = nested.image
     target, _ = ImageEditTarget.capture(context)
-    target.commit(load_upscale_result(target.image, write_result(tmp_path), tmp_path, output_size=(8, 6)), prepare_undo=True)
+    commit_upscale(target, tmp_path)
     assert nested.image == source
     assert tuple(source.size) == (8, 6)
     assert second_instance.node_tree.nodes[nested.name].image == source
@@ -124,21 +120,8 @@ def test_linked_material_target_is_unavailable(texture, tmp_path):
 
 def test_texture_menu_uses_node_dimensions_and_ai_settings(texture):
     context = texture_context(texture)
-    layout = SimpleNamespace(operator=Mock(), separator=Mock(), menu=Mock())
-    with patch(
-        "anyimage.common.ai.ai_status",
-        return_value={"environment_ready": True, "ready": True},
-    ):
-        menu.TextureNodeMenu.draw(SimpleNamespace(layout=layout), context)
+    layout = assert_image_actions(menu.TextureNodeMenu, context)
     assert layout.operator_context == "INVOKE_DEFAULT"
-    assert [call.args[0] for call in layout.operator.call_args_list] == [
-        "anyimage.remove_image_background",
-        "anyimage.upscale_image",
-        "anyimage.set_color_reference",
-        "anyimage.match_color_reference",
-        "anyimage.open_ai_environment_settings",
-    ]
-    assert layout.operator.call_args_list[1].kwargs["text"] == "Upscale (8 × 6)"
     anyimage.draw_texture_node_context_menu(SimpleNamespace(layout=layout), context)
     layout.menu.assert_called_once_with(menu.TextureNodeMenu.bl_idname, icon="OUTLINER_OB_IMAGE")
     texture.image = None
@@ -157,62 +140,40 @@ def test_texture_poll_applies_busy_and_size_limits(texture, busy, limit, expecte
         assert remove_background.RemoveImageBackground.poll(context) is True
 
 
-@pytest.mark.parametrize("operation,filename,shared", [
-    (upscale.UpscaleImage, "upscale.npy", True),
-    (remove_background.RemoveImageBackground, "alpha.npy", False),
+@pytest.mark.parametrize("operation,shared", [
+    (upscale.UpscaleImage, True),
+    (remove_background.RemoveImageBackground, False),
 ])
-def test_texture_action_undo_redo_restores_image_and_binding(texture, tmp_path, operation, filename, shared):
+def test_texture_action_undo_redo_restores_image_and_binding(texture, tmp_path, operation, shared):
     source_name = texture.image.name
     source_pixels = images.image_pixels(texture.image)
     if shared:
         other = texture.id_data.nodes.new("ShaderNodeTexImage")
         other.image = texture.image
         other.name = "Other texture"
-    write_result(tmp_path, filename)
 
-    def execute(operator, context):
-        node = bpy.data.materials["Texture material"].node_tree.nodes["Source texture"]
-        operator._image_target, rgba = ImageEditTarget.capture(texture_context(node))
-        if operation == upscale.UpscaleImage:
-            operator._model = "HAT_GAN_X4_SHARPER"
-            operator._output_size = (8, 6)
-            operator._ranges = [None]
-            operator._temporary = SimpleNamespace(name=tmp_path)
-        else:
-            operator._background_input = BackgroundInput(rgba, ImageFormat.capture(operator._image_target.image), tmp_path / "input.npy")
-        list(operator.response(context, SimpleNamespace(file=lambda key: tmp_path / filename)))
-        return {"FINISHED"}
+    def source_node():
+        return bpy.data.materials["Texture material"].node_tree.nodes["Source texture"]
 
-    bpy.context.preferences.edit.use_global_undo = True
-    with patch.object(operation, "execute", execute), patch.object(
-        operation, "poll", classmethod(lambda cls, context: True), create=True,
-    ):
-        bpy.utils.register_class(operation)
-        try:
-            bpy.ops.ed.undo_push(message="Before texture processing")
-            call = getattr(bpy.ops.anyimage, operation.bl_idname.split(".")[1])
-            assert call("EXEC_DEFAULT", True) == {"FINISHED"}
-            result_pixels = images.image_pixels(texture.image)
-            if filename == "alpha.npy":
-                before, after = source_pixels.reshape(-1, 4), result_pixels.reshape(-1, 4)
-                np.testing.assert_array_equal(after[:, :3], before[:, :3])
-                np.testing.assert_allclose(after[:, 3], before[:, 3] * 0.5, atol=1 / 255)
-            assert tuple(texture.image.size) == ((8, 6) if operation == upscale.UpscaleImage else (4, 3))
-            assert bpy.ops.ed.undo() == {"FINISHED"}
-            restored = bpy.data.materials["Texture material"].node_tree.nodes["Source texture"]
-            assert restored.image.name == source_name
-            assert tuple(restored.image.size) == (4, 3)
-            np.testing.assert_array_equal(images.image_pixels(restored.image), source_pixels)
-            assert bpy.ops.ed.redo() == {"FINISHED"}
-            redone = bpy.data.materials["Texture material"].node_tree.nodes["Source texture"]
-            assert tuple(redone.image.size) == ((8, 6) if operation == upscale.UpscaleImage else (4, 3))
-            np.testing.assert_array_equal(images.image_pixels(redone.image), result_pixels)
-            if shared:
-                other = redone.id_data.nodes["Other texture"]
-                np.testing.assert_array_equal(images.image_pixels(other.image), source_pixels)
-                assert other.image != redone.image
-        finally:
-            bpy.utils.unregister_class(operation)
+    with image_edit_undo(operation, texture_context(texture), tmp_path) as size:
+        result_pixels = images.image_pixels(texture.image)
+        if operation == remove_background.RemoveImageBackground:
+            before, after = source_pixels.reshape(-1, 4), result_pixels.reshape(-1, 4)
+            np.testing.assert_array_equal(after[:, :3], before[:, :3])
+            np.testing.assert_allclose(after[:, 3], before[:, 3] * 0.5, atol=1 / 255)
+        assert tuple(texture.image.size) == size
+        assert bpy.ops.ed.undo() == {"FINISHED"}
+        restored = source_node().image
+        assert restored.name == source_name and tuple(restored.size) == (4, 3)
+        np.testing.assert_array_equal(images.image_pixels(restored), source_pixels)
+        assert bpy.ops.ed.redo() == {"FINISHED"}
+        redone = source_node()
+        assert tuple(redone.image.size) == size
+        np.testing.assert_array_equal(images.image_pixels(redone.image), result_pixels)
+        if shared:
+            other = redone.id_data.nodes["Other texture"]
+            np.testing.assert_array_equal(images.image_pixels(other.image), source_pixels)
+            assert other.image != redone.image
 
 
 @pytest.mark.parametrize("operation,filename,outcome", [
@@ -222,7 +183,7 @@ def test_texture_action_undo_redo_restores_image_and_binding(texture, tmp_path, 
     (remove_background.RemoveImageBackground, "alpha.npy", "cancelled"),
     (remove_background.RemoveImageBackground, "alpha.npy", "invalid_target"),
 ])
-def test_texture_job_request_and_completion(texture, tmp_path, operation, filename, outcome):
+def test_texture_job_request_and_completion(texture, tmp_path, operation, filename, outcome, monkeypatch):
     context = texture_context(texture)
     context.window = bpy.context.window
     context.window_manager = SimpleNamespace(
@@ -240,51 +201,49 @@ def test_texture_job_request_and_completion(texture, tmp_path, operation, filena
     original_pixels = images.image_pixels(texture.image)
     original_execute = operation.execute
 
+    monkeypatch.setattr(ai, "require_environment", Mock())
+    monkeypatch.setattr(ai, "require_model", Mock())
+    monkeypatch.setattr(ai, "configured_device", lambda *args: "cpu")
+    monkeypatch.setattr(runtime, "enable", Mock())
+    monkeypatch.setattr(runtime._config, "environment_ready", Mock(return_value=True))
+    monkeypatch.setattr(runtime, "redraw_ui", Mock())
+    if operation == upscale.UpscaleImage:
+        monkeypatch.setattr(upscale, "configured_model", lambda *args: "HAT_GAN_X4_SHARPER")
+        monkeypatch.setattr(upscale, "configured_max_ai_input_size", lambda _: 2048)
+
     def execute(operator, _context):
-        with ExitStack() as stack:
-            for name in ("require_environment", "require_model"):
-                stack.enter_context(patch.object(ai, name))
-            stack.enter_context(patch.object(ai, "configured_device", return_value="cpu"))
-            stack.enter_context(patch.object(runtime, "server", server))
-            stack.enter_context(patch.object(runtime, "enable"))
-            stack.enter_context(patch.object(runtime._config, "environment_ready", return_value=True))
-            stack.enter_context(patch.object(runtime, "redraw_ui"))
-            if operation == upscale.UpscaleImage:
-                stack.enter_context(patch.object(upscale, "configured_upscale_model", return_value="HAT_GAN_X4_SHARPER"))
-                stack.enter_context(patch.object(upscale, "configured_max_ai_input_size", return_value=2048))
-            assert original_execute(operator, context) == {"RUNNING_MODAL"}
-            job = operator._job
-            assert job.id
-            kind, parameters = server.submit.call_args.args
-            assert kind == operation.job_type
-            assert "start_frame" not in parameters and "video_frames" not in parameters
-            assert parameters["device"] == "cpu"
-            assert parameters["model"] == ("HAT_GAN_X4_SHARPER" if operation == upscale.UpscaleImage else "BIREFNET_LITE")
-            if operation == upscale.UpscaleImage:
-                assert "max_input_size" not in parameters
-            input_path = parameters["inputs"][0]
-            assert Path(input_path).is_file()
-            # Selection changes must not redirect completion.
-            other = texture.id_data.nodes.new("ShaderNodeTexImage")
-            texture.id_data.nodes.active = other
-            if outcome == "invalid_target":
-                texture.image = None
-                server.status.return_value = {"state": "succeeded", "result": {Path(filename).stem: filename}}
-            bpy.ops.ed.undo_push(message="Before asynchronous texture result")
-            runtime._tick()
-            result = operator.modal(context, SimpleNamespace(type="TIMER"))
-            assert result == ({"FINISHED"} if outcome == "succeeded" else {"CANCELLED"})
-            assert not runtime.jobs
-            assert operator._image_target is None
-            assert not Path(input_path).exists()
-            assert other.image is None
-            if outcome == "succeeded":
-                assert tuple(texture.image.size) == ((8, 6) if operation == upscale.UpscaleImage else (4, 3))
-            elif outcome != "invalid_target":
-                np.testing.assert_array_equal(images.image_pixels(texture.image), original_pixels)
-            context.window_manager.event_timer_remove.assert_called_once()
-            server.mark_job_complete.assert_called_once_with("texture-job")
-            return result
+        assert original_execute(operator, context) == {"RUNNING_MODAL"}
+        assert operator._job.id
+        kind, parameters = server.submit.call_args.args
+        assert kind == operation.job_type
+        assert "start_frame" not in parameters and "video_frames" not in parameters
+        assert parameters["device"] == "cpu"
+        assert parameters["model"] == ("HAT_GAN_X4_SHARPER" if operation == upscale.UpscaleImage else "BIREFNET_LITE")
+        if operation == upscale.UpscaleImage:
+            assert "max_input_size" not in parameters
+        input_path = parameters["inputs"][0]
+        assert Path(input_path).is_file()
+        # Selection changes must not redirect completion.
+        other = texture.id_data.nodes.new("ShaderNodeTexImage")
+        texture.id_data.nodes.active = other
+        if outcome == "invalid_target":
+            texture.image = None
+            server.status.return_value = {"state": "succeeded", "result": {Path(filename).stem: filename}}
+        bpy.ops.ed.undo_push(message="Before asynchronous texture result")
+        runtime._tick()
+        result = operator.modal(context, SimpleNamespace(type="TIMER"))
+        assert result == ({"FINISHED"} if outcome == "succeeded" else {"CANCELLED"})
+        assert not runtime.jobs
+        assert operator._image_target is None
+        assert not Path(input_path).exists()
+        assert other.image is None
+        if outcome == "succeeded":
+            assert tuple(texture.image.size) == ((8, 6) if operation == upscale.UpscaleImage else (4, 3))
+        elif outcome != "invalid_target":
+            np.testing.assert_array_equal(images.image_pixels(texture.image), original_pixels)
+        context.window_manager.event_timer_remove.assert_called_once()
+        server.mark_job_complete.assert_called_once_with("texture-job")
+        return result
 
     with patch.object(operation, "execute", execute), patch.object(
         operation, "poll", classmethod(lambda cls, context: True), create=True,
@@ -292,12 +251,13 @@ def test_texture_job_request_and_completion(texture, tmp_path, operation, filena
         bpy.utils.register_class(operation)
         try:
             call = getattr(bpy.ops.anyimage, operation.bl_idname.split(".")[1])
-            if outcome in {"failed", "invalid_target"}:
-                message = "Server job failed" if outcome == "failed" else "no longer available"
-                with pytest.raises(RuntimeError, match=message):
-                    call("EXEC_DEFAULT", True)
-            else:
-                assert call("EXEC_DEFAULT", True) == ({"FINISHED"} if outcome == "succeeded" else {"CANCELLED"})
+            with patch.object(runtime, "server", server):
+                if outcome in {"failed", "invalid_target"}:
+                    message = "Server job failed" if outcome == "failed" else "no longer available"
+                    with pytest.raises(RuntimeError, match=message):
+                        call("EXEC_DEFAULT", True)
+                else:
+                    assert call("EXEC_DEFAULT", True) == ({"FINISHED"} if outcome == "succeeded" else {"CANCELLED"})
         finally:
-            runtime.disable()
             bpy.utils.unregister_class(operation)
+            runtime.disable()

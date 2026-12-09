@@ -12,7 +12,7 @@ from mathutils import Matrix
 
 from anyimage.operators import convert_to_panorama
 from anyimage.operators.convert_to_world import ConvertToWorld
-from server.media.exr import write_float_exr
+from server.media import write_float_exr
 from anyimage.common.color_image import write_material_color
 from anyimage.common.image import ImageFormat, image_rgba
 from anyimage.common.panorama import panorama_crop_bounds
@@ -103,7 +103,8 @@ def artifacts(tmp_path, source):
     normal.save(tmp_path / "object-normal.png")
     files = {"depth": "depth.exr", "object_normal": "object-normal.png"}
     result = SimpleNamespace(directory=tmp_path, file=lambda key: tmp_path / files[key])
-    operator = SimpleNamespace(_scene=bpy.context.scene, _source_object=source,
+    operator = SimpleNamespace(bl_label=convert_to_panorama.ConvertToPanorama.bl_label,
+                               _scene=bpy.context.scene, _source_object=source,
                                _source_image=source.data, _color_format=ImageFormat.capture(source.data),
                                _highlight_threshold=None,
                                crop_bounds=panorama_crop_bounds(*source.data.size))
@@ -148,8 +149,8 @@ def test_result_replaces_source_with_zero_rotation_and_object_normal_material(so
     matrix = Matrix.Translation((2, -3, 4)) @ Matrix.Rotation(0.6, 4, "Y") @ Matrix.Diagonal((2, 3, 4, 1))
     source.matrix_world = matrix
     source.empty_image_offset = (0.3, -0.8)
-    undo = Mock(return_value={"FINISHED"})
-    monkeypatch.setattr(convert_to_panorama, "bpy", SimpleNamespace(data=bpy.data, ops=SimpleNamespace(object=bpy.ops.object, ed=SimpleNamespace(undo_push=undo))))
+    undo = Mock()
+    monkeypatch.setattr(convert_to_panorama, "push_edit_undo", undo)
     source_name = source.name
     assert convert_to_panorama.ConvertToPanorama.response(operator, bpy.context, result) == "Panorama is ready"
     obj = bpy.data.objects[source_name]
@@ -207,9 +208,10 @@ def test_result_replaces_source_with_zero_rotation_and_object_normal_material(so
         assert len(mesh.polygons) == 6 * 4 ** 7 and mesh.uv_layers.active
         assert mesh.materials[0].original == material
         assert all(face.material_index == 0 and face.use_smooth for face in mesh.polygons)
+        assert "sharp_face" not in mesh.attributes
     finally:
         obj.evaluated_get(graph).to_mesh_clear()
-    undo.assert_called_once_with(message="Convert to Panorama")
+    undo.assert_called_once_with("Convert to Panorama")
 
 
 @pytest.mark.parametrize("shared", [False, True])
@@ -228,10 +230,16 @@ def test_panorama_preserves_hdr_pixels_color_space_and_alpha(source, artifacts, 
     if shared:
         other = source.copy()
         bpy.context.collection.objects.link(other)
+        source.select_set(False)
+        other.select_set(True)
+        bpy.context.view_layer.objects.active = other
+    source_name = source.name
     original_space, original_alpha = hdr.colorspace_settings.name, hdr.alpha_mode
-    monkeypatch.setattr(convert_to_panorama, "bpy", SimpleNamespace(data=bpy.data, ops=SimpleNamespace(object=bpy.ops.object, ed=SimpleNamespace(undo_push=lambda **kw: {"FINISHED"})) ))
+    monkeypatch.setattr(convert_to_panorama, "push_edit_undo", Mock())
     convert_to_panorama.ConvertToPanorama.response(operator, bpy.context, result)
-    obj = bpy.context.object
+    obj = bpy.data.objects[source_name]
+    if shared:
+        assert bpy.context.object == other and other.select_get() and not obj.select_get()
     color = next(n.image for n in obj.data.materials[0].node_tree.nodes if n.type == "TEX_IMAGE")
     assert color != hdr
     assert color.is_float and color.packed_file
@@ -323,8 +331,7 @@ def test_depth_mask_default_removes_background_dome(source, artifacts, monkeypat
     rgba[:8, :, 3] = 0
     result, operator = artifacts
     write_float_exr(rgba, result.file("depth"))
-    monkeypatch.setattr(convert_to_panorama, "bpy", SimpleNamespace(
-        data=bpy.data, ops=SimpleNamespace(object=bpy.ops.object, ed=SimpleNamespace(undo_push=lambda **kw: {"FINISHED"})) ))
+    monkeypatch.setattr(convert_to_panorama, "push_edit_undo", Mock())
     convert_to_panorama.ConvertToPanorama.response(operator, bpy.context, result)
     obj = bpy.context.object
     modifier = obj.modifiers[0]

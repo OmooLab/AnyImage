@@ -10,7 +10,7 @@ import pytest
 from PIL import Image
 
 from anyimage.common import image as images
-from anyimage.operators.clipboard_image import actions, cache, operators
+from anyimage.operators.clipboard_image import actions, operators
 
 
 @pytest.fixture(autouse=True)
@@ -34,6 +34,15 @@ def image_empty(image=None):
     return obj
 
 
+def image_brush(image, mode="PAINT_TEXTURE"):
+    brush_mode = {"SCULPT": "SCULPT", "PAINT_TEXTURE": "TEXTURE_PAINT", "PAINT_VERTEX": "VERTEX_PAINT"}
+    brush = bpy.data.brushes.new("Brush", mode=brush_mode[mode])
+    texture = bpy.data.textures.new("Brush Texture", type="IMAGE")
+    texture.image = image
+    brush.texture = texture
+    return brush, texture
+
+
 def view_context(*objects, mode="OBJECT", brush=None):
     return SimpleNamespace(
         area=SimpleNamespace(type="VIEW_3D", tag_redraw=lambda: None),
@@ -55,7 +64,7 @@ def paste(context, monkeypatch, data=None, *, location=None):
         report=lambda level, message: reports.append((level, message)),
     )
     result = operators.PasteClipboardImage.execute(operator, context)
-    return result, operator, reports
+    return result, reports
 
 
 def test_invalid_movie_does_not_paste_thumbnail(tmp_path, monkeypatch):
@@ -83,7 +92,7 @@ def node_context(node_type, image):
     )
     tree = bpy.data.node_groups.new("Image Nodes", tree_type)
     node = tree.nodes.new(node_type)
-    actions._assign_node_image(node, image)
+    images.assign_owner_image(node, image)
     return node, SimpleNamespace(
         area=SimpleNamespace(type="NODE_EDITOR"), mode="OBJECT",
         space_data=SimpleNamespace(tree_type=tree_type, edit_tree=tree),
@@ -95,7 +104,7 @@ def test_last_image_user_preserves_identity_and_saved_content(monkeypatch, tmp_p
     image.use_fake_user = True
     image["custom"] = "keep"
     image[actions.CLIPBOARD_HASH_PROPERTY] = "old"
-    image[cache.CLIPBOARD_CONTENT_PROPERTY] = "old baseline"
+    image[actions.CLIPBOARD_CONTENT_PROPERTY] = "old baseline"
     obj = image_empty(image)
     area = bpy.context.screen.areas[0]
     area.type = "IMAGE_EDITOR"
@@ -113,14 +122,14 @@ def test_last_image_user_preserves_identity_and_saved_content(monkeypatch, tmp_p
     identity = image.as_pointer()
     resources = {kind: set(getattr(bpy.data, kind)) for kind in ("images", "objects", "textures", "brushes")}
 
-    result, operator, reports = paste(view_context(obj), monkeypatch)
+    result, reports = paste(view_context(obj), monkeypatch)
 
     assert result == {"FINISHED"}
     assert reports[-1][1] == "Replaced and packed Original.png"
     assert image.as_pointer() == identity and image.name == "Original.png"
     assert obj.data == image and area.spaces.active.image == image
     assert image.use_fake_user and image["custom"] == "keep"
-    assert actions.CLIPBOARD_HASH_PROPERTY not in image and cache.CLIPBOARD_CONTENT_PROPERTY not in image
+    assert actions.CLIPBOARD_HASH_PROPERTY not in image and actions.CLIPBOARD_CONTENT_PROPERTY not in image
     assert (obj.matrix_basis, obj.empty_display_size, tuple(obj.empty_image_offset)) == before
     assert not obj.use_empty_image_alpha
     assert image.filepath_raw != str(original_file)
@@ -151,7 +160,7 @@ def test_replace_unpacked_file_image_preserves_references_and_new_alpha(suffix, 
     obj = image_empty(source)
     other = image_empty(source) if shared else None
     identity, name = source.as_pointer(), source.name
-    result, _, reports = paste(view_context(obj), monkeypatch)
+    result, reports = paste(view_context(obj), monkeypatch)
     assert result == {"FINISHED"}, reports
     destination = obj.data
     assert (destination == source) == (not shared)
@@ -186,7 +195,7 @@ def test_shared_empty_image_isolated_then_last_user_overwritten(other_kind, monk
         other.image = source
     pixels = images.image_pixels(source)
     packed = bytes(source.packed_file.data)
-    result, _, _ = paste(view_context(obj), monkeypatch)
+    result, _ = paste(view_context(obj), monkeypatch)
     replacement = obj.data
     assert result == {"FINISHED"} and replacement != source
     assert source.name == "Original.png" and replacement.name.startswith("Original.png.")
@@ -196,7 +205,7 @@ def test_shared_empty_image_isolated_then_last_user_overwritten(other_kind, monk
     assert bytes(source.packed_file.data) == packed
     np.testing.assert_array_equal(images.image_pixels(source), pixels)
     # The selected owner now holds the only reference to its new image.
-    result, _, _ = paste(view_context(obj), monkeypatch, clipboard_bytes(size=(4, 1)))
+    result, _ = paste(view_context(obj), monkeypatch, clipboard_bytes(size=(4, 1)))
     assert result == {"FINISHED"} and obj.data == replacement
     assert tuple(replacement.size) == (4, 1) and len(bpy.data.images) == 2
     np.testing.assert_array_equal(images.image_pixels(source), pixels)
@@ -220,10 +229,10 @@ def test_shared_node_image_isolated_within_same_tree(node_type, monkeypatch):
         "GeometryNodeImageTexture" if node_type == "GeometryNodeInputImage" else node_type
     )
     other = context.space_data.edit_tree.nodes.new(other_type)
-    actions._assign_node_image(other, source)
+    images.assign_owner_image(other, source)
     other.select = False
     before = images.image_pixels(source)
-    result, _, _ = paste(context, monkeypatch)
+    result, _ = paste(context, monkeypatch)
     target = actions.replacement_for_context(context)
     assert result == {"FINISHED"} and target.image != source
     assert (other.image if hasattr(other, "image") else other.inputs["Image"].default_value) == source
@@ -251,8 +260,7 @@ def test_image_node_replacement_preserves_node_and_links(node_type, monkeypatch)
     nodes, links = set(tree.nodes), tuple(tree.links)
     pointer = image.as_pointer()
     assert actions.replacement_for_context(context).image == image
-    result, _, _ = paste(context, monkeypatch)
-    assert result == {"FINISHED"}
+    assert paste(context, monkeypatch)[0] == {"FINISHED"}
     assert image.as_pointer() == pointer and tuple(image.size) == (3, 2)
     assert set(tree.nodes) == nodes and tuple(tree.links) == links
     assert tuple(node.location) == (50, 100) and node.label == "Keep label"
@@ -274,8 +282,7 @@ def test_mixed_multiselection_creates_without_replacing(kind, monkeypatch):
         context.space_data.edit_tree.nodes.new("ShaderNodeValue")
         count = len(context.space_data.edit_tree.nodes)
     assert actions.replacement_for_context(context) is None
-    result, operator, _ = paste(context, monkeypatch)
-    assert result == {"FINISHED"}
+    assert paste(context, monkeypatch)[0] == {"FINISHED"}
     np.testing.assert_array_equal(images.image_pixels(image), before)
     assert (len(bpy.data.objects) if kind == "objects" else len(context.space_data.edit_tree.nodes)) == count + 1
 
@@ -288,8 +295,7 @@ def test_redo_places_image_at_captured_location(editor, location, monkeypatch):
         node.select = False
     else:
         context = view_context()
-    result, _, _ = paste(context, monkeypatch, location=location)
-    assert result == {"FINISHED"}
+    assert paste(context, monkeypatch, location=location)[0] == {"FINISHED"}
     if editor == "NODE_EDITOR":
         assert tuple(context.space_data.edit_tree.nodes.active.location) == location[:2]
     else:
@@ -318,8 +324,7 @@ def test_linked_geometry_input_and_empty_image_slots_are_not_targets():
 
 def test_view_creation_only_adds_image_empty(monkeypatch):
     before_meshes, before_materials = set(bpy.data.meshes), set(bpy.data.materials)
-    result, _, _ = paste(view_context(), monkeypatch)
-    assert result == {"FINISHED"}
+    assert paste(view_context(), monkeypatch)[0] == {"FINISHED"}
     cached, reused = packed_clipboard_image(clipboard_bytes(), ".png")
     created = bpy.context.view_layer.objects.active
     assert reused and cached.users == 1
@@ -335,7 +340,7 @@ def test_nonstatic_target_cancels_without_allocating(source, monkeypatch):
     image.source = source
     obj = image_empty(image)
     before = set(bpy.data.images)
-    result, _, reports = paste(view_context(obj), monkeypatch)
+    result, reports = paste(view_context(obj), monkeypatch)
     assert result == {"CANCELLED"} and "still images" in reports[-1][1]
     assert obj.data == image and image.source == source and set(bpy.data.images) == before
 
@@ -349,7 +354,7 @@ def test_linked_image_cancels_without_creating_a_local_copy(tmp_path, monkeypatc
     linked = loaded.images[0]
     obj = image_empty(linked)
     before = set(bpy.data.images)
-    result, _, reports = paste(view_context(obj), monkeypatch)
+    result, reports = paste(view_context(obj), monkeypatch)
     assert result == {"CANCELLED"} and "editable" in reports[-1][1]
     assert obj.data == linked and set(bpy.data.images) == before
 
@@ -375,7 +380,7 @@ def test_failed_replacement_keeps_original_content_and_cleans_input(failure, sha
                 failed = True
                 raise RuntimeError("Commit failed")
         monkeypatch.setattr(images, "restore_image_content", fail)
-    result, _, _ = paste(view_context(obj), monkeypatch, b"invalid image" if failure == "decode" else None)
+    result, _ = paste(view_context(obj), monkeypatch, b"invalid image" if failure == "decode" else None)
     assert result == {"CANCELLED"}
     assert set(bpy.data.images) == resources and obj.data == image
     assert image[actions.CLIPBOARD_HASH_PROPERTY] == "original"
@@ -389,8 +394,7 @@ def test_operator_reuses_target_as_input_without_removing_it(monkeypatch):
     obj = image_empty(image)
     before = set(bpy.data.images)
     pixels = images.image_pixels(image)
-    result, operator, _ = paste(view_context(obj), monkeypatch)
-    assert result == {"FINISHED"}
+    assert paste(view_context(obj), monkeypatch)[0] == {"FINISHED"}
     assert obj.data == image and set(bpy.data.images) == before
     np.testing.assert_array_equal(images.image_pixels(image), pixels)
     assert actions.CLIPBOARD_HASH_PROPERTY not in image
@@ -416,12 +420,7 @@ def test_new_brush_paste_preserves_cached_reference_image(monkeypatch):
 @pytest.mark.parametrize("mode", ["SCULPT", "PAINT_TEXTURE", "PAINT_VERTEX"])
 def test_existing_brush_replaces_content_without_changing_settings(mode, monkeypatch):
     image = owner_image()
-    texture = bpy.data.textures.new("Existing Texture", type="IMAGE")
-    texture.image = image
-    brush = bpy.data.brushes.new("Existing Brush", mode={
-        "SCULPT": "SCULPT", "PAINT_TEXTURE": "TEXTURE_PAINT", "PAINT_VERTEX": "VERTEX_PAINT",
-    }[mode])
-    brush.texture = texture
+    brush, texture = image_brush(image, mode)
     brush.texture_slot.map_mode = "VIEW_PLANE"
     brush.stencil_dimension = (123, 456)
     brush.color = (.2, .5, .7)
@@ -438,8 +437,7 @@ def test_existing_brush_replaces_content_without_changing_settings(mode, monkeyp
     before = {kind: set(getattr(bpy.data, kind)) for kind in ("images", "brushes", "textures")}
     context = view_context(image_empty(), image_empty(), mode=mode, brush=brush)
     for _ in range(2):
-        result, operator, _ = paste(context, monkeypatch)
-        assert result == {"FINISHED"}
+        assert paste(context, monkeypatch)[0] == {"FINISHED"}
         assert brush.texture == brush.texture_slot.texture == texture and texture.image == image
         assert (tuple(brush.color), tuple(brush.stencil_dimension), brush.texture_slot.map_mode) == state
         assert image.colorspace_settings.name == "Linear Rec.709" and image.alpha_mode == "STRAIGHT"
@@ -465,10 +463,7 @@ def test_new_brush_paste_after_switching_previous_texture_to_clouds(monkeypatch)
 
 def test_brush_replacement_preserves_linear_hdr(monkeypatch):
     destination = owner_image()
-    texture = bpy.data.textures.new("HDR Brush Texture", type="IMAGE")
-    texture.image = destination
-    brush = bpy.data.brushes.new("HDR Brush", mode="TEXTURE_PAINT")
-    brush.texture = texture
+    brush, texture = image_brush(destination)
     source = bpy.data.images.new("HDR color", width=2, height=1, alpha=True, float_buffer=True)
     source.colorspace_settings.name = "Linear Rec.709"
     source.alpha_mode = "PREMUL"
@@ -488,15 +483,12 @@ def test_brush_replacement_preserves_linear_hdr(monkeypatch):
 
 def test_preview_failure_keeps_committed_content_and_cleans_temporary_images(monkeypatch):
     image = owner_image()
-    texture = bpy.data.textures.new("Brush Texture", type="IMAGE")
-    texture.image = image
-    brush = bpy.data.brushes.new("Brush", mode="TEXTURE_PAINT")
-    brush.texture = texture
+    brush, texture = image_brush(image)
     def fail(*args):
         raise RuntimeError("Preview failed")
     monkeypatch.setattr(operators, "set_brush_preview", fail)
     before = set(bpy.data.images)
-    result, _, reports = paste(view_context(mode="PAINT_TEXTURE", brush=brush), monkeypatch)
+    result, reports = paste(view_context(mode="PAINT_TEXTURE", brush=brush), monkeypatch)
     assert result == {"FINISHED"} and reports[-1] == ({"WARNING"}, "Preview failed")
     assert tuple(image.size) == (3, 2) and image.packed_file
     assert brush.texture == texture and texture.image == image and set(bpy.data.images) == before
@@ -506,10 +498,7 @@ def test_preview_failure_keeps_committed_content_and_cleans_temporary_images(mon
 def test_brush_replacement_isolates_shared_image_and_texture(reference, monkeypatch):
     source = owner_image()
     pixels = images.image_pixels(source)
-    texture = bpy.data.textures.new("Original Texture", type="IMAGE")
-    texture.image = source
-    brush = bpy.data.brushes.new("Current Brush", mode="TEXTURE_PAINT")
-    brush.texture = texture
+    brush, texture = image_brush(source)
     brush.texture_slot.map_mode = "VIEW_PLANE"
     brush.stencil_dimension = (100, 200)
     brush.color = (.3, .5, .7)
@@ -525,7 +514,7 @@ def test_brush_replacement_isolates_shared_image_and_texture(reference, monkeypa
     texture_count = len(bpy.data.textures)
     monkeypatch.setattr(operators, "set_brush_preview", lambda *_: None)
     context = view_context(mode="PAINT_TEXTURE", brush=brush)
-    result, _, _ = paste(context, monkeypatch)
+    result, _ = paste(context, monkeypatch)
     replacement = brush.texture.image
     assert result == {"FINISHED"} and replacement != source
     assert tuple(replacement.size) == (3, 2) and len(bpy.data.images) == 2
@@ -539,8 +528,7 @@ def test_brush_replacement_isolates_shared_image_and_texture(reference, monkeypa
         assert other.texture.image == source
     np.testing.assert_array_equal(images.image_pixels(source), pixels)
     destination_texture = brush.texture
-    result, _, _ = paste(context, monkeypatch, clipboard_bytes(size=(1, 4)))
-    assert result == {"FINISHED"}
+    assert paste(context, monkeypatch, clipboard_bytes(size=(1, 4)))[0] == {"FINISHED"}
     assert brush.texture == destination_texture and brush.texture.image == replacement
     assert tuple(replacement.size) == (1, 4) and len(bpy.data.images) == 2
     assert len(bpy.data.textures) == texture_count + (reference != "image")
@@ -552,13 +540,12 @@ def test_failed_shared_assignment_restores_binding_and_releases_new_image(monkey
     obj = image_empty(source)
     other = image_empty(source)
     pixels = images.image_pixels(source)
-    assign = actions.ClipboardImageTarget.assign_image
-    def fail(self, image):
-        assign(self, image)
+    def fail(owner, image):
+        images.assign_owner_image(owner, image)
         if image != source:
             raise RuntimeError("Assignment failed")
-    monkeypatch.setattr(actions.ClipboardImageTarget, "assign_image", fail)
-    result, _, _ = paste(view_context(obj), monkeypatch)
+    monkeypatch.setattr(actions, "assign_owner_image", fail)
+    result, _ = paste(view_context(obj), monkeypatch)
     assert result == {"CANCELLED"} and obj.data == other.data == source
     assert len(bpy.data.images) == 1
     np.testing.assert_array_equal(images.image_pixels(source), pixels)

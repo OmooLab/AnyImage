@@ -3,10 +3,11 @@
 | 模块 | 职责 |
 | --- | --- |
 | `__init_lite__.py`、`__init__.py` | Lite 版与完整版的类型、工具、菜单、快捷键注册，以及完整版 Runtime 生命周期 |
-| `menus.py`、`ai_menus.py`、`panel.py` | 图片上下文菜单、AI 操作入口与服务器面板 |
+| `menus.py`、`panels.py` | Lite 菜单、无缝组菜单与公共面板 |
 | `preferences.py`、`ai_preferences.py` | 公共工具设置、AI 设置、设备与模型枚举及读取入口 |
-| `properties.py`、`ai_properties.py` | 基础与 AI Scene 属性、手势与参考状态、参考生命周期和 Operator 属性构造 |
-| `tools.py`、`ai_tools.py` | 3D View WorkspaceTool 声明、顺序与注册 |
+| `properties.py` | 基础 Scene 属性、手势与参考状态、参考生命周期和 Operator 属性构造 |
+| `tools.py` | 3D View WorkspaceTool 声明 |
+| `ai_ui.py` | 完整版菜单、服务器面板、场景设置与立体裁切工具 |
 | `keymaps.py` | 扩展快捷键的注册与清理 |
 | `common/` | Blender 侧公共能力 |
 | `operators/` | 交互、任务参数、结果导入和 Undo |
@@ -33,13 +34,13 @@ flowchart TD
     G --> H[清理临时输入]
 ```
 
-**面片**、**重设画框**、**局部显隐**、**透视校正**、**色彩匹配**、**烘焙网格**和无需 AI 的**立体裁切**在 Blender 内执行。Server 的 `jobs/` 编排任务，`models/` 负责模型适配，`geometry/` 处理深度与法线产物。Server 模块通过内部相对导入共享能力，Blender 侧通过 `common/` 复用。
+**面片**、**重设画框**、**局部显隐**、**透视校正**、**色彩匹配**、**烘焙网格**和无需 AI 的**立体裁切**在 Blender 内执行。Server 的 `jobs.py` 处理去背景和放大，`models/` 负责模型适配，`geometry/` 处理深度、法线和全景任务。Server 模块通过内部相对导入共享能力，Blender 侧通过 `common/` 复用。
 
-MoGe-2 与 MoGe-3 输出统一为 `GeometryFrame`：包含 Depth、Validity、Intrinsics，以及按需提供的 Normal 和 Points。产物写入器消费同一个 `GeometryFrame`，保持深度、法线和相机数据一致。参见 [Runtime](runtime.md) 与 [产物协议](outputs.md)。
+MoGe-2 与 MoGe-3 共用几何后处理，返回包含深度、三维坐标、法线、遮罩和相机内参的预测字典。深度平面和全景分别从预测结果中读取所需数据。参见 [Runtime](runtime.md) 与 [产物协议](outputs.md)。
 
 
 ## 对象与模型状态
 
 Any Image 创建的图片 Mesh 通过 `o_image_object` 提供对象图片操作。Bake 成功后固化网格并移除该标记，结果成为普通 Mesh；Undo 恢复原节点栈和能力。Shader Editor 的贴图节点继续按活动编辑树解析目标。
 
-`common/ai.py` 统一读取模型安装状态和 Runtime 快照；模型枚举直接读取静态目录，同一次 UI 绘制复用一份状态。服务端在创建 Session 前校验文件内容，并以模型 key 发布状态；档位统一来自模型目录。流程见 [Runtime](runtime.md)。
+`runtime.py` 的 `ai_status()` 汇总模型安装状态和 Runtime 快照，同一次 UI 绘制复用一份状态。模型枚举与档位来自静态目录。服务端在创建 Session 前校验文件内容，并以模型 key 发布状态。流程见 [Runtime](runtime.md)。

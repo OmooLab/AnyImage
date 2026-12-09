@@ -1,5 +1,3 @@
-from types import SimpleNamespace
-
 import bpy
 import numpy as np
 import pytest
@@ -11,11 +9,10 @@ from tests.support.image_objects import _create_cutout_shape, _group_node
 
 def test_generated_materials_use_implicit_uv_and_readable_layout():
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    source = bpy.data.images.new("Source", width=4, height=2)
     color = bpy.data.images.new("Color", width=4, height=2)
     normal = bpy.data.images.new("Normal", width=4, height=2)
 
-    material = material_data.create_image_material(source, color, normal_image=normal)
+    material = material_data.create_image_material(color, normal_image=normal)
     nodes = material.node_tree.nodes
     assert not any(node.bl_idname == "ShaderNodeUVMap" for node in nodes)
     assert all(not node.inputs["Vector"].is_linked for node in nodes if node.type == "TEX_IMAGE")
@@ -48,7 +45,7 @@ def test_image_layer_switches_between_tangent_and_object_space_normal():
     normal_image = bpy.data.images.new("Normal", width=2, height=2)
     for space in ("OBJECT", "TANGENT"):
         material = material_data.create_image_material(
-            color, color, normal_image=normal_image, normal_space=space,
+            color, normal_image=normal_image, normal_space=space,
         )
         layer = _group_node(group, material.node_tree)
         assert layer.inputs["Object Space"].default_value == (space == "OBJECT")
@@ -81,7 +78,7 @@ def test_plane_material_uses_default_specular():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     image = bpy.data.images.new("Plane", width=2, height=2, alpha=True)
 
-    material = material_data.create_image_material(image, image)
+    material = material_data.create_image_material(image)
     shader = next(
         node
         for node in material.node_tree.nodes
@@ -128,7 +125,7 @@ def test_object_normal_material_uses_image_or_geometry_and_follows_object_rotati
     normal.pixels.foreach_set(np.tile(np.array((*encoded, 1), np.float32), 8))
     color = bpy.data.images.new("Color", width=4, height=2)
     material = material_data.create_image_material(
-        color, color, normal_image=normal if has_normal else None, normal_space="OBJECT", emission_strength=1)
+        color, normal_image=normal if has_normal else None, normal_space="OBJECT", emission_strength=1)
     if not has_normal:
         expected = np.array((0, 0, 1))
     mesh = bpy.data.meshes.new("Normal probe")
@@ -145,17 +142,15 @@ def test_object_normal_material_uses_image_or_geometry_and_follows_object_rotati
 
 
 def test_material_alpha_scale_defaults_to_one(image_layer):
-    view = "AgX"
     color = bpy.data.images.new("Alpha edge", width=2, height=2, alpha=True)
-    scene = SimpleNamespace(view_settings=SimpleNamespace(view_transform=view))
-    result = material_data.create_image_material(color, color, scene=scene)
+    result = material_data.create_image_material(color)
     layer = next(node for node in result.node_tree.nodes if node.type == "GROUP" and node.node_tree == image_layer)
     assert layer.inputs["Alpha Scale"].default_value == 1
     alpha_link = layer.outputs["Alpha"].links[0]
     assert alpha_link.to_node.type == "BSDF_PRINCIPLED"
     assert alpha_link.to_socket.name == "Alpha"
     layer.inputs["Alpha Scale"].default_value = 0.5
-    second = material_data.create_image_material(color, color, scene=scene)
+    second = material_data.create_image_material(color)
     second_layer = next(node for node in second.node_tree.nodes if node.type == "GROUP" and node.node_tree == image_layer)
     assert second_layer.inputs["Alpha Scale"].default_value == 1
     assert layer.inputs["Alpha Scale"].default_value == 0.5

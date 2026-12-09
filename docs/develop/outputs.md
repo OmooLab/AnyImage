@@ -4,13 +4,15 @@ Server 将结果写入 Job 目录，在结果字典中返回相对文件名和�
 
 | Job | 文件 | 消费方 |
 | --- | --- | --- |
-| `remove_background` | `alpha.npy` | Blender 将 float32 遮罩乘入原 Alpha，静态图为 H×W，动图为 N×H×W |
-| `upscale_image` | `upscale.npy` | 静态图为 H×W×4，动图为 N×H×W×4。SDR 使用 uint8 RGBA，HDR 使用 float32 RGBA |
+| `remove_background` | `alpha.npy` | Blender 将 float32 遮罩乘入原 Alpha，数组形状为 N×H×W |
+| `upscale_image` | `upscale.npy` | 数组形状为 N×H×W×4。SDR 使用 uint8 RGBA，HDR 使用 float32 RGBA |
 | `generate_depth_plane_geometry` | `depth.exr` 和法线贴图 | Depth / **浮雕** |
 | `generate_cutout_artifacts` | `object-normal.png`，深度预设另有 `depth.exr` | **立体裁切** |
 | `generate_panorama_geometry` | `depth.exr`、`object-normal.png` | **立体全景** |
 
-动图的 N 为实际处理帧数。Blender 按帧读取 NPY，将结果写入已保存工程旁的 `AnyImage/<素材名>-<操作>-<任务 ID>/`。文件按实际素材帧号命名，如 `alpha.0021.png` 和 `upscale.0021.png`。Start 沿用原值，Offset 为首文件编号减一，结果开启循环与自动刷新。
+N 为实际处理帧数，静态图取 1。动图结果按素材帧号命名，例如 `frame.0021.png`。提取帧写入工程旁的 `AnyImage/<素材名>/`，去背景、高清化和面片转换分别使用 `_removebg`、`_upscale` 和 `_plane` 目录后缀。Start 沿用原值，Offset 为首文件编号减一，结果开启循环与自动刷新。
+
+Blender 先把所有帧写入独立临时目录。校验通过后，提交时备份同名文件。回写失败会恢复旧帧，成功后清理该目录内超出本次结果范围的旧 PNG 和 EXR 序列帧。
 
 ## 深度与法线协议
 
@@ -31,7 +33,7 @@ Server 将结果写入 Job 目录，在结果字典中返回相对文件名和�
 ```mermaid
 flowchart TD
     A[源 RGB 与 Alpha] --> B[限尺寸 RGB 推理]
-    B --> C[GeometryFrame]
+    B --> C[MoGe 预测结果]
     C --> D[写出深度与法线]
     A --> E[源 Alpha 写入有效通道]
     E --> D

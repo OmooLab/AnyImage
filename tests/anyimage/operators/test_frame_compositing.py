@@ -20,8 +20,8 @@ def frame_pixel_source(rgba, *, bounds=(-1, 1, -1, 1), depth=1, slope=0,
         np.eye(4), np.eye(4), world, bounds, region_size or (width, height), perspective=False
     )
     result.update(
-        rgba=rgba, pixels=projective_image.premultiplied_rgba(np.flipud(rgba).ravel(), (width, height)),
-        image_size=(width, height), active=active, name=name,
+        rgba=rgba, pixels=projective_image.premultiplied_rgba(rgba),
+        active=active, name=name,
     )
     return result
 
@@ -33,13 +33,13 @@ class FrameCompositingTest(unittest.TestCase):
         for depth in (1, 2):
             bottom = frame_pixel_source(np.tile((1, 0, 0, 1), (2, 2, 1)), depth=depth, active=False)
             result = compositing.composite_frame_pixels((top, bottom), frame, (2, 2))
-            np.testing.assert_allclose(result.reshape(-1, 4), np.tile((.5, 0, .5, 1), (4, 1)))
+            np.testing.assert_allclose(result, np.tile((.5, 0, .5, 1), (2, 2, 1)))
 
     def test_frame_composites_orthographic_samples_at_negative_depth(self):
         pixels = np.tile((.25, .5, .75, 1), (2, 2, 1)).astype(np.float32)
         source = frame_pixel_source(pixels, depth=-1)
         result = compositing.composite_frame_pixels((source,), ((0, 2), (2, 2), (2, 0), (0, 0)), (2, 2))
-        np.testing.assert_array_equal(result.reshape(2, 2, 4), pixels)
+        np.testing.assert_array_equal(result, pixels)
 
     def test_frame_hidden_rgb_uses_bottom_valid_depth_and_stable_ties(self):
         blue = np.tile((0, 0, 1, 0), (2, 2, 1))
@@ -50,30 +50,30 @@ class FrameCompositingTest(unittest.TestCase):
                 bottom = frame_pixel_source(blue, depth=depth, name="A", active=False)
                 top = frame_pixel_source(red, depth=min(depth, 1.0))
                 result = compositing.composite_frame_pixels((top, bottom), frame, (2, 2))
-                np.testing.assert_allclose(result.reshape((2, 2, 4)), blue)
+                np.testing.assert_allclose(result, blue)
         middle = frame_pixel_source(red, name="B", active=False)
         bottom = frame_pixel_source(blue, name="A", active=False)
         top = frame_pixel_source(red)
         result = compositing.composite_frame_pixels((middle, top, bottom), frame, (2, 2))
-        np.testing.assert_allclose(result.reshape((2, 2, 4)), blue)
+        np.testing.assert_allclose(result, blue)
         bottom["screen_to_source"][0, 2] += 0.5
-        result = np.flipud(compositing.composite_frame_pixels(
+        result = compositing.composite_frame_pixels(
             (top, bottom), frame, (2, 2)
-        ).reshape((2, 2, 4)))
+        )
         np.testing.assert_allclose(result[:, 0], blue[:, 0])
         np.testing.assert_allclose(result[:, 1], red[:, 1])
         bottom["perspective"] = True
-        bottom["source_to_view"][2, 2] = 1.0
+        bottom["depth_plane"][2] = -1.0
         result = compositing.composite_frame_pixels((top, bottom), frame, (2, 2))
-        np.testing.assert_allclose(result.reshape((2, 2, 4)), red)
+        np.testing.assert_allclose(result, red)
 
     def test_frame_hidden_rgb_tracks_crossing_planes(self):
         bottom = frame_pixel_source(np.tile((0, 0, 1, 0), (2, 2, 1)), active=False)
         top = frame_pixel_source(np.tile((1, 0, 0, 0), (2, 2, 1)))
-        bottom["source_to_view"][2] = (2, 0, -2)
-        result = np.flipud(compositing.composite_frame_pixels(
+        bottom["depth_plane"][:] = (-2, 0, 2)
+        result = compositing.composite_frame_pixels(
             (top, bottom), ((0, 2), (2, 2), (2, 0), (0, 0)), (2, 2)
-        ).reshape((2, 2, 4)))
+        )
         np.testing.assert_allclose(result[:, 0], np.tile((0, 0, 1, 0), (2, 1)))
         np.testing.assert_allclose(result[:, 1], np.tile((1, 0, 0, 0), (2, 1)))
 
@@ -84,9 +84,9 @@ class FrameCompositingTest(unittest.TestCase):
             red[..., 3] = (0, 0.25, 0.5, 0.75, 1)
             sources = (frame_pixel_source(blue, depth=2, active=False),
                        frame_pixel_source(red))
-            result = np.flipud(compositing.composite_frame_pixels(
+            result = compositing.composite_frame_pixels(
                 sources, ((0, 2), (5, 2), (5, 0), (0, 0)), (5, 2)
-            ).reshape((2, 5, 4)))
+            )
             alpha = red[..., 3] + bottom_alpha * (1 - red[..., 3])
             expected = np.zeros_like(red)
             expected[..., 0] = red[..., 3]
@@ -104,9 +104,9 @@ class FrameCompositingTest(unittest.TestCase):
             frame_pixel_source(red, depth=2, active=False),
             frame_pixel_source(blue),
         )
-        result = np.flipud(compositing.composite_frame_pixels(
+        result = compositing.composite_frame_pixels(
             sources, ((0, 2), (6, 2), (6, 0), (0, 0)), (6, 2)
-        ).reshape((2, 6, 4)))
+        )
         red_alpha = red[..., 3:4]
         expected = ((red[..., :3] * red_alpha + 1 - red_alpha) * 0.75
                     + blue[..., :3] * 0.25)
@@ -123,7 +123,7 @@ class FrameCompositingTest(unittest.TestCase):
         result = compositing.composite_frame_pixels(
             (foreground, white), ((0, 1), (2, 1), (2, 0), (0, 0)), (1, 1)
         )
-        np.testing.assert_allclose(result, (1, 0.5, 0.5, 0.5))
+        np.testing.assert_allclose(result[0, 0], (1, 0.5, 0.5, 0.5))
 
     def test_frame_raw_sampling_and_empty_canvas_are_chunk_independent(self):
         rgba = np.tile((0, 1, 0, 0), (4, 4, 1)).astype(np.float32)
@@ -132,10 +132,10 @@ class FrameCompositingTest(unittest.TestCase):
         frame = ((-3, 7), (7, 7), (7, -3), (-3, -3))
         results = []
         for rows in (1, 2, 256):
-            with patch.object(compositing, "PROJECTIVE_CHUNK_ROWS", rows):
-                results.append(np.flipud(compositing.composite_frame_pixels(
+            with patch.object(projective_image, "PROJECTIVE_CHUNK_ROWS", rows):
+                results.append(compositing.composite_frame_pixels(
                     (source,), frame, (10, 10)
-                ).reshape((10, 10, 4))))
+                ))
         for result in results:
             np.testing.assert_array_equal(result, results[0])
             np.testing.assert_allclose(result[3:7, 3:7], rgba)
@@ -146,7 +146,7 @@ class FrameCompositingTest(unittest.TestCase):
         framed = compositing.composite_frame_pixels(
             (source,), ((0, 1), (2, 1), (2, 0), (0, 0)), (1, 1)
         )
-        np.testing.assert_allclose(framed, (0.5, 0, 0.5, 0))
+        np.testing.assert_allclose(framed[0, 0], (0.5, 0, 0.5, 0))
         sampled = projective_image.sample_rgba(
             transparent, np.asarray(((1, 0.5), (-1, 0.5)))
         )
@@ -156,13 +156,13 @@ class FrameCompositingTest(unittest.TestCase):
         framed = compositing.composite_frame_pixels(
             (source,), ((0, 1), (2, 1), (2, 0), (0, 0)), (1, 1)
         )
-        np.testing.assert_allclose(framed, (0.5, 0, 0.5, 0.5))
+        np.testing.assert_allclose(framed[0, 0], (0.5, 0, 0.5, 0.5))
 
 
 def render(sources, size=(1, 1)):
-    return np.flipud(compositing.composite_frame_pixels(
+    return compositing.composite_frame_pixels(
         sources, ((0, 1), (1, 1), (1, 0), (0, 0)), size
-    ).reshape(size[1], size[0], 4))
+    )
 
 
 def test_white_half_coverage_does_not_mix_canvas_black():
@@ -178,9 +178,9 @@ def test_uncovered_canvas_has_no_rgb_to_reveal_with_mask_add():
     uncovered = result[..., 3] == 0
     assert np.any(uncovered)
     np.testing.assert_array_equal(result[uncovered], 0)
-    restored = np.flipud(apply_alpha_mask(
+    restored = apply_alpha_mask(
         result, SelectionMask(np.ones((8, 8)), (0, 0, 8, 8)), "EXTEND"
-    ).reshape((8, 8, 4)))
+    )
     np.testing.assert_array_equal(restored[..., :3][uncovered], 0)
     np.testing.assert_array_equal(restored[..., 3], 1)
 
@@ -235,7 +235,7 @@ def test_oblique_boundary_matches_reference_and_chunk_sizes():
             sample, _ = compositing._composite_frame_samples(sources, np.stack((x, y), axis=-1))
             reference += sample / 16
     for rows in (1, 3, 256):
-        with patch.object(compositing, "PROJECTIVE_CHUNK_ROWS", rows):
+        with patch.object(projective_image, "PROJECTIVE_CHUNK_ROWS", rows):
             np.testing.assert_allclose(render(sources, (size, size)), reference, atol=1e-6)
 
 
@@ -252,7 +252,7 @@ def test_packed_frame_mask_extend_keeps_boundary_color(background):
     top = frame_pixel_source([[[1, 0, 0, 1]]], bounds=(-1, 0, -1, 1))
     rgba = render((bottom, top))
     original = bpy.data.images.new("Boundary source", width=1, height=1, alpha=True)
-    result = create_image_edit_result(original, rgba.ravel(), (1, 1))
+    result = create_image_edit_result(original, rgba)
     try:
         result.pack()
         packed = np.asarray(Image.open(BytesIO(result.packed_file.data))) / 255
@@ -260,7 +260,7 @@ def test_packed_frame_mask_extend_keeps_boundary_color(background):
         np.testing.assert_allclose(packed[0, 0, :3], expected, atol=1 / 255)
         restored = apply_alpha_mask(
             image_rgba(result), SelectionMask(np.ones((1, 1)), (0, 0, 1, 1)), "EXTEND"
-        ).reshape(1, 1, 4)
+        )
         np.testing.assert_allclose(restored[0, 0, :3], expected, atol=1 / 255)
         assert restored[0, 0, 3] == 1
         assert result.alpha_mode == "STRAIGHT"

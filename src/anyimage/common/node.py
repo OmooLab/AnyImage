@@ -25,6 +25,7 @@ def load_node_group(group_name):
             directory=directory,
             filename=group_name,
             link=False,
+            autoselect=False,
             do_reuse_local_id=True,
             clear_asset_data=True,
         )

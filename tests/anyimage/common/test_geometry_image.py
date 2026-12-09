@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from anyimage.common import geometry_image
+from anyimage.common import depth_geometry
 from anyimage.common.depth_geometry import (
     FLAT_DEPTH_DIRECTION,
     REFERENCE_DEPTH_BASELINE,
@@ -24,7 +24,7 @@ def _camera_depth(depth, alpha=None):
     points[..., 2] = depth
     if alpha is None:
         alpha = np.ones(depth.shape, dtype=np.float32)
-    return geometry_image.camera_depth_values(np.dstack((points, alpha)))
+    return depth_geometry.camera_depth_values(np.dstack((points, alpha)))
 
 
 def test_base_plane_fit_is_stable_for_a_slender_diagonal_domain():
@@ -205,9 +205,9 @@ def test_depth_data_uses_source_image_name():
         data=SimpleNamespace(name="img.png"),
     )
 
-    assert geometry_image.depth_data_name(source_object) == "img_depth.exr"
+    assert depth_geometry.depth_data_name(source_object) == "img_depth.exr"
     source_object.data.name = "img.png.001"
-    assert geometry_image.depth_data_name(source_object) == "img.001_depth.exr"
+    assert depth_geometry.depth_data_name(source_object) == "img.001_depth.exr"
 
 
 def test_loaded_normal_image_uses_normal_texture_name(tmp_path):
@@ -217,7 +217,7 @@ def test_loaded_normal_image_uses_normal_texture_name(tmp_path):
     Image.new("RGB", (1, 1), (128, 128, 255)).save(path)
     source = SimpleNamespace(data=SimpleNamespace(name="Poster.png"))
 
-    image = geometry_image.load_normal_result_image(path, geometry_image.normal_data_name(source))
+    image = depth_geometry.load_geometry_image(path, depth_geometry.normal_data_name(source))
 
     assert image.name == "Poster_normal.png"
     assert image.colorspace_settings.is_data

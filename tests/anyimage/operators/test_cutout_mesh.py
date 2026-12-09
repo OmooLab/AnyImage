@@ -18,7 +18,6 @@ from anyimage.operators.cutout_tool.contours import (
 from anyimage.operators.cutout_tool.balloon import poisson_balloon_profile
 from anyimage.operators.cutout_tool import mesh
 from anyimage.operators.cutout_tool import tangle
-from anyimage.operators.cutout_tool.triangulation import triangulate
 
 
 def test_triangulation_failure_restores_numeric_context_for_next_cutout(monkeypatch):
@@ -224,7 +223,7 @@ def test_cdt_collinear_outline_samples_do_not_become_sliver_faces(offset):
     contour = contour @ np.asarray(((0.763, -0.646), (0.646, 0.763)))
     contour += np.asarray((420.123456, 540.234567)) + offset
     contours = [resample_closed_contour(contour, 16)]
-    points, faces = triangulate(contours, 16)
+    points, faces = mesh.triangulate(contours, 16)
     triangles = points[faces]
     area = abs(
         np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])

@@ -1,8 +1,9 @@
 import bpy
 
 from ..common import polygon as polygon_geometry
-from ..common.animation import current_frame, image_size
+from ..common.animation import current_frame
 from ..common.image import (
+    image_size,
     create_image_edit_result,
     image_empty_bounds,
     image_rgba,
@@ -10,7 +11,6 @@ from ..common.image import (
 )
 from ..common.selection import (
     rasterize_selection_path,
-    rasterize_selection_union,
     SelectionPath,
 )
 from ..common.image_gesture import ImageGesture, gesture_source
@@ -25,7 +25,7 @@ MASK_TOOL_ID = "anyimage.mask"
 
 
 def apply_alpha_mask(source_rgba, selection_mask, mode):
-    """Edit alpha in the supplied RGBA buffer and return Blender-order pixels."""
+    """Edit alpha in the supplied top-down RGBA buffer."""
     import numpy as np
 
     rgba = np.asarray(source_rgba, dtype=np.float32)
@@ -44,7 +44,7 @@ def apply_alpha_mask(source_rgba, selection_mask, mode):
     else:
         raise ValueError(f"Unsupported Mask mode: {mode}")
     np.clip(alpha, 0.0, 1.0, out=alpha)
-    return np.flipud(rgba).ravel()
+    return rgba
 
 
 def rasterize_brush_path(image_size, path, radius, project_path):
@@ -53,7 +53,7 @@ def rasterize_brush_path(image_size, path, radius, project_path):
         SelectionPath(points=project_path(polygon))
         for polygon in polygon_geometry.brush_footprint_polygons(path, radius)
     )
-    return rasterize_selection_union(image_size, paths, antialias=True)
+    return rasterize_selection_path(image_size, paths, antialias=True)
 
 
 class BrushPreview:
@@ -72,13 +72,6 @@ class BrushPreview:
         self.count = 0
         self.key = None
 
-    def _polygon_rows(self, polygons):
-        return {
-            round(bottom / self.step): intervals
-            for bottom, _top, intervals in polygon_geometry.scanline_union_bands(polygons, self.step)
-            if intervals
-        }
-
     def update(self, path, radius):
         key = (len(path), tuple(path[-2:]), radius)
         if key == self.key:
@@ -90,12 +83,12 @@ class BrushPreview:
             polygons = (polygon_geometry.circle_vertices(path[0], radius),) if index == 0 else (
                 polygon_geometry.brush_footprint_polygons(path[index - 1:index + 1], radius)[1:]
             )
-            for row, intervals in self._polygon_rows(polygons).items():
+            for row, intervals in polygon_geometry.scanline_union_rows(polygons, self.step).items():
                 self.prefix[row] = polygon_geometry.merge_intervals((*self.prefix.get(row, ()), *intervals))
                 changed.add(row)
         self.count = target
-        self.tail = self._polygon_rows(
-            polygon_geometry.brush_footprint_polygons(path[-2:], radius)[1:]
+        self.tail = polygon_geometry.scanline_union_rows(
+            polygon_geometry.brush_footprint_polygons(path[-2:], radius)[1:], self.step
         ) if len(path) > 1 else {}
         changed.update(self.tail)
         chunks = set()
@@ -113,22 +106,15 @@ class BrushPreview:
             self.batches.pop(chunk, None)
 
     def _chunk_geometry(self, chunk):
-        bands, outline = [], []
-        for row in range(chunk * self.rows_per_chunk, (chunk + 1) * self.rows_per_chunk):
-            bottom = row * self.step
-            intervals = self.coverage.get(row, ())
-            lower = self.coverage.get(row - 1, ())
-            bands.append((bottom, bottom + self.step, intervals))
-            for left, right in intervals:
-                for x in (left, right):
-                    outline.extend(polygon_geometry.dashed_line_segments(
-                        ((x, bottom), (x, bottom + self.step)), offset=bottom
-                    ))
-            for left, right in (*polygon_geometry.subtract_intervals(intervals, lower),
-                                *polygon_geometry.subtract_intervals(lower, intervals)):
-                outline.extend(polygon_geometry.dashed_line_segments(
-                    ((left, bottom), (right, bottom)), offset=left
-                ))
+        first = chunk * self.rows_per_chunk
+        bands = [
+            (row * self.step, (row + 1) * self.step, self.coverage.get(row, ()))
+            for row in range(first, first + self.rows_per_chunk)
+        ]
+        outline = []
+        for start, end in polygon_geometry.scanline_edges(bands, self.coverage.get(first - 1, ())):
+            offset = start[1] if start[0] == end[0] else start[0]
+            outline.extend(polygon_geometry.dashed_line_segments((start, end), offset=offset))
         return polygon_geometry.scanline_band_triangles(bands), tuple(outline)
 
     def draw(self, color):
@@ -178,7 +164,7 @@ class EditImageAlpha(ImageGesture, bpy.types.Operator):
         self.mode = str(settings.mask_mode)
         self.radius = int(settings.mask_radius)
 
-    def _submit_selection_path(self, context, source_object, selection_path):
+    def _submit_selection_path(self, context, event, source_object, selection_path):
         selection_mask = rasterize_selection_path(
             image_size(source_object.data),
             selection_path,
@@ -198,23 +184,16 @@ class EditImageAlpha(ImageGesture, bpy.types.Operator):
         self._brush_preview = None
         super()._finish(context)
 
-    def _complete(self, context):
+    def _complete(self, context, event):
         if self.gesture != "BRUSH":
-            return super()._complete(context)
+            return super()._complete(context, event)
         source_object = gesture_source(self)
         size = image_size(source_object.data)
         local_bounds = image_empty_bounds(source_object)
         selection_mask = rasterize_brush_path(
-            size,
-            self._path,
-            self.radius,
+            size, self._path, self.radius,
             lambda path: screen_path_to_image_pixels(
-                path,
-                context.region,
-                context.region_data,
-                self._source_matrix,
-                local_bounds,
-                size,
+                path, context.region, context.region_data, self._source_matrix, local_bounds, size,
                 simplify=False,
             ),
         )
@@ -224,16 +203,8 @@ class EditImageAlpha(ImageGesture, bpy.types.Operator):
     def _apply_mask(self, context, source_object, selection_mask):
         try:
             with current_frame(source_object) as source_image:
-                pixels = apply_alpha_mask(
-                    image_rgba(source_image),
-                    selection_mask,
-                    self.mode,
-                )
-                result_image = create_image_edit_result(
-                    source_image,
-                    pixels,
-                    tuple(source_image.size),
-                )
+                rgba = apply_alpha_mask(image_rgba(source_image), selection_mask, self.mode)
+                result_image = create_image_edit_result(source_image, rgba)
             replace_image(source_object, result_image)
         except (RuntimeError, TypeError, ValueError) as error:
             report_image_edit_exception(self, error)

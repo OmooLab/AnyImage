@@ -4,12 +4,19 @@ import numpy as np
 import pytest
 
 from server.models import onnx_moge3
+from server.models.moge_geometry import build_sparse_inputs
 from server import model_catalog
 
 
 def test_sparse_neighbors_and_pooling_follow_voxel_coordinates():
     coord = np.zeros((1, 16, 32, 3), dtype=np.float32)
-    inputs = onnx_moge3.build_sparse_inputs(coord)
+    inputs = build_sparse_inputs(coord)
+    assert list(inputs) == [
+        *(f"neighbor_{i}" for i in range(5)),
+        *(f"pool_{i}" for i in range(4)),
+        *(f"up_{i}" for i in range(4)),
+        "encoder_index",
+    ]
     neighbors = inputs["neighbor_0"]
     assert np.array_equal(neighbors[:, 13], np.arange(512))
     assert neighbors[0, 10] == 512  # Missing pixel at x=-1.
@@ -22,8 +29,9 @@ def test_sparse_neighbors_and_pooling_follow_voxel_coordinates():
             assert np.all(parent[values[valid]] == row)
     shifted = coord.copy()
     shifted[..., 2] += 1
+    shifted_inputs = build_sparse_inputs(shifted)
     for key, values in inputs.items():
-        assert np.array_equal(values, onnx_moge3.build_sparse_inputs(shifted)[key])
+        assert np.array_equal(values, shifted_inputs[key])
 
 
 @pytest.mark.parametrize(("options", "steps"), [({}, 1), ({"refine_steps": 0}, 0), ({"refine_steps": 3}, 3)])
@@ -91,5 +99,5 @@ def test_bilinear_resize_preserves_edges_and_pixel_centers():
 def test_moge3_catalog_uses_onnx_assets_and_geometry_family():
     model = model_catalog.get_downloadable_model("MOGE3_VITL")
     assert tuple(name for name, _, _ in model.files) == ("backbone.onnx", "refiner.onnx")
-    assert model_catalog.model_record(model)["family"] == "moge"
+    assert model.family == "moge"
     assert model.huggingface_repository == ""

@@ -1,7 +1,10 @@
 """Project image planes and place the view-facing Frame result."""
 
 import math
-from ...common.projective_image import MAX_PROJECTIVE_OUTPUT_PIXELS
+
+import numpy as np
+
+from ...common.projective_image import homogeneous_points, limited_output_size
 from ...common.polygon import clip_polygon_halfplanes
 
 
@@ -18,8 +21,6 @@ def frame_source_projection(
     perspective,
 ):
     """Return normalized image-plane transforms for one frozen view."""
-    import numpy as np
-
     x_min, x_max, y_min, y_max = (float(value) for value in bounds)
     region_width, region_height = (float(value) for value in region_size)
     if min(x_max - x_min, y_max - y_min, region_width, region_height) <= 0.0:
@@ -36,7 +37,6 @@ def frame_source_projection(
     world = np.asarray(matrix_world, dtype=np.float64)
     view = np.asarray(view_matrix, dtype=np.float64)
     source_to_world = world @ source_plane
-    source_to_view = view @ source_to_world
     source_to_clip = np.asarray(projection_matrix, dtype=np.float64) @ source_to_world
     source_to_screen = np.stack(
         (
@@ -49,81 +49,50 @@ def frame_source_projection(
     if not math.isfinite(scale) or scale <= 0.0:
         raise ValueError("The Image Empty projection is invalid")
     source_to_screen /= scale
-    if not np.isfinite(source_to_screen).all():
-        raise ValueError("The Image Empty projection is invalid")
     condition = float(np.linalg.cond(source_to_screen))
     if not math.isfinite(condition) or condition > 1.0 / np.finfo(np.float64).eps:
         raise ValueError("The Image Empty is edge-on to the current view")
     return {
-        "bounds": (x_min, x_max, y_min, y_max),
         "origin_depth": -float(view[2] @ world[:, 3]),
         "perspective": bool(perspective),
         "region_size": (region_width, region_height),
         "screen_to_source": np.linalg.inv(source_to_screen),
         "source_to_screen": source_to_screen,
-        "source_to_view": source_to_view,
+        "depth_plane": -(view[2] @ source_to_world),
         "source_to_world": source_to_world,
     }
 
 
 def _projective_points(points, matrix):
     """Map points and return finite results plus per-point validity."""
-    import numpy as np
-
-    points = np.asarray(points, dtype=np.float64)
-    flat = points.reshape((-1, 2))
-    homogeneous = np.column_stack((flat, np.ones(len(flat), dtype=np.float64)))
-    mapped = homogeneous @ np.asarray(matrix, dtype=np.float64).T
-    magnitude = np.max(np.abs(mapped), axis=1)
-    valid = (
-        np.isfinite(mapped).all(axis=1)
-        & (np.abs(mapped[:, 2]) > PROJECTIVE_RELATIVE_EPSILON * magnitude)
-    )
-    result = np.full((len(flat), 2), np.nan, dtype=np.float64)
-    result[valid] = mapped[valid, :2] / mapped[valid, 2, None]
-    return result.reshape(points.shape), valid.reshape(points.shape[:-1])
+    mapped = homogeneous_points(points) @ matrix.T
+    magnitude = np.max(np.abs(mapped), axis=-1)
+    valid = np.isfinite(magnitude) & (np.abs(mapped[..., 2]) > PROJECTIVE_RELATIVE_EPSILON * magnitude)
+    result = np.full_like(mapped[..., :2], np.nan)
+    np.divide(mapped[..., :2], mapped[..., 2:], out=result, where=valid[..., None])
+    return result, valid
 
 
 def frame_source_coordinates(source, screen_points):
     """Return normalized source coordinates, view depth, and validity."""
-    import numpy as np
-
-    screen_points = np.asarray(screen_points, dtype=np.float64)
-    region_width, region_height = source["region_size"]
-    normalized_screen = screen_points / (region_width, region_height)
-    normalized_source, valid = _projective_points(
-        normalized_screen,
-        source["screen_to_source"],
-    )
-    flat_source = normalized_source.reshape((-1, 2))
-    homogeneous = np.column_stack(
-        (flat_source, np.ones(len(flat_source), dtype=np.float64))
-    )
-    depth = -(homogeneous @ source["source_to_view"][2])
-    depth = depth.reshape(valid.shape)
-    valid &= np.isfinite(depth)
+    screen = np.asarray(screen_points, dtype=np.float64) / source["region_size"]
+    uv, valid = _projective_points(screen, source["screen_to_source"])
+    depth = homogeneous_points(uv) @ source["depth_plane"]
+    valid &= np.isfinite(depth) & np.all((uv >= 0.0) & (uv <= 1.0), axis=-1)
     if source["perspective"]:
         valid &= depth > 0.0
-    valid &= (
-        (normalized_source[..., 0] >= 0.0)
-        & (normalized_source[..., 0] <= 1.0)
-        & (normalized_source[..., 1] >= 0.0)
-        & (normalized_source[..., 1] <= 1.0)
-    )
-    return normalized_source, depth, valid
+    return uv, depth, valid
 
 
 def frame_source_overlap(source, frame_quad):
     """Clip the source plane before dividing its homogeneous projection."""
-    import numpy as np
-
     frame = np.asarray(frame_quad, dtype=np.float64) / source["region_size"]
     left, bottom = frame.min(axis=0)
     right, top = frame.max(axis=0)
     x, y, w = source["source_to_screen"]
     boundaries = [x - left * w, right * w - x, y - bottom * w, top * w - y]
     if source["perspective"]:
-        boundaries.insert(0, -source["source_to_view"][2])
+        boundaries.insert(0, source["depth_plane"])
     polygon = clip_polygon_halfplanes(
         ((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)), boundaries
     )
@@ -163,25 +132,13 @@ def frame_output_size(frame_quad, region_size, max_resolution):
     maximum = float(max_resolution)
     if min(frame_width, frame_height, region_width, region_height, maximum) <= 0.0:
         raise ValueError("The Frame output dimensions must be positive")
-    scale = min(
-        1.0,
-        region_width / frame_width,
-        region_height / frame_height,
-        maximum / max(frame_width, frame_height),
-        math.sqrt(
-            MAX_PROJECTIVE_OUTPUT_PIXELS / max(frame_width * frame_height, 1.0)
-        ),
-    )
-    return (
-        max(2, int(round(frame_width * scale))),
-        max(2, int(round(frame_height * scale))),
+    return limited_output_size(
+        frame_width, frame_height, min(region_width, maximum), min(region_height, maximum)
     )
 
 
 def view_facing_frame_geometry(corners, output_size):
     """Return a world matrix array and display size for frame-plane corners."""
-    import numpy as np
-
     corners = np.asarray(corners, dtype=np.float64)
     if corners.shape != (4, 3) or not np.isfinite(corners).all():
         raise ValueError("The Frame view plane is invalid")
@@ -221,22 +178,13 @@ def frame_result_transform(frame_quad, source_origin, region, view3d, output_siz
 
 def frame_depth_location(active_source, overlap_polygon, source_origin):
     """Return the world point whose view depth places the Frame result."""
-    import numpy as np
-
     if not active_source["perspective"] or active_source["origin_depth"] > 0.0:
         return source_origin
-    centroid = np.asarray((polygon_centroid(overlap_polygon),), dtype=np.float64)
-    normalized_source, depth, valid = frame_source_coordinates(
-        active_source,
-        centroid,
-    )
-    if not bool(valid[0]) or depth[0] <= 0.0:
+    centroid = (polygon_centroid(overlap_polygon),)
+    uv, _, valid = frame_source_coordinates(active_source, centroid)
+    if not valid[0]:
         raise ValueError("The Frame result depth is invalid")
-    source_point = np.asarray(
-        (normalized_source[0, 0], normalized_source[0, 1], 1.0),
-        dtype=np.float64,
-    )
-    world = active_source["source_to_world"] @ source_point
+    world = active_source["source_to_world"] @ homogeneous_points(uv)[0]
     if not np.isfinite(world).all() or abs(world[3]) <= 1e-12:
         raise ValueError("The Frame result depth is invalid")
     return tuple(float(value) for value in world[:3] / world[3])

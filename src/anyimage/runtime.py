@@ -1,6 +1,9 @@
+from pathlib import Path
+
 import bpy
 from blendjob import JobRuntime
-from .ai_preferences import root
+from .preferences import server_location
+from .server import model_catalog
 from .common.frame_progress import PROGRESS_WIDTH
 
 
@@ -10,7 +13,7 @@ ENVIRONMENT = {
         "numpy==2.4.2",
         "scipy==1.17.1",
         "pillow==12.1.1",
-
+        # Part of the installed BlendJob environment fingerprint until the next environment upgrade.
         "trimesh==4.11.2",
     ],
     "platform_packages": {
@@ -21,16 +24,14 @@ ENVIRONMENT = {
 
 
 def prepare_models(runtime):
-    from .server.model_catalog import DEFAULT_MODEL_KEYS
-
     runtime.submit("download_required_models", {
-        "models": list(DEFAULT_MODEL_KEYS), "online": bpy.app.online_access,
+        "models": list(model_catalog.DEFAULT_MODEL_KEYS), "online": bpy.app.online_access,
     })
 
 
 runtime = JobRuntime(
     "anyimage",
-    root=root,
+    root=server_location,
     environment=ENVIRONMENT,
     post_setup=prepare_models,
     config={"progress_width": PROGRESS_WIDTH},
@@ -38,3 +39,33 @@ runtime = JobRuntime(
 
 
 JobOperator = runtime.JobOperator
+
+
+def require_environment():
+    if not runtime.is_ready():
+        raise RuntimeError("Install the Any Image Environment first")
+
+
+def model_files_installed(root, model):
+    directory = Path(root) / "models" / model.directory_name
+    try:
+        return all((directory / name).stat().st_size == size for name, size, _checksum in model.files)
+    except OSError:
+        return False
+
+
+def ai_status():
+    """Read installation and validation state once per UI draw."""
+    environment_ready = runtime.is_ready()
+    errors = runtime.resource("model_manager").get("validation_errors", {})
+    root = runtime.root()
+    models = {
+        key: {"key": key, "installed": model_files_installed(root, model), "validation_error": errors.get(key, "")}
+        for key, model in model_catalog.DOWNLOADABLE_MODELS.items()
+    }
+    missing = tuple(
+        key for key in model_catalog.DEFAULT_MODEL_KEYS
+        if key not in models or not models[key]["installed"] or models[key]["validation_error"]
+    )
+    return {"environment_ready": environment_ready, "models": models, "missing_models": missing,
+            "ready": environment_ready and not missing}

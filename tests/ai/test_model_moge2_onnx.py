@@ -1,102 +1,40 @@
-import sys
-import unittest
 from pathlib import Path
-from types import ModuleType, SimpleNamespace
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
 import numpy as np
+import pytest
+
+from server.models import onnx_moge2
 
 
-class FakeInput:
-    def __init__(self, name):
-        self.name = name
+def test_coreml_session_requires_static_input_partitions():
+    with patch.object(onnx_moge2, "create_runtime_session") as create:
+        onnx_moge2.create_session("moge-model", "coreml")
+    create.assert_called_once_with(
+        Path("moge-model/model.onnx"), "coreml", coreml_options={"RequireStaticInputShapes": "1"},
+    )
 
 
-class FakeSession:
-    def __init__(self, outputs):
-        self.outputs = outputs
-        self.calls = []
+@pytest.mark.parametrize("scale_name", ["scale", "metric_scale"])
+def test_dynamic_token_input_and_scale_name(scale_name):
+    names = ["points", "normal", "mask", scale_name]
+    session = Mock()
+    session.get_outputs.return_value = [SimpleNamespace(name=name) for name in names]
+    scale = np.ones(1, np.float32)
+    values = [object(), object(), object(), scale]
+    image = np.zeros((8, 12, 3), np.float32)
+    with (
+        patch.object(onnx_moge2, "run_session", return_value=values) as run,
+        patch.object(onnx_moge2, "postprocess") as postprocess,
+    ):
+        result = onnx_moge2.infer(session, image, resolution_level=9)
 
-    def run(self, names, inputs):
-        self.calls.append((names, inputs))
-        return [self.outputs[name] for name in names]
-
-    def get_providers(self):
-        return ["CPUExecutionProvider"]
-
-    def get_outputs(self):
-        return [FakeInput(name) for name in self.outputs]
-
-
-class Moge2OnnxTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        from server.models import onnx_moge2
-        cls.moge = onnx_moge2
-
-
-    def test_coreml_session_requires_static_input_partitions(self):
-        calls = []
-        fake_runtime = ModuleType("onnxruntime")
-        fake_runtime.get_available_providers = lambda: [
-            "CoreMLExecutionProvider",
-            "CPUExecutionProvider",
-        ]
-        def create(path, providers, **kwargs):
-            calls.append((path, providers))
-            return SimpleNamespace(get_providers=lambda: ["CoreMLExecutionProvider", "CPUExecutionProvider"])
-        fake_runtime.InferenceSession = create
-
-        with patch.dict(sys.modules, {"onnxruntime": fake_runtime}):
-            self.moge.create_session("moge-model", "coreml")
-
-        self.assertEqual(
-            calls[0][0],
-            str(Path("moge-model") / "model.onnx"),
-        )
-        self.assertEqual(
-            calls[0][1],
-            [
-                (
-                    "CoreMLExecutionProvider",
-                    {"RequireStaticInputShapes": "1"},
-                ),
-                "CPUExecutionProvider",
-            ],
-        )
-
-
-    def test_infer_uses_dynamic_token_input_and_numpy_postprocess(self):
-        height, width = 8, 12
-        raw = {
-            "points": np.zeros((1, height, width, 3), dtype=np.float32),
-            "normal": np.zeros((1, height, width, 3), dtype=np.float32),
-            "mask": np.ones((1, height, width), dtype=np.float32),
-            "scale": np.ones((1,), dtype=np.float32),
-        }
-        raw["points"][..., 2] = 1.0
-        raw["normal"][..., 2] = 1.0
-        session = FakeSession(raw)
-        expected = {
-            "points": np.zeros((height, width, 3), dtype=np.float32),
-            "depth": np.ones((height, width), dtype=np.float32),
-            "normal": raw["normal"][0],
-            "mask": np.ones((height, width), dtype=bool),
-            "intrinsics": np.eye(3, dtype=np.float32),
-        }
-
-        with patch.object(self.moge, "postprocess", return_value=expected):
-            result = self.moge.infer(
-                session,
-                np.zeros((height, width, 3), dtype=np.float32),
-                resolution_level=9,
-            )
-
-        self.assertIs(result, expected)
-        names, inputs = session.calls[0]
-        self.assertEqual(names, ["points", "normal", "mask", "scale"])
-        self.assertEqual(inputs["image"].shape, (1, 3, height, width))
-        self.assertEqual(inputs["num_tokens"].dtype, np.int64)
-        self.assertEqual(inputs["num_tokens"], 3600)
-
-if __name__ == "__main__":
-    unittest.main()
+    assert result is postprocess.return_value
+    assert postprocess.call_args.args[0]["metric_scale"] is scale
+    model, outputs, inputs = run.call_args.args
+    assert model is session
+    assert outputs == names
+    assert inputs["image"].shape == (1, 3, 8, 12)
+    assert inputs["num_tokens"].dtype == np.int64
+    assert inputs["num_tokens"] == 3600

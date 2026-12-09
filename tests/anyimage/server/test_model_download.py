@@ -61,12 +61,12 @@ def test_atomic_file_download_verifies_bytes_and_removes_partial_file(tmp_path, 
         if failure == "cancel":
             raise RuntimeError("Cancelled")
 
-    with patch.object(download._download_opener, "open", return_value=io.BytesIO(content)):
+    with io.BytesIO(content) as response:
         if failure:
             with pytest.raises(RuntimeError):
-                download._download_file_from_url("https://example.com/model", destination, size, checksum, cancel_check=cancel)
+                download.save_verified_file(response, destination, size, checksum, cancel_check=cancel)
         else:
-            download._download_file_from_url("https://example.com/model", destination, size, checksum, cancel_check=cancel)
+            download.save_verified_file(response, destination, size, checksum, cancel_check=cancel)
     assert destination.read_bytes() == (b"previous" if failure else content)
     assert not destination.with_suffix(".onnx.part").exists()
 

@@ -2,7 +2,7 @@
 # Original tangle.py SHA256: e53fe29bb9fe5174d1735f2d7060b1d7d14f1005666ef60bb93e27b4e0caa679
 # Local changes: memory entry point, isolated numeric context, resource limits;
 # fixed Cutout quality settings; removed CLI, file IO, region assignment and
-# periodic boundary support.
+# periodic boundary support. mesh.py normalizes validated Cutout rings.
 # Numerical meshing core retained under MIT.
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 David Meeker
@@ -84,12 +84,6 @@ class Segment:
 
 
 @dataclass
-class Hole:
-    x: float
-    y: float
-
-
-@dataclass
 class Triangle:
     v: list = field(default_factory=lambda: [-1, -1, -1])
     neighbors: list = field(default_factory=lambda: [-1, -1, -1])
@@ -113,21 +107,7 @@ def orient2d_xy(ax, ay, bx, by, cx, cy):
 
 
 def orient2d(a, b, c):
-    Ax, Ay = b.x - a.x, b.y - a.y
-    Bx, By = c.x - a.x, c.y - a.y
-    det = Ax * By - Bx * Ay
-
-    # Error bound: det terms are O(M²), check if result is well above fp noise
-    M = max(abs(Ax), abs(Ay), abs(Bx), abs(By))
-    if abs(det) > 6.662e-16 * M * M:
-        return det
-
-    # Fall back to exact arithmetic via Decimal
-    fAx = Decimal(b.x) - Decimal(a.x)
-    fAy = Decimal(b.y) - Decimal(a.y)
-    fBx = Decimal(c.x) - Decimal(a.x)
-    fBy = Decimal(c.y) - Decimal(a.y)
-    return float(fAx * fBy - fBx * fAy)
+    return orient2d_xy(a.x, a.y, b.x, b.y, c.x, c.y)
 
 
 def in_circle(a, b, c, d):
@@ -262,265 +242,16 @@ class Mesh:
                 return i
         return -1
 
+    def vertex_triangles(self):
+        users = [[] for _ in self.vertices]
+        for i, triangle in enumerate(self.triangles):
+            if triangle.v[0] >= 0:
+                for v in triangle.v:
+                    users[v].append(i)
+        return users
+
     def has_edge(self, u, v, v2t):
-        for ti in v2t[u]:
-            t = self.triangles[ti]
-            if t.v[0] < 0:
-                continue
-            for j in range(3):
-                if (t.v[j] == u and t.v[(j + 1) % 3] == v) or \
-                   (t.v[j] == v and t.v[(j + 1) % 3] == u):
-                    return True
-        return False
-
-
-# ============================================================
-# PSLG cleanup
-# ============================================================
-
-def clean_pslg(mesh):
-    pts = mesh.vertices
-    segs = mesh.segments
-    nv = len(pts)
-
-    # Merge near-exact duplicates using a scale-relative tolerance.
-    min_x = min(p.x for p in pts)
-    max_x = max(p.x for p in pts)
-    min_y = min(p.y for p in pts)
-    max_y = max(p.y for p in pts)
-    bb_diag = math.sqrt((max_x - min_x)**2 + (max_y - min_y)**2)
-    tol = bb_diag * 1e-12
-    tol2 = tol * tol
-
-    merged_nodes = 0
-
-    # 1. Merge near-duplicate nodes (x-sorted sweep to avoid O(n²))
-    remap = list(range(nv))
-    xorder = sorted(range(nv), key=lambda k: pts[k].x)
-    for ii in range(nv):
-        i = xorder[ii]
-        if remap[i] != i:
-            continue
-        for jj in range(ii + 1, nv):
-            j = xorder[jj]
-            if pts[j].x - pts[i].x > tol:
-                break  # x-sorted: no more candidates
-            if remap[j] != j:
-                continue
-            dx = pts[j].x - pts[i].x
-            dy = pts[j].y - pts[i].y
-            if dx * dx + dy * dy < tol2:
-                remap[j] = i
-                merged_nodes += 1
-
-    # Apply remap to segments
-    for s in segs:
-        s.v0 = remap[s.v0]
-        s.v1 = remap[s.v1]
-
-    # 2. Remove degenerate segments
-    good = [s for s in segs if s.v0 != s.v1]
-    mesh.segments = good
-    segs = mesh.segments
-
-    # 3. Remove duplicate segments
-    seen = set()
-    good = []
-    for s in segs:
-        k = edge_key(s.v0, s.v1)
-        if k not in seen:
-            seen.add(k)
-            good.append(s)
-    mesh.segments = good
-    segs = mesh.segments
-
-    # Spatial grid shared by sections 4 and 5, replacing their O(S*N) / O(S^2)
-    # brute-force scans. A segment's candidate points/segments are gathered from
-    # the grid cells its supporting line passes through (sampled at <=1-cell
-    # steps, each expanded to a 3x3 halo so anything within tol of the line is
-    # covered) and processed lowest-index-first with the same tests as before,
-    # so the output is identical -- just without the quadratic scan. Grid side
-    # is capped at 1024, so cells >> tol always.
-    def grid_dims():
-        xmn = min(p.x for p in pts); xmx = max(p.x for p in pts)
-        ymn = min(p.y for p in pts); ymx = max(p.y for p in pts)
-        side = min(1024, max(1, int(math.sqrt(len(pts)))))
-        cell = max((xmx - xmn) / side, (ymx - ymn) / side, 1e-30)
-        return xmn, ymn, cell, int((xmx - xmn) / cell) + 1, int((ymx - ymn) / cell) + 1
-
-    def seg_cells(x0, y0, x1, y1, gx0, gy0, cell, gnx, gny):
-        # cells the segment's line passes through, each haloed 3x3 (deduped)
-        cells = set()
-        ns = max(1, int(math.hypot(x1 - x0, y1 - y0) / cell) + 1)
-        for s in range(ns + 1):
-            tt = s / ns
-            cx = min(max(int((x0 + (x1 - x0) * tt - gx0) / cell), 0), gnx - 1)
-            cy = min(max(int((y0 + (y1 - y0) * tt - gy0) / cell), 0), gny - 1)
-            for ddx in (-1, 0, 1):
-                for ddy in (-1, 0, 1):
-                    mx, my = cx + ddx, cy + ddy
-                    if 0 <= mx < gnx and 0 <= my < gny:
-                        cells.add(mx * gny + my)
-        return cells
-
-    # 4. Split segments at near-coincident nodes (node lies on segment).
-    # Points are not added in this section, so the point grid is built once.
-    gx0, gy0, cell, gnx, gny = grid_dims()
-    pgrid = {}
-    for i in range(len(pts)):
-        if i < nv and remap[i] != i:
-            continue  # merged away
-        cx = min(max(int((pts[i].x - gx0) / cell), 0), gnx - 1)
-        cy = min(max(int((pts[i].y - gy0) / cell), 0), gny - 1)
-        pgrid.setdefault(cx * gny + cy, []).append(i)
-    changed = True
-    while changed:
-        changed = False
-        for si in range(len(segs)):
-            v0, v1 = segs[si].v0, segs[si].v1
-            ax, ay = pts[v0].x, pts[v0].y
-            bx, by = pts[v1].x, pts[v1].y
-            dx, dy = bx - ax, by - ay
-            len2 = dx * dx + dy * dy
-            if len2 < tol2:
-                continue
-            sqrt_len = math.sqrt(len2)
-            # segment bounding box (expanded by tol)
-            sx0 = min(ax, bx) - tol
-            sx1 = max(ax, bx) + tol
-            sy0 = min(ay, by) - tol
-            sy1 = max(ay, by) + tol
-            # lowest-index point lying on this segment, from the cells it crosses
-            best_i = -1
-            for c in seg_cells(ax, ay, bx, by, gx0, gy0, cell, gnx, gny):
-                for i in pgrid.get(c, ()):
-                    if i == v0 or i == v1:
-                        continue
-                    if best_i >= 0 and i >= best_i:
-                        continue
-                    if i < nv and remap[i] != i:
-                        continue
-                    if pts[i].x < sx0 or pts[i].x > sx1 or pts[i].y < sy0 or pts[i].y > sy1:
-                        continue
-                    px, py = pts[i].x - ax, pts[i].y - ay
-                    t = (dx * px + dy * py) / len2
-                    if t <= tol / sqrt_len or t >= 1.0 - tol / sqrt_len:
-                        continue
-                    cross = dx * py - dy * px
-                    if cross * cross > tol2 * len2:
-                        continue
-                    best_i = i
-            if best_i >= 0:
-                # Point best_i is on segment si — split it
-                s2 = Segment(best_i, segs[si].v1, segs[si].marker)
-                segs[si] = Segment(segs[si].v0, best_i, segs[si].marker)
-                segs.append(s2)
-                changed = True
-
-    # 5. Split segments at segment-segment intersections. Segments and points
-    # change on every split, so the segment grid is rebuilt each pass; two
-    # intersecting segments share the crossing cell, so each is a candidate for
-    # the other.
-    changed = True
-    while changed:
-        changed = False
-        gx0, gy0, cell, gnx, gny = grid_dims()
-        sgrid = {}
-        for s in range(len(segs)):
-            for c in seg_cells(pts[segs[s].v0].x, pts[segs[s].v0].y,
-                               pts[segs[s].v1].x, pts[segs[s].v1].y,
-                               gx0, gy0, cell, gnx, gny):
-                sgrid.setdefault(c, []).append(s)
-        for i in range(len(segs)):
-            if changed:
-                break
-            ax, ay = pts[segs[i].v0].x, pts[segs[i].v0].y
-            bx, by = pts[segs[i].v1].x, pts[segs[i].v1].y
-            ax0, ax1 = min(ax, bx), max(ax, bx)
-            ay0, ay1 = min(ay, by), max(ay, by)
-            d1x, d1y = bx - ax, by - ay
-            # lowest j>i whose segment intersects i, from the cells i crosses
-            best_j = -1
-            ix_best = iy_best = 0.0
-            for c in seg_cells(ax, ay, bx, by, gx0, gy0, cell, gnx, gny):
-                for j in sgrid.get(c, ()):
-                    if j <= i:
-                        continue
-                    if best_j >= 0 and j >= best_j:
-                        continue
-                    # Skip if they share an endpoint
-                    if (segs[i].v0 in (segs[j].v0, segs[j].v1) or
-                        segs[i].v1 in (segs[j].v0, segs[j].v1)):
-                        continue
-                    # Bounding box pre-filter
-                    bx0 = min(pts[segs[j].v0].x, pts[segs[j].v1].x)
-                    bx1 = max(pts[segs[j].v0].x, pts[segs[j].v1].x)
-                    if ax1 < bx0 or ax0 > bx1:
-                        continue
-                    by0 = min(pts[segs[j].v0].y, pts[segs[j].v1].y)
-                    by1 = max(pts[segs[j].v0].y, pts[segs[j].v1].y)
-                    if ay1 < by0 or ay0 > by1:
-                        continue
-                    cx, cy = pts[segs[j].v0].x, pts[segs[j].v0].y
-                    d2x, d2y = pts[segs[j].v1].x, pts[segs[j].v1].y
-                    ddx, ddy = d2x - cx, d2y - cy
-                    denom = d1x * ddy - d1y * ddx
-                    # Parallel-rejection must be SCALE-FREE: denom scales with the
-                    # product of the segment lengths, so a fixed 1e-15 cutoff
-                    # silently skipped genuine crossings between short near-parallel
-                    # segments (and was needlessly far from underflow for long ones).
-                    dmag = abs(d1x * ddy) + abs(d1y * ddx)
-                    if dmag == 0.0 or abs(denom) < 1e-12 * dmag:
-                        continue
-                    t = ((cx - ax) * ddy - (cy - ay) * ddx) / denom
-                    u = ((cx - ax) * d1y - (cy - ay) * d1x) / denom
-                    if t <= 0 or t >= 1 or u <= 0 or u >= 1:
-                        continue
-                    best_j = j
-                    ix_best, iy_best = ax + t * d1x, ay + t * d1y
-            if best_j >= 0:
-                j = best_j
-                ix, iy = ix_best, iy_best
-                # Check if intersection is near an existing node
-                near_node = -1
-                for k in range(len(pts)):
-                    ex, ey = pts[k].x - ix, pts[k].y - iy
-                    if ex * ex + ey * ey < tol2:
-                        near_node = k
-                        break
-                if near_node < 0:
-                    near_node = len(pts)
-                    pts.append(Point(ix, iy))
-                # Split both segments
-                s_i2 = Segment(near_node, segs[i].v1, segs[i].marker)
-                segs[i] = Segment(segs[i].v0, near_node, segs[i].marker)
-                segs.append(s_i2)
-                s_j2 = Segment(near_node, segs[j].v1, segs[j].marker)
-                segs[j] = Segment(segs[j].v0, near_node, segs[j].marker)
-                segs.append(s_j2)
-                changed = True
-
-    # Compact: remove merged-away vertices and re-index
-    if merged_nodes > 0:
-        new_idx = [-1] * len(pts)
-        new_pts = []
-        for i in range(len(pts)):
-            target = remap[i] if i < nv else i
-            if target != i:
-                continue
-            new_idx[i] = len(new_pts)
-            new_pts.append(pts[i])
-        for i in range(nv):
-            if remap[i] != i:
-                new_idx[i] = new_idx[remap[i]]
-        for i in range(nv, len(pts)):
-            if new_idx[i] < 0:
-                new_idx[i] = len(new_pts)
-                new_pts.append(pts[i])
-        for s in segs:
-            s.v0 = new_idx[s.v0]
-            s.v1 = new_idx[s.v1]
-        mesh.vertices = new_pts
+        return any(v in self.triangles[i].v for i in v2t[u])
 
 
 # ============================================================
@@ -880,15 +611,6 @@ def enforce_constraints(mesh):
     if not mesh.segments:
         return 0
 
-    def build_v2t():
-        v2t = [[] for _ in range(len(mesh.vertices))]
-        for i, t in enumerate(mesh.triangles):
-            if t.v[0] < 0:
-                continue
-            for j in range(3):
-                v2t[t.v[j]].append(i)
-        return v2t
-
     def ear_clip(poly_verts):
         # Strict ear clipping (mirrors C++ earClip): clip only well-formed empty
         # ears, and reject an ear when a vertex lies ON its new diagonal (the
@@ -937,8 +659,6 @@ def enforce_constraints(mesh):
             elif o < 0:
                 result.append([p[0], p[2], p[1]])
         return result
-
-    v2t = build_v2t()
 
     # Split segments at collinear intermediate vertices
     # Sort vertex indices by x-coordinate for efficient range queries
@@ -992,7 +712,7 @@ def enforce_constraints(mesh):
 
     # Direct adjacency check: flip-based
     mesh.rebuild_adjacency()
-    v2t = build_v2t()
+    v2t = mesh.vertex_triangles()
     # Constrained-segment edges: a flip must never destroy one of these to
     # enforce another, or two crossing segments oscillate A<->B forever.
     seg_set = set()
@@ -1064,7 +784,7 @@ def enforce_constraints(mesh):
                             if mesh.triangles[n_bp].neighbors[k] == ti:
                                 mesh.triangles[n_bp].neighbors[k] = nb
                                 break
-                    v2t = build_v2t()
+                    v2t = mesh.vertex_triangles()
                     any_fixed = True
                     found = True
                     break
@@ -1268,11 +988,11 @@ def enforce_constraints(mesh):
                                     if edge_key(e0, e1) == key:
                                         ot.neighbors[k] = s
                                         break
-                v2t = build_v2t()
+                v2t = mesh.vertex_triangles()
 
     # Count and return remaining missing segments
     miss = 0
-    v2t = build_v2t()
+    v2t = mesh.vertex_triangles()
     for s in mesh.segments:
         if not mesh.has_edge(s.v0, s.v1, v2t):
             miss += 1
@@ -1640,7 +1360,7 @@ def insert_point_lawson(mesh, np, hint_tri, constrained_edges, affected, min_dis
 def tri_metric(mesh, ti, max_area, cos_min_ang):
     t = mesh.triangles[ti]
     if t.v[0] < 0:
-        return (0, False, False, 0, 0, 0)
+        return None
     a = mesh.vertices[t.v[0]]
     b = mesh.vertices[t.v[1]]
     c = mesh.vertices[t.v[2]]
@@ -1660,29 +1380,15 @@ def tri_metric(mesh, ti, max_area, cos_min_ang):
     # Minimum angle < threshold iff maximum cosine > cosMinAng.
     # cos(angle_opposite_la) = (lb²+lc²-la²) / (2·sqrt(lb²·lc²))
     # Compare squared: (lb²+lc²-la²)² > cos²Threshold · 4·lb²·lc²
-    ang_viol = False
-    max_cos_ratio = 0.0
     cos2t = cos_min_ang * cos_min_ang
     for num, prod in ((lb2 + lc2 - la2, lb2 * lc2),
                       (la2 + lc2 - lb2, la2 * lc2),
                       (la2 + lb2 - lc2, la2 * lb2)):
-        if num > 0:
-            denom = cos2t * 4.0 * prod
-            if denom > 0:
-                ratio = num * num / denom
-                if ratio > 1.0:
-                    ang_viol = True
-                    if ratio > max_cos_ratio:
-                        max_cos_ratio = ratio
-
-    if not area_viol and not ang_viol:
-        return (0, False, False, la2, lb2, lc2)
-    metric = 0
+        if num > 0 and prod > 0 and num * num / (cos2t * 4.0 * prod) > 1.0:
+            return True, area_viol, la2, lb2, lc2
     if area_viol:
-        metric = area / max_area
-    if ang_viol:
-        metric = max(metric, max_cos_ratio)
-    return (metric, ang_viol, area_viol, la2, lb2, lc2)
+        return False, True, la2, lb2, lc2
+    return None
 
 
 def refine_quality(mesh, max_area, n_input_verts):
@@ -1694,15 +1400,6 @@ def refine_quality(mesh, max_area, n_input_verts):
     nv = len(mesh.vertices)
     nt = len(mesh.triangles)
 
-    # Build vertex-to-triangle adjacency
-    v2t = [[] for _ in range(nv)]
-    for i in range(nt):
-        t = mesh.triangles[i]
-        if t.v[0] < 0:
-            continue
-        for j in range(3):
-            v2t[t.v[j]].append(i)
-
     # Bounding box diagonal — used to cap degenerate circumradii
     gxmin = min(v.x for v in mesh.vertices)
     gxmax = max(v.x for v in mesh.vertices)
@@ -1710,47 +1407,29 @@ def refine_quality(mesh, max_area, n_input_verts):
     gymax = max(v.y for v in mesh.vertices)
     bb_diag = math.sqrt((gxmax-gxmin)*(gxmax-gxmin) + (gymax-gymin)*(gymax-gymin))
 
-    # Compute LFS at each vertex as min circumradius of incident CDT triangles
-    lfs = [1e30] * nv
-    for i in range(nt):
-        t = mesh.triangles[i]
+    # Collect incident circumradii once for both local feature size and background scale.
+    radii = [[] for _ in mesh.vertices]
+    for t in mesh.triangles:
         if t.v[0] < 0:
             continue
-        p0, p1, p2 = mesh.vertices[t.v[0]], mesh.vertices[t.v[1]], mesh.vertices[t.v[2]]
+        p0, p1, p2 = (mesh.vertices[i] for i in t.v)
         area = tri_area(p0, p1, p2)
+        if area <= 0:
+            continue
         e0 = math.sqrt((p1.x-p2.x)*(p1.x-p2.x)+(p1.y-p2.y)*(p1.y-p2.y))
         e1 = math.sqrt((p0.x-p2.x)*(p0.x-p2.x)+(p0.y-p2.y)*(p0.y-p2.y))
         e2 = math.sqrt((p0.x-p1.x)*(p0.x-p1.x)+(p0.y-p1.y)*(p0.y-p1.y))
-        R = e0 * e1 * e2 / (4.0 * area) if area > 0 else 0
-        if R > 0:
-            R = min(R, bb_diag)
-            for j in range(3):
-                lfs[t.v[j]] = min(lfs[t.v[j]], R)
+        radius = min(e0 * e1 * e2 / (4.0 * area), bb_diag)
+        if radius > 0:
+            for vertex in t.v:
+                radii[vertex].append(radius)
 
-    # Compute background mesh size H at each vertex from area constraints
-    # and median circumradius of incident CDT triangles
-    bg_size = [1e30] * nv
-    for vi in range(nv):
-        bg_size[vi] = math.sqrt(4.0 * max_area / math.sqrt(3.0))
-
-        # Median circumradius of incident CDT triangles
-        inc_r = []
-        for ti in v2t[vi]:
-            t = mesh.triangles[ti]
-            if t.v[0] < 0:
-                continue
-            p0, p1, p2 = mesh.vertices[t.v[0]], mesh.vertices[t.v[1]], mesh.vertices[t.v[2]]
-            a2 = tri_area(p0, p1, p2)
-            ee0 = math.sqrt((p1.x-p2.x)*(p1.x-p2.x)+(p1.y-p2.y)*(p1.y-p2.y))
-            ee1 = math.sqrt((p0.x-p2.x)*(p0.x-p2.x)+(p0.y-p2.y)*(p0.y-p2.y))
-            ee2 = math.sqrt((p0.x-p1.x)*(p0.x-p1.x)+(p0.y-p1.y)*(p0.y-p1.y))
-            R2 = ee0 * ee1 * ee2 / (4.0 * a2) if a2 > 0 else 0
-            if R2 > 0:
-                inc_r.append(min(R2, bb_diag))
-        if inc_r:
-            inc_r.sort()
-            med_r = inc_r[len(inc_r) // 2]
-            bg_size[vi] = min(bg_size[vi], med_r)
+    target = math.sqrt(4.0 * max_area / math.sqrt(3.0))
+    bg_size = [target] * nv
+    for vi, incident in enumerate(radii):
+        if incident:
+            incident.sort()
+            bg_size[vi] = min(target, incident[len(incident) // 2])
 
     # Pass 1: background mesh estimate from CDT triangles
     alpha = math.sqrt(3.0) / 4.0
@@ -1783,7 +1462,7 @@ def refine_quality(mesh, max_area, n_input_verts):
     # Pass 2: refinement seed contributions (circle-of-influence model)
     est_seeds = 0.0
     for vi in range(nv):
-        h = lfs[vi]
+        h = radii[vi][0] if radii[vi] else 1e30
         H = bg_size[vi]
         if h >= 1e29 or h >= H * 0.5:
             continue
@@ -2098,14 +1777,17 @@ def refine_quality(mesh, max_area, n_input_verts):
     REQUEUE_CAP = 4     # capped badIdx re-queue after an encroachment split
     GUARD_FACTOR = 0.5  # too-close-insertion guard: reject radius factor
 
-    def prio_key(mr):
-        return min(mr[3], mr[4], mr[5])  # shortest squared edge
-
     pq = []
+
+    def queue_triangle(index, retry=0):
+        if 0 <= index < len(mesh.triangles):
+            metric = tri_metric(mesh, index, max_area, cos_min_ang)
+            if metric is not None:
+                shortest = min(metric[2:])
+                heappush(pq, (shortest, index, mesh.triangles[index].generation, retry))
+
     for i in range(len(mesh.triangles)):
-        mr = tri_metric(mesh, i, max_area, cos_min_ang)
-        if mr[0] > 0:
-            heappush(pq, (prio_key(mr), i, mesh.triangles[i].generation, 0))
+        queue_triangle(i)
 
     # Precompute off-center constant (loop-invariant)
     offconst = 0.475 * math.sqrt((1.0 + cos_min_ang) / (1.0 - cos_min_ang))
@@ -2125,9 +1807,9 @@ def refine_quality(mesh, max_area, n_input_verts):
         if bt.generation != gen:
             continue
         tmr = tri_metric(mesh, bad_idx, max_area, cos_min_ang)
-        if tmr[0] <= 0:
+        if tmr is None:
             continue
-        _, ang_viol, area_viol, tmr_la2, tmr_lb2, tmr_lc2 = tmr
+        ang_viol, area_viol, tmr_la2, tmr_lb2, tmr_lc2 = tmr
 
         a = mesh.vertices[bt.v[0]]
         b = mesh.vertices[bt.v[1]]
@@ -2227,29 +1909,13 @@ def refine_quality(mesh, max_area, n_input_verts):
                 # it unchanged but may have removed the segment its circumcenter
                 # encroached, making it fixable — so re-queue it too with an
                 # incremented retry.  The cap stops the apex cascade.
-                if (bad_idx not in seg_aff and retry + 1 < REQUEUE_CAP and
-                        bad_idx < len(mesh.triangles) and
-                        mesh.triangles[bad_idx].v[0] >= 0):
-                    mrb = tri_metric(mesh, bad_idx, max_area,
-                                     cos_min_ang)
-                    if mrb[0] > 0:
-                        heappush(pq, (prio_key(mrb), bad_idx,
-                                      mesh.triangles[bad_idx].generation, retry + 1))
-                for ti2 in seg_aff:
-                    if 0 <= ti2 < len(mesh.triangles) and mesh.triangles[ti2].v[0] >= 0:
-                        mr2 = tri_metric(mesh, ti2, max_area,
-                                         cos_min_ang)
-                        if mr2[0] > 0:
-                            heappush(pq, (prio_key(mr2), ti2,
-                                          mesh.triangles[ti2].generation, 0))
-                        for k in range(3):
-                            nb = mesh.triangles[ti2].neighbors[k]
-                            if nb >= 0:
-                                mr2 = tri_metric(mesh, nb, max_area,
-                                                 cos_min_ang)
-                                if mr2[0] > 0:
-                                    heappush(pq, (prio_key(mr2), nb,
-                                                  mesh.triangles[nb].generation, 0))
+                if bad_idx not in seg_aff and retry + 1 < REQUEUE_CAP:
+                    queue_triangle(bad_idx, retry + 1)
+                for index in seg_aff:
+                    if 0 <= index < len(mesh.triangles) and mesh.triangles[index].v[0] >= 0:
+                        queue_triangle(index)
+                        for neighbor in mesh.triangles[index].neighbors:
+                            queue_triangle(neighbor)
             continue
 
         # Insert, with the too-close guard: reject an off-center/circumcenter
@@ -2275,17 +1941,14 @@ def refine_quality(mesh, max_area, n_input_verts):
         # triangle's metric depends only on its own 3 vertices, so unmodified
         # neighbors cannot have changed status — no neighbor sweep needed.
         for ti in sorted(set(affected)):
-            if 0 <= ti < len(mesh.triangles):
-                mr = tri_metric(mesh, ti, max_area, cos_min_ang)
-                if mr[0] > 0:
-                    heappush(pq, (prio_key(mr), ti, mesh.triangles[ti].generation, 0))
+            queue_triangle(ti)
 
     if pq:
         raise ValueError("Cutout mesh refinement limit exceeded")
 
 
 def build_mesh(points, segments, holes, max_area, *, max_vertices=50000):
-    """Build a constrained mesh in memory, preserving segment markers."""
+    """Mesh normalized, non-crossing constraints, preserving segment markers."""
     global EPS
     if len(points) < 3 or len(points) > max_vertices:
         raise ValueError("Cutout mesh input exceeds vertex limits")
@@ -2301,28 +1964,22 @@ def build_mesh(points, segments, holes, max_area, *, max_vertices=50000):
     mesh.max_vertices = max_vertices
     mesh.vertices = [Point(x-shift_x, y-shift_y) for x, y in points]
     mesh.segments = [Segment(a, b, marker) for a, b, marker in segments]
-    mesh.holes = [Hole(x-shift_x, y-shift_y) for x, y in holes]
+    mesh.holes = [Point(x-shift_x, y-shift_y) for x, y in holes]
     with localcontext() as context:
         context.prec = 80
         previous_epsilon = EPS
         try:
-            clean_pslg(mesh)
             for attempt in range(11):
                 if len(mesh.vertices) > max_vertices:
                     raise ValueError("Cutout mesh vertex limit exceeded")
                 mesh.triangles.clear()
                 build_delaunay(mesh)
-                mesh.rebuild_adjacency()
                 missing = enforce_constraints(mesh)
                 if not missing:
                     break
                 if attempt == 10:
                     raise ValueError("Cutout mesh could not enforce its constraints")
-                users = [[] for _ in mesh.vertices]
-                for i, triangle in enumerate(mesh.triangles):
-                    if triangle.v[0] >= 0:
-                        for v in triangle.v:
-                            users[v].append(i)
+                users = mesh.vertex_triangles()
                 for i in range(len(mesh.segments)-1, -1, -1):
                     segment = mesh.segments[i]
                     if mesh.has_edge(segment.v0, segment.v1, users):

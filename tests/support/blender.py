@@ -1,4 +1,3 @@
-from tests.support.paths import PROJECT_ROOT
 import importlib
 import builtins
 import sys
@@ -7,7 +6,6 @@ import tempfile
 from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
-SOURCE_ROOT = PROJECT_ROOT / "src"
 
 
 def mock_bpy_imports(fake_bpy):
@@ -128,7 +126,6 @@ class BlenderTestCase(unittest.TestCase):
         cls.bpy_import_patch = mock_bpy_imports(fake_bpy)
         cls.bpy_import_patch.start()
         cls.addClassCleanup(cls.bpy_import_patch.stop)
-        sys.path.insert(0, str(SOURCE_ROOT))
         cls.paths_before_import = tuple(sys.path)
         cls.anyimage = importlib.import_module("anyimage")
         cls.lite_addon = importlib.import_module("anyimage.__init_lite__")
@@ -137,8 +134,6 @@ class BlenderTestCase(unittest.TestCase):
         cls.runtime = importlib.import_module("anyimage.runtime")
         cls.ai_setup = importlib.import_module("anyimage.operators.ai_setup")
         cls.ai = importlib.import_module("anyimage.common.ai")
-        cls.image_data = importlib.import_module("anyimage.common.image")
-        cls.image_input = importlib.import_module("anyimage.common.image_input")
         cls.depth_plane = importlib.import_module("anyimage.operators.depth_plane")
         cls.cutout_object = importlib.import_module("anyimage.operators.cutout_tool.object")
         cls.cutout_main = importlib.import_module(
@@ -156,10 +151,7 @@ class BlenderTestCase(unittest.TestCase):
         cls.image_frame = importlib.import_module(
             "anyimage.operators.frame_tool.operators"
         )
-        cls.rectify = importlib.import_module(
-            "anyimage.operators.rectify_tool.operators"
-        )
-        cls.rectify_geometry = importlib.import_module("anyimage.operators.rectify_tool.geometry")
+        cls.rectify = importlib.import_module("anyimage.operators.rectify_tool")
         cls.cutout_operators = importlib.import_module("anyimage.operators.cutout_tool.operators")
         cls.convert_to_plane = importlib.import_module("anyimage.operators.convert_to_plane")
         cls.cutout_geometry = importlib.import_module(
@@ -171,7 +163,6 @@ class BlenderTestCase(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        sys.path.remove(str(SOURCE_ROOT))
         cls.remove_modules()
 
         sys.modules.update(cls.previous_addon_modules)

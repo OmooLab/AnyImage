@@ -16,7 +16,7 @@ def test_business_pixels_ignore_premul_read_interpretation():
     original = bpy.data.images.new("Premul read source", width=1, height=1, alpha=True)
     original.alpha_mode = "PREMUL"
     expected = np.array([0.4, 0.25, 0.1, 0.5], dtype=np.float32)
-    result = images.create_image_edit_result(original, expected, (1, 1))
+    result = images.create_image_edit_result(original, expected.reshape(1, 1, 4))
     try:
         result.pack()
         result.reload()
@@ -34,7 +34,7 @@ def test_business_pixels_ignore_premul_read_interpretation():
 def test_business_read_preserves_shared_packed_source(dirty):
     original = bpy.data.images.new("Read integrity", width=1, height=1, alpha=True)
     original.alpha_mode = "PREMUL"
-    result = images.create_image_edit_result(original, np.array([0.2, 0.4, 0.8, 0.25], dtype=np.float32), (1, 1))
+    result = images.create_image_edit_result(original, np.array([[[0.2, 0.4, 0.8, 0.25]]], dtype=np.float32))
     owner = bpy.data.objects.new("Read owner", None)
     owner.empty_display_type = "IMAGE"
     owner.data = result
@@ -161,7 +161,7 @@ def test_mask_pack_reopen_extend_and_repeat_frame_preserve_hidden_color(tmp_path
     source = bpy.data.images.new("Roundtrip source", width=2, height=2, alpha=True)
     rgba = np.tile(np.array([0.2, 0.4, 0.8, 1], dtype=np.float32), (2, 2, 1))
     full = SelectionMask(np.ones((2, 2)), (0, 0, 2, 2))
-    result = images.create_image_edit_result(source, apply_alpha_mask(rgba.copy(), full, "SUBTRACT"), (2, 2))
+    result = images.create_image_edit_result(source, apply_alpha_mask(rgba.copy(), full, "SUBTRACT"))
     result.pack()
     result.use_fake_user = True
     name = result.name
@@ -174,16 +174,16 @@ def test_mask_pack_reopen_extend_and_repeat_frame_preserve_hidden_color(tmp_path
         restored = images.image_rgba(result)
         np.testing.assert_allclose(restored[..., :3], rgba[..., :3], atol=1 / 255)
         np.testing.assert_array_equal(restored[..., 3], 0)
-        added = images.create_image_edit_result(result, apply_alpha_mask(restored, full, "EXTEND"), (2, 2))
+        added = images.create_image_edit_result(result, apply_alpha_mask(restored, full, "EXTEND"))
         bpy.data.images.remove(result)
         result = added
         for _ in range(2):
             source = frame_source_projection(np.eye(4), np.eye(4), np.eye(4), (-1, 1, -1, 1), (2, 2), perspective=False)
             rgba_read = images.image_rgba(result)
-            source.update(rgba=rgba_read, pixels=projective_image.premultiplied_rgba(images.image_pixels(result), (2, 2)),
-                          image_size=(2, 2), active=True, name=result.name)
+            source.update(rgba=rgba_read, pixels=projective_image.premultiplied_rgba(rgba_read),
+                          active=True, name=result.name)
             pixels = composite_frame_pixels((source,), ((0, 2), (2, 2), (2, 0), (0, 0)), (2, 2))
-            next_result = images.create_image_edit_result(result, pixels, (2, 2))
+            next_result = images.create_image_edit_result(result, pixels)
             bpy.data.images.remove(result)
             result = next_result
             result.pack()

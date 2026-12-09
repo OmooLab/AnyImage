@@ -24,8 +24,12 @@ import torch.nn.functional as F
 from moge.model.v3 import MoGeModel
 from moge.utils.geometry_torch import normalized_view_plane_uv
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src" / "anyimage"))
-from server.models.onnx_moge3 import build_sparse_inputs
+# The isolated exporter needs NumPy geometry only, without Blender or BlendJob.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src/anyimage/server/models"))
+try:
+    from moge_geometry import build_sparse_inputs
+finally:
+    sys.path.pop(0)
 
 
 class Moge3Backbone(torch.nn.Module):

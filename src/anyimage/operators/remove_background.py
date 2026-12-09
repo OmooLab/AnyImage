@@ -7,15 +7,14 @@ import bpy
 import numpy as np
 from PIL import Image
 
-from ..ai_preferences import configured_background_model
-from ..common.ai import execute_edit, invoke_edit, load_result_frames, model_job_parameters, push_edit_undo
-from ..common.color_image import save_float_png
-from ..common.hdr_image import is_hdr_source, save_hdr_image, source_encoded_rgba
-from ..common.image import ImageFormat, byte_pixels, create_image_edit_result, image_rgba, load_image_edit_result
+from ..preferences import addon_preferences
+from ..ai_preferences import configured_model
+from ..common.ai import ImageEditJob, load_float_edit_result, load_result_frames, model_job_parameters
+from ..common.hdr_image import is_hdr_source, source_encoded_rgba
+from ..common.image import ImageFormat, byte_pixels, create_image_edit_result, image_rgba
 from ..common.image_input import prepare_edit_inputs, build_hdr_recognition_rgba, prepare_ai_input
-from ..common.animation import animation_source, commit_sequence, frame_path, result_playback, sequence_path, sequence_frame, sequence_output
-from ..common.image_target import ImageEditTarget, editable_ai_image
-from ..runtime import JobOperator
+from ..common.animation import animation_source, frame_path, sequence_frame
+from ..common.image_target import ImageEditTarget, editable_ai_image, push_edit_undo
 
 
 def masked_rgba(source, alpha, fmt):
@@ -54,7 +53,7 @@ class BackgroundInput:
     hdr: bool = False
 
     @classmethod
-    def prepare(cls, image, rgba, *, path=None):
+    def prepare(cls, image, rgba, *, path):
         source = rgba
         if image.is_float:
             if image.source not in {"FILE", "GENERATED"}:
@@ -69,36 +68,27 @@ class BackgroundInput:
         alpha = load_result_frames(alpha_path, 1)[0]
         fmt = self.image_format
         rgba = masked_rgba(self.rgba, alpha, fmt)
-        if not fmt.is_float:
-            result = create_image_edit_result(image, rgba[::-1].ravel(), rgba.shape[1::-1])
-            return target.commit(result, prepare_undo=prepare_undo, show_alpha=True)
-        if self.hdr:
-            path = self.path.with_name("color.exr")
-            save_hdr_image(rgba, path)
+        if fmt.is_float:
+            path = self.path.with_name("color.exr" if self.hdr else "color.png")
+            result = load_float_edit_result(image, rgba, path)
         else:
-            path = self.path.with_name("color.png")
-            save_float_png(rgba, path)
-        result = load_image_edit_result(path, image)
+            result = create_image_edit_result(image, rgba)
         return target.commit(result, prepare_undo=prepare_undo, show_alpha=True)
 
 
-class RemoveImageBackground(JobOperator, bpy.types.Operator):
+class RemoveImageBackground(ImageEditJob, bpy.types.Operator):
     bl_idname = "anyimage.remove_image_background"
     bl_label = "Remove Background"
     bl_description = "Remove the image background with the selected AI model"
     bl_options = {"REGISTER"}
     job_type = "remove_background"
     starting_message = "Starting image background removal"
-    _source = None
-    _temporary = None
 
     _background_input = None
 
     def cleanup(self):
         self._background_input = None
-        if self._temporary:
-            self._temporary.cleanup()
-        self._temporary = self._image_target = self._source = None
+        ImageEditJob.cleanup(self)
 
     @classmethod
     def poll(cls, context):
@@ -106,14 +96,8 @@ class RemoveImageBackground(JobOperator, bpy.types.Operator):
 
         return editable_ai_image(context) is not None and runtime.can_submit()
 
-    def invoke(self, context, _event):
-        return invoke_edit(self, context)
-
-    def execute(self, context):
-        return execute_edit(self, context)
-
     def request(self, context):
-        parameters = model_job_parameters(configured_background_model(context))
+        parameters = model_job_parameters(configured_model("background_model", addon_preferences(context)))
         self._image_target = ImageEditTarget.bind(context)
         image = self._image_target.image
         if image.source == "SEQUENCE":
@@ -125,45 +109,24 @@ class RemoveImageBackground(JobOperator, bpy.types.Operator):
             yield from self.prepare_frames(parameters["inputs"])
         return parameters
 
-    def prepare_frames(self, inputs):
-        label = bpy.app.translations.pgettext_iface("Preparing frames")
-        for index, path in enumerate(inputs):
+    def prepare_frame(self, image):
+        source = background_source(image, image_rgba(image))
+        return byte_pixels(build_hdr_recognition_rgba(source, image.alpha_mode))
+
+    def result_frame(self, index, mask):
+        fmt = self._source["format"]
+        if fmt.is_float:
             with sequence_frame(self._source, index) as image:
-                source = background_source(image, image_rgba(image))
-                preview = build_hdr_recognition_rgba(source, image.alpha_mode)
-                np.save(path, byte_pixels(preview), allow_pickle=False)
-            yield (index + 1) / len(inputs), f"{label} {index + 1}/{len(inputs)}"
+                rgba = background_source(image, image_rgba(image))
+        else:
+            with Image.open(frame_path(self._source, index)) as image:
+                rgba = np.asarray(image.convert("RGBA"))
+        return masked_rgba(rgba, mask, fmt)
 
     def response(self, _context, result):
         if self._source:
-            yield from self.save_frames(result)
+            yield from self.save_frames(result.file("alpha"), "removebg", show_alpha=True)
         else:
             self._background_input.apply(self._image_target, result.file("alpha"), prepare_undo=True)
         push_edit_undo(self.bl_label)
         return "Image background is removed"
-
-    def save_frames(self, result):
-        target, source = self._image_target, self._source
-        count = source["count"]
-        label = bpy.app.translations.pgettext_iface("Saving frames")
-        masks = load_result_frames(result.file("alpha"), count)
-        target.validate_binding()
-        result_playback(target.owner, source)
-        linear = source["format"].is_float
-        extension = "exr" if linear else "png"
-        with sequence_output(source, "removebg", extension=extension) as directory:
-            for index, mask in enumerate(masks):
-                path = sequence_path(directory, source, index, extension)
-                if linear:
-                    with sequence_frame(source, index) as reader:
-                        rgba = background_source(reader, image_rgba(reader))
-                        pixels = masked_rgba(rgba, mask, source["format"])
-                    save_hdr_image(pixels, path)
-                else:
-                    with Image.open(frame_path(source, index)) as original:
-                        rgba = np.asarray(original.convert("RGBA"))
-                    pixels = masked_rgba(rgba, mask, source["format"])
-                    Image.fromarray(pixels).save(path, compress_level=1)
-                yield (index + 1) / count, f"{label} {index + 1}/{count}"
-            timing = result_playback(target.owner, source)
-            commit_sequence(target, sequence_path(directory, source, 0, extension), timing, show_alpha=True)

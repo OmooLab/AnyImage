@@ -19,6 +19,18 @@ from .preview import CutoutGridPreview, screen_to_grid_matrix
 _HIDDEN = {"HIDDEN", "SKIP_SAVE"}
 
 
+def read_cutout_selection(operator, shapes):
+    """Read one frame and apply the selection path and opacity threshold."""
+    source = require_image_empty(operator.source_object_name)
+    if operator.shape not in shapes:
+        raise ValueError(f"Unsupported Cutout shape: {operator.shape}")
+    with current_frame(source) as frame:
+        rgba = image_rgba(frame)
+    path = SelectionPath.from_json(operator.selection_path_json)
+    selection = cutout_selection_mask(rgba, path, alpha_threshold=operator.alpha_threshold)
+    return source, rgba, selection
+
+
 class CreateCutoutShape(bpy.types.Operator):
     bl_idname = "anyimage.create_cutout_shape"
     bl_label = "Cutout Selection to Shape"
@@ -34,14 +46,7 @@ class CreateCutoutShape(bpy.types.Operator):
 
     def execute(self, context):
         try:
-            source = require_image_empty(self.source_object_name)
-            if self.shape not in {"FLAT", "SOLID"}:
-                raise ValueError(f"Unsupported Cutout shape: {self.shape}")
-            with current_frame(source) as frame:
-                rgba = image_rgba(frame)
-            selection = cutout_selection_mask(
-                rgba, SelectionPath.from_json(self.selection_path_json), alpha_threshold=self.alpha_threshold,
-            )
+            source, rgba, selection = read_cutout_selection(self, {"FLAT", "SOLID"})
             context.view_layer.objects.active = source
             source.select_set(True)
             create_cutout_shape(
@@ -111,12 +116,9 @@ class SelectCutoutSelection(ImageGesture, bpy.types.Operator):
     finish_label = "Choose Shape"
     active_tool_id = "anyimage.cutout_lasso"
     gesture: cutout_gesture_property()
-
-
+    confirm_on_release = True
     show_shape_menu = staticmethod(open_shape_pie)
 
-    _pie_event = None
-    _polyline_confirm_type = None
     _grid_preview = None
 
     def _draw_selection_fill(self, color):
@@ -142,34 +144,6 @@ class SelectCutoutSelection(ImageGesture, bpy.types.Operator):
     def _read_gesture_settings(self, context):
         self.gesture = context.scene.anyimage_settings.cutout_gesture
 
-    def invoke(self, context, event):
-        self._polyline_confirm_type = None
-        self._pie_event = event
-        return super().invoke(context, event)
-
-    def modal(self, context, event):
-        self._pie_event = event
-        return ImageGesture.modal(self, context, event)
-
-    def _confirm_polyline(self, context):
-        if len(self._path) >= 3:
-            self._polyline_confirm_type = self._pie_event.type
-        return {"RUNNING_MODAL"}
-
-    def _modal_polyline(self, context, event):
-        if self._polyline_confirm_type is not None:
-            if event.type == self._polyline_confirm_type and event.value == "RELEASE":
-                self._polyline_confirm_type = None
-                return ImageGesture._confirm_polyline(self, context)
-            return {"RUNNING_MODAL"}
-        return ImageGesture._modal_polyline(self, context, event)
-
-    def _submit_selection_path(self, context, source_object, selection_path):
-        self.show_shape_menu(
-            context,
-            self._pie_event,
-            source_object,
-            selection_path,
-            gesture=self.gesture,
-        )
+    def _submit_selection_path(self, context, event, source_object, selection_path):
+        self.show_shape_menu(context, event, source_object, selection_path, gesture=self.gesture)
         return {"FINISHED"}

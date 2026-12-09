@@ -6,7 +6,7 @@
 
 `geometry.py` 单独求值需要应用的修改器。单区网格沿用原 UV，多区网格按正反面和对称区域排列 UV，翻转对应的贴图区块。
 
-`materials.py` 定位材质使用的颜色和法线纹理。`materialization.py` 按 UV 布局拼接颜色贴图，保留源图的 RGBA、颜色空间和 Alpha 模式。单区直接复用颜色图。
+`materials.py` 定位材质使用的颜色和法线纹理。该模块按 UV 布局拼接颜色贴图，保留源图的 RGBA、颜色空间和 Alpha 模式。单区直接复用颜色图。
 
 对象空间法线和需要重新排布 UV 的法线贴图通过临时 Cycles 材质烘焙到目标切线空间。每个区块使用原法线图的分辨率。临时材质使用 `Normal Scale = 1`、`Bump Scale = 0`，烘焙期间暂时隐藏网格上的 `o_normal_reduction`。单区切线空间法线直接复用。
 

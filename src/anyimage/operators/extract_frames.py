@@ -2,35 +2,33 @@ import bpy
 
 from ..common.animation import (
     animation_needs_save, animation_source, commit_sequence, movie_frames,
-    result_playback, sequence_output, sequence_path,
+    publish_sequence, result_playback, sequence_output,
 )
 from ..common.frame_progress import FrameProgress
 from ..common.image import byte_pixels, is_image_empty, owner_image
 from ..common.image_target import ImageEditTarget, image_edit_owner
 
 
-def extract_frames(context, target, source, after_extract="NONE"):
+def extract_frames(target, source, after_extract="NONE"):
     from PIL import Image
 
-    project = bpy.data.filepath
-    with sequence_output(source, extension="png") as directory:
+    with sequence_output(source, extension="png") as (directory, paths):
         for index, rgba in enumerate(movie_frames(source)):
-            path = sequence_path(directory, source, index, "png")
-            Image.fromarray(byte_pixels(rgba)).save(path, compress_level=1)
+            Image.fromarray(byte_pixels(rgba)).save(paths[index], compress_level=1)
             yield
-        if bpy.data.filepath != project:
-            raise RuntimeError("The source media or playback settings changed")
-        if (image_edit_owner(context) != target.owner
-                or (target.object_owner and context.object != target.object_owner)):
-            raise RuntimeError("The source image target is no longer available or has changed")
         target.validate_binding()
         timing = result_playback(target.owner, source)
-        commit_sequence(target, sequence_path(directory, source, 0, "png"), timing)
+        with publish_sequence(directory, paths) as first:
+            commit_sequence(target, first, timing)
 
-    if after_extract == "remove_background":
-        bpy.ops.anyimage.remove_image_background()
-    elif after_extract == "upscale_image":
-        bpy.ops.anyimage.upscale_image()
+    if after_extract == "NONE":
+        return
+    # The nested operator must bind the original owner, even in a different editor.
+    with bpy.context.temp_override(anyimage_edit_owner=target.owner, anyimage_edit_object=target.object_owner):
+        if after_extract == "remove_background":
+            bpy.ops.anyimage.remove_image_background()
+        elif after_extract == "upscale_image":
+            bpy.ops.anyimage.upscale_image()
 
 
 class ExtractFrames(bpy.types.Operator):
@@ -60,7 +58,7 @@ class ExtractFrames(bpy.types.Operator):
             if animation_needs_save(self, target.image):
                 return {"CANCELLED"}
             source = animation_source(target.image, target.owner)
-            frames = extract_frames(context, target, source, self.after_extract)
+            frames = extract_frames(target, source, self.after_extract)
             return FrameProgress(frames, source["count"], "Extracting Frames").start(self, context)
         except (ValueError, RuntimeError, OSError) as error:
             self.report({"ERROR"}, str(error))

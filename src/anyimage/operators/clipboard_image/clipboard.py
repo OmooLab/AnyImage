@@ -1,12 +1,12 @@
 import ctypes
 import json
-import os
 import shutil
 import struct
 import subprocess
 import sys
 import tempfile
 from ctypes import wintypes
+from os import SEEK_END
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -41,56 +41,33 @@ def dib_to_bmp(dib_data):
 
     header_size = struct.unpack_from("<I", dib_data)[0]
     if header_size == 12:
-        pixel_offset = _core_dib_pixel_offset(dib_data)
+        bit_count = struct.unpack_from("<H", dib_data, 10)[0]
+        colors = 1 << bit_count if bit_count <= 8 else 0
+        pixel_offset = 12 + colors * 3
+        if pixel_offset > len(dib_data):
+            raise ClipboardImageError("Clipboard DIB pixel offset is out of range")
     elif header_size >= 40:
         pixel_offset = _info_dib_pixel_offset(dib_data, header_size)
     else:
-        raise ClipboardImageError(
-            f"Unsupported clipboard DIB header size: {header_size}"
-        )
+        raise ClipboardImageError(f"Unsupported clipboard DIB header size: {header_size}")
 
-    # Windows 剪贴板保存的是无 BITMAPFILEHEADER 的 DIB，Blender 需要完整 BMP。
-    file_size = 14 + len(dib_data)
-    file_header = struct.pack(
-        "<2sIHHI",
-        b"BM",
-        file_size,
-        0,
-        0,
-        14 + pixel_offset,
-    )
-    return file_header + dib_data
-
-
-def _core_dib_pixel_offset(dib_data):
-    if len(dib_data) < 12:
-        raise ClipboardImageError("Clipboard DIB core header is incomplete")
-
-    bit_count = struct.unpack_from("<H", dib_data, 10)[0]
-    color_count = 1 << bit_count if bit_count <= 8 else 0
-    pixel_offset = 12 + color_count * 3
-    _validate_pixel_offset(dib_data, pixel_offset)
-    return pixel_offset
+    # Blender requires a 14-byte BMP file header before the clipboard DIB.
+    return struct.pack("<2sIHHI", b"BM", 14 + len(dib_data), 0, 0, 14 + pixel_offset) + dib_data
 
 
 def _info_dib_pixel_offset(dib_data, header_size):
-    if len(dib_data) < header_size or len(dib_data) < 40:
+    if len(dib_data) < header_size:
         raise ClipboardImageError("Clipboard DIB info header is incomplete")
 
-    bit_count = struct.unpack_from("<H", dib_data, 14)[0]
-    compression = struct.unpack_from("<I", dib_data, 16)[0]
-    colors_used = struct.unpack_from("<I", dib_data, 32)[0]
-
-    color_count = colors_used
-    if color_count == 0 and bit_count <= 8:
+    width, height = struct.unpack_from("<ii", dib_data, 4)
+    bit_count, compression = struct.unpack_from("<HI", dib_data, 14)
+    color_count = struct.unpack_from("<I", dib_data, 32)[0]
+    if not color_count and bit_count <= 8:
         color_count = 1 << bit_count
 
     pixel_size = 0
     if compression in (BI_RGB, BI_BITFIELDS, BI_ALPHABITFIELDS):
-        width, height = struct.unpack_from("<ii", dib_data, 4)
-        valid_bit_counts = (
-            (1, 4, 8, 16, 24, 32) if compression == BI_RGB else (16, 32)
-        )
+        valid_bit_counts = (1, 4, 8, 16, 24, 32) if compression == BI_RGB else (16, 32)
         if width <= 0 or height == 0 or bit_count not in valid_bit_counts:
             raise ClipboardImageError(
                 "Clipboard DIB dimensions or bit depth are invalid"
@@ -105,8 +82,7 @@ def _info_dib_pixel_offset(dib_data, header_size):
     pixel_end = len(dib_data)
     profile_before_pixels = False
     if header_size >= 124:
-        profile_offset = struct.unpack_from("<I", dib_data, 112)[0]
-        profile_size = struct.unpack_from("<I", dib_data, 116)[0]
+        profile_offset, profile_size = struct.unpack_from("<II", dib_data, 112)
         if profile_offset and profile_size:
             profile_end = profile_offset + profile_size
             if profile_offset < pixel_offset or profile_end > len(dib_data):
@@ -128,15 +104,11 @@ def _info_dib_pixel_offset(dib_data, header_size):
     ):
         pixel_offset += mask_size
 
-    _validate_pixel_offset(dib_data, pixel_offset)
+    if pixel_offset > len(dib_data):
+        raise ClipboardImageError("Clipboard DIB pixel offset is out of range")
     if pixel_offset + pixel_size > pixel_end:
         raise ClipboardImageError("Clipboard DIB pixel data is incomplete")
     return pixel_offset
-
-
-def _validate_pixel_offset(dib_data, pixel_offset):
-    if pixel_offset > len(dib_data):
-        raise ClipboardImageError("Clipboard DIB pixel offset is out of range")
 
 
 def _single_file_uri(data):
@@ -150,8 +122,7 @@ def _single_file_uri(data):
 
 
 def _windows_file():
-    user32 = ctypes.WinDLL("user32", use_last_error=True)
-    _configure_windows_api(user32, ctypes.WinDLL("kernel32", use_last_error=True))
+    user32, _ = _windows_api()
     if not user32.IsClipboardFormatAvailable(CF_HDROP) or not user32.OpenClipboard(None):
         return None
     try:
@@ -188,7 +159,7 @@ def read_clipboard_file():
     if sys.platform.startswith("linux"):
         for command in _linux_commands():
             for mime in ("text/uri-list", "x-special/gnome-copied-files"):
-                data = _run_image_command(command(mime))
+                data = _run_image_command([*command, mime])
                 if data:
                     return _single_file_uri(data.decode())
 
@@ -204,53 +175,29 @@ def read_clipboard_image():
 
 
 def clipboard_image_supported():
-    return (
-        sys.platform == "win32"
-        or sys.platform == "darwin"
-        or sys.platform.startswith("linux")
-    )
+    return sys.platform in {"win32", "darwin"} or sys.platform.startswith("linux")
 
 
 def _read_windows_clipboard_image():
-    user32 = ctypes.WinDLL("user32", use_last_error=True)
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    _configure_windows_api(user32, kernel32)
+    user32, kernel32 = _windows_api()
 
-    png_format = user32.RegisterClipboardFormatW("PNG")
-    formats = (
-        (png_format, ".png", False),
-        (CF_DIBV5, ".bmp", True),
-        (CF_DIB, ".bmp", True),
-    )
-
+    png = user32.RegisterClipboardFormatW("PNG")
     if not user32.OpenClipboard(None):
-        error_code = ctypes.get_last_error()
-        raise ClipboardImageError(
-            f"Unable to open the Windows clipboard (error {error_code})"
-        )
-
+        raise ClipboardImageError(f"Unable to open the Windows clipboard (error {ctypes.get_last_error()})")
     try:
-        for clipboard_format, suffix, is_dib in formats:
-            if not clipboard_format:
-                continue
-            if not user32.IsClipboardFormatAvailable(clipboard_format):
-                continue
-
-            image_data = _read_windows_clipboard_data(
-                user32,
-                kernel32,
-                clipboard_format,
-            )
-            if is_dib:
-                image_data = dib_to_bmp(image_data)
-            return image_data, suffix
+        for fmt in (png, CF_DIBV5, CF_DIB):
+            if fmt and user32.IsClipboardFormatAvailable(fmt):
+                data = _read_windows_clipboard_data(user32, kernel32, fmt)
+                return (data, ".png") if fmt == png else (dib_to_bmp(data), ".bmp")
     finally:
         user32.CloseClipboard()
 
     raise ClipboardImageUnavailable("The clipboard does not contain an image")
 
 
-def _configure_windows_api(user32, kernel32):
+def _windows_api():
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     user32.OpenClipboard.argtypes = [wintypes.HWND]
     user32.OpenClipboard.restype = wintypes.BOOL
     user32.CloseClipboard.argtypes = []
@@ -268,6 +215,7 @@ def _configure_windows_api(user32, kernel32):
     kernel32.GlobalUnlock.restype = wintypes.BOOL
     kernel32.GlobalSize.argtypes = [wintypes.HGLOBAL]
     kernel32.GlobalSize.restype = ctypes.c_size_t
+    return user32, kernel32
 
 
 def _read_windows_clipboard_data(user32, kernel32, clipboard_format):
@@ -302,23 +250,14 @@ def _read_macos_clipboard_image():
     if osascript is None:
         raise ClipboardImageError("macOS clipboard access requires osascript")
 
-    file_descriptor, temporary_name = tempfile.mkstemp(
-        prefix="blender-clipboard-",
-        suffix=".png",
-    )
-    os.close(file_descriptor)
-    output_file = Path(temporary_name)
-    output_file.unlink()
-
-    try:
+    with tempfile.TemporaryDirectory(prefix="blender-clipboard-") as directory:
+        output_file = Path(directory) / "clipboard.png"
         _export_macos_clipboard_image(osascript, output_file)
-        image_data = _read_image_file(output_file)
-    finally:
-        output_file.unlink(missing_ok=True)
-
-    if image_data is None:
-        raise ClipboardImageUnavailable("The clipboard does not contain an image")
-    return image_data, ".png"
+        if output_file.exists():
+            with output_file.open("rb") as output:
+                if data := _read_image_file(output):
+                    return data, ".png"
+    raise ClipboardImageUnavailable("The clipboard does not contain an image")
 
 
 def _export_macos_clipboard_image(osascript, output_file):
@@ -364,84 +303,39 @@ if (image) {{
 
 def _linux_commands():
     commands = []
-    wl_paste = shutil.which("wl-paste")
-    if wl_paste is not None:
-        commands.append(
-            lambda mime_type: [
-                wl_paste,
-                "--no-newline",
-                "--type",
-                mime_type,
-            ]
-        )
-
-    xclip = shutil.which("xclip")
-    if xclip is not None:
-        commands.append(
-            lambda mime_type: [
-                xclip,
-                "-selection",
-                "clipboard",
-                "-t",
-                mime_type,
-                "-o",
-            ]
-        )
-
+    if wl := shutil.which("wl-paste"):
+        commands.append([wl, "--no-newline", "--type"])
+    if xclip := shutil.which("xclip"):
+        commands.append([xclip, "-selection", "clipboard", "-o", "-t"])
     return commands
 
 
 def _read_linux_clipboard_image():
     commands = _linux_commands()
-    for command_for_type in commands:
-        for mime_type, suffix in LINUX_IMAGE_FORMATS:
-            image_data = _run_image_command(
-                command_for_type(mime_type),
-            )
-            if image_data is not None:
-                return image_data, suffix
-
     if not commands:
-        raise ClipboardImageUnavailable(
-            "Install wl-clipboard or xclip to paste clipboard images on Linux"
-        )
+        raise ClipboardImageUnavailable("Install wl-clipboard or xclip to paste clipboard images on Linux")
+    for command in commands:
+        for mime_type, suffix in LINUX_IMAGE_FORMATS:
+            data = _run_image_command([*command, mime_type])
+            if data is not None:
+                return data, suffix
     raise ClipboardImageUnavailable("The clipboard does not contain an image")
 
 
 def _run_image_command(command):
-    file_descriptor, temporary_name = tempfile.mkstemp(
-        prefix="blender-clipboard-",
-    )
-    output_file = Path(temporary_name)
-    try:
-        with os.fdopen(file_descriptor, "wb") as image_file:
-            try:
-                result = subprocess.run(
-                    command,
-                    stdout=image_file,
-                    stderr=subprocess.PIPE,
-                    check=False,
-                    timeout=CLIPBOARD_COMMAND_TIMEOUT,
-                )
-            except (OSError, subprocess.TimeoutExpired) as error:
-                raise ClipboardImageError(
-                    f"Unable to access the Linux clipboard: {error}"
-                ) from error
-
-        if result.returncode != 0:
-            return None
-        return _read_image_file(output_file)
-    finally:
-        output_file.unlink(missing_ok=True)
+    with tempfile.TemporaryFile() as output:
+        try:
+            result = subprocess.run(command, stdout=output, stderr=subprocess.PIPE, timeout=CLIPBOARD_COMMAND_TIMEOUT)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise ClipboardImageError(f"Unable to access the Linux clipboard: {error}") from error
+        return _read_image_file(output) if result.returncode == 0 else None
 
 
-def _read_image_file(image_file):
-    try:
-        image_size = image_file.stat().st_size
-    except FileNotFoundError:
+def _read_image_file(output):
+    size = output.seek(0, SEEK_END)
+    if not size:
         return None
-    if image_size <= 0:
-        return None
-    if image_size > MAX_CLIPBOARD_IMAGE_SIZE:
+    if size > MAX_CLIPBOARD_IMAGE_SIZE:
         raise ClipboardImageError("Clipboard image is larger than 512 MiB")
-    return image_file.read_bytes()
+    output.seek(0)
+    return output.read()

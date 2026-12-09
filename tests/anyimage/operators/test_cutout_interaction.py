@@ -1,13 +1,12 @@
 import json
 from types import SimpleNamespace
-from types import MethodType
 from unittest.mock import Mock
 
 import pytest
 
-
+from anyimage import TRANSLATIONS
 from anyimage.common.selection import SelectionPath
-from anyimage.common import image_gesture
+from anyimage.common import image_gesture, viewport
 from anyimage.operators.cutout_tool import ai_operators
 from anyimage.operators.cutout_tool import operators as cutout_main
 
@@ -52,114 +51,53 @@ def cutout_context(
     )
 
 
-def test_cutout_menu_captures_fine_outline_before_later_redraw(monkeypatch):
-    window_manager = WindowManager()
-    context = cutout_context(window_manager)
-    monkeypatch.setattr(ai_operators, "ai_ready", lambda: False)
-
-    def delayed_popup(_event, draw, **_options):
-        context.scene.anyimage_settings.cutout_fine_outline = False
-        draw(SimpleNamespace(layout=SimpleNamespace(menu_pie=lambda: window_manager.pie)), None)
-
-    window_manager.popup_menu_pie = delayed_popup
-    ai_operators.SelectCutoutSelection.show_shape_menu(context, object(), cutout_source(),
-                               SelectionPath(points=((0, 0), (10, 0), (0, 10))))
-    assert all(call[2].fine_outline is True for call in window_manager.pie.calls)
-
-
 def cutout_source(name="Source", size=(2048, 1024)):
     return SimpleNamespace(type="EMPTY", empty_display_type="IMAGE", name=name, data=SimpleNamespace(size=size))
 
 
-def test_cutout_pie_uses_two_local_shapes_without_ai(monkeypatch):
-    window_manager = WindowManager()
-    context = cutout_context(window_manager, generate_normal=True)
-    source = cutout_source()
-    monkeypatch.setattr(ai_operators, "ai_ready", lambda: False)
-
-    ai_operators.SelectCutoutSelection.show_shape_menu(
-        context,
-        object(),
-        source,
-        SelectionPath(points=((0, 0), (10, 0), (0, 10))),
-    )
-
-    assert [call[2].shape for call in window_manager.pie.calls] == [
-        "FLAT",
-        "SOLID",
-    ]
-    assert [call[1]["text"] for call in window_manager.pie.calls] == [
-        "Flat",
-        "Solid",
-    ]
-    from anyimage import TRANSLATIONS
-
-    catalog = TRANSLATIONS["zh_HANS"]
-    assert [catalog[(call[1]["text_ctxt"], call[1]["text"])]
-            for call in window_manager.pie.calls] == ["面片", "体块"]
-    assert all(
-        call[0] == "anyimage.create_cutout_shape"
-        for call in window_manager.pie.calls
-    )
-    assert all(call[2].edge_length == 0.1 for call in window_manager.pie.calls)
-
-
-def test_cutout_pie_passes_image_lasso_options_to_all_ai_shapes(monkeypatch):
-    window_manager = WindowManager()
-    context = cutout_context(
-        window_manager,
-        edge_length=0.05,
-        generate_normal=True,
-        alpha_threshold=0.1,
-        fine_outline=False,
-    )
-    source = cutout_source(size=(4096, 2048))
-    monkeypatch.setattr(ai_operators, "ai_ready", lambda: True)
-    serialized = []
+@pytest.mark.parametrize(("ready", "generate_normal"), [(False, True), (True, True), (True, False)])
+def test_shape_menu_captures_selection_and_settings_before_redraw(monkeypatch, ready, generate_normal):
+    manager = WindowManager()
+    context = cutout_context(manager, edge_length=0.05, generate_normal=generate_normal, alpha_threshold=0.1)
+    monkeypatch.setattr(ai_operators, "ai_ready", lambda: ready)
     original_to_json = SelectionPath.to_json
+    serialized = []
 
-    def record_to_json(selection_path):
-        value = original_to_json(selection_path)
-        serialized.append(value)
-        return value
+    def record_to_json(path):
+        serialized.append(original_to_json(path))
+        return serialized[-1]
+
+    def delayed_popup(_event, draw, **_options):
+        settings = context.scene.anyimage_settings
+        settings.cutout_gesture = "LASSO"
+        settings.cutout_fine_outline = False
+        draw(SimpleNamespace(layout=SimpleNamespace(menu_pie=lambda: manager.pie)), None)
 
     monkeypatch.setattr(SelectionPath, "to_json", record_to_json)
-
+    manager.popup_menu_pie = delayed_popup
+    path = SelectionPath(points=((0, 0), (10, 0), (0, 10)))
     ai_operators.SelectCutoutSelection.show_shape_menu(
-        context,
-        object(),
-        source,
-        SelectionPath(
-            points=((0, 0), (10, 0), (0, 10)),
-        ),
+        context, object(), cutout_source(), path, gesture="POLYLINE",
     )
-
-    assert [call[2].shape for call in window_manager.pie.calls] == [
-        "FLAT",
-        "SOLID",
-        "DEPTH_SYMMETRY",
-        "DEPTH_SOLID",
-    ]
-    assert all(call[0] == "anyimage.cutout_selection_to_shape" for call in window_manager.pie.calls)
-    from anyimage import TRANSLATIONS
-
+    calls = manager.pie.calls
+    local = "anyimage.create_cutout_shape"
+    ai = "anyimage.cutout_selection_to_shape"
+    expected = [ai if ready and generate_normal else local] * 2
+    assert [call[0] for call in calls] == expected + ([ai, ai] if ready else [])
+    assert [call[2].shape for call in calls] == ["FLAT", "SOLID"] + (["DEPTH_SYMMETRY", "DEPTH_SOLID"] if ready else [])
+    assert [call[1]["text"] for call in calls[:2]] == ["Flat", "Solid"]
     catalog = TRANSLATIONS["zh_HANS"]
-    assert [catalog[(call[1]["text_ctxt"], call[1]["text"])]
-            for call in window_manager.pie.calls] == ["面片", "体块", "对称凹凸", "凹凸体块"]
-    assert all(call[2].alpha_threshold == 0.1 for call in window_manager.pie.calls)
-    assert all(call[2].fine_outline is False for call in window_manager.pie.calls)
+    labels = [catalog[options["text_ctxt"], options["text"]] for _, options, _ in calls]
+    assert labels == ["面片", "体块"] + (["对称凹凸", "凹凸体块"] if ready else [])
     assert len(serialized) == 1
     assert set(json.loads(serialized[0])) == {"points"}
-    assert all(
-        call[2].selection_path_json == serialized[0]
-        for call in window_manager.pie.calls
-    )
-    assert all(
-        SelectionPath.from_json(call[2].selection_path_json).points
-        == ((0.0, 0.0), (10.0, 0.0), (0.0, 10.0))
-        for call in window_manager.pie.calls
-    )
-    assert all(call[2].edge_length == 0.05 for call in window_manager.pie.calls)
+    for _, _, operator in calls:
+        assert operator.selection_path_json == serialized[0]
+        assert SelectionPath.from_json(operator.selection_path_json) == path
+        assert operator.edge_length == 0.05
+        assert operator.alpha_threshold == 0.1
+        assert operator.fine_outline is True
+        assert operator.gesture == "POLYLINE"
 
 
 def test_cutout_lasso_submission_passes_only_the_selected_path(monkeypatch):
@@ -168,35 +106,14 @@ def test_cutout_lasso_submission_passes_only_the_selected_path(monkeypatch):
     context = cutout_context(window_manager)
     monkeypatch.setattr(ai_operators, "ai_ready", lambda: False)
     path = SelectionPath(points=((0, 0), (10, 0), (0, 10)))
-    operator = SimpleNamespace(source_object_name=source.name, _pie_event=object(), gesture="LASSO",
+    operator = SimpleNamespace(source_object_name=source.name, gesture="LASSO",
                                show_shape_menu=ai_operators.SelectCutoutSelection.show_shape_menu)
-    result = cutout_main.SelectCutoutSelection._submit_selection_path(operator, context, source, path)
+    result = cutout_main.SelectCutoutSelection._submit_selection_path(operator, context, object(), source, path)
     assert result == {"FINISHED"}
     assert SelectionPath.from_json(window_manager.pie.calls[0][2].selection_path_json) == path
 
 
-def test_cutout_menu_keeps_submitted_gesture_during_redraw(monkeypatch):
-    window_manager = WindowManager()
-    context = cutout_context(window_manager)
-    monkeypatch.setattr(ai_operators, "ai_ready", lambda: True)
-
-    def delayed_popup(_event, draw, **_options):
-        context.scene.anyimage_settings.cutout_gesture = "LASSO"
-        draw(SimpleNamespace(layout=SimpleNamespace(menu_pie=lambda: window_manager.pie)), None)
-
-    window_manager.popup_menu_pie = delayed_popup
-    ai_operators.SelectCutoutSelection.show_shape_menu(
-        context, object(), cutout_source(),
-        SelectionPath(points=((0, 0), (10, 0), (0, 10))), gesture="POLYLINE",
-    )
-    assert all(call[2].gesture == "POLYLINE" for call in window_manager.pie.calls)
-    assert [call[0] for call in window_manager.pie.calls] == [
-        "anyimage.create_cutout_shape", "anyimage.create_cutout_shape",
-        "anyimage.cutout_selection_to_shape", "anyimage.cutout_selection_to_shape",
-    ]
-
-
-@pytest.mark.parametrize("finish", ("START", "DOUBLE_CLICK", "RET", "NUMPAD_ENTER"))
+@pytest.mark.parametrize("finish", ("START", "DOUBLE_CLICK", "RAW_DOUBLE_CLICK", "RET", "NUMPAD_ENTER"))
 def test_cutout_polyline_edits_and_submits_through_shared_gesture(monkeypatch, finish):
     window_manager = WindowManager()
     context = cutout_context(window_manager)
@@ -204,19 +121,21 @@ def test_cutout_polyline_edits_and_submits_through_shared_gesture(monkeypatch, f
     context.region = context.region_data = object()
     context.scene.anyimage_settings.cutout_gesture = "POLYLINE"
     source = cutout_source()
-    monkeypatch.setattr(image_gesture, "active_view3d_tool_id", lambda _context: None)
+    monkeypatch.setattr(image_gesture.time, "monotonic", lambda: 1.0)
     monkeypatch.setattr(image_gesture, "image_empty_bounds", lambda _source: None)
     monkeypatch.setattr(image_gesture, "screen_path_to_image_pixels", lambda path, *_args: path)
     monkeypatch.setattr(ai_operators, "ai_ready", lambda: False)
-    operator = SimpleNamespace(
+    class Gesture(image_gesture.ImageGesture, SimpleNamespace):
+        confirm_on_release = cutout_main.SelectCutoutSelection.confirm_on_release
+        _submit_selection_path = cutout_main.SelectCutoutSelection._submit_selection_path
+
+    operator = Gesture(
         _source_object=source, _source_image=source.data, _source_matrix=None,
         active_tool_id="anyimage.cutout_lasso", _path=[(0, 0)],
-        _polyline_confirm_type=None,
+        _double_click_interval=0.35,
         _finish=Mock(),
         show_shape_menu=ai_operators.SelectCutoutSelection.show_shape_menu,
     )
-    for name in ("_modal_polyline", "_confirm_polyline", "_complete", "_submit_selection_path"):
-        setattr(operator, name, MethodType(getattr(cutout_main.SelectCutoutSelection, name), operator))
     cutout_main.SelectCutoutSelection._read_gesture_settings(operator, context)
 
     def event(kind, value="PRESS", point=(100, 100)):
@@ -234,6 +153,8 @@ def test_cutout_polyline_edits_and_submits_through_shared_gesture(monkeypatch, f
         result = event("LEFTMOUSE", point=(0, 0))
     elif finish == "DOUBLE_CLICK":
         result = event("LEFTMOUSE", "DOUBLE_CLICK")
+    elif finish == "RAW_DOUBLE_CLICK":
+        result = event("LEFTMOUSE", "PRESS")
     else:
         result = event(finish)
     assert result == {"RUNNING_MODAL"}
@@ -243,7 +164,7 @@ def test_cutout_polyline_edits_and_submits_through_shared_gesture(monkeypatch, f
     assert event("MOUSEMOVE", point=(200, 200)) == {"RUNNING_MODAL"}
     assert event("RIGHTMOUSE") == {"RUNNING_MODAL"}
     assert tuple(operator._path) == points
-    release_type = "LEFTMOUSE" if finish in {"START", "DOUBLE_CLICK"} else finish
+    release_type = "LEFTMOUSE" if finish in {"START", "DOUBLE_CLICK", "RAW_DOUBLE_CLICK"} else finish
     assert event("SPACE", "RELEASE") == {"RUNNING_MODAL"}
     result = event(release_type, "RELEASE")
     assert result == {"FINISHED"}
@@ -262,8 +183,7 @@ def test_cutout_polyline_cancel_cleans_preview(monkeypatch, reason):
         gesture="POLYLINE", active_tool_id="anyimage.cutout_lasso", _finish=Mock(),
         _polyline_confirm_type="LEFTMOUSE",
     )
-    operator._cancel_and_finish = MethodType(image_gesture.ImageGesture._cancel_and_finish, operator)
-    monkeypatch.setattr(image_gesture, "active_view3d_tool_id", lambda _context: "other" if reason == "TOOL_SWITCH" else None)
+    monkeypatch.setattr(viewport, "active_view3d_tool_id", lambda _context: "other" if reason == "TOOL_SWITCH" else None)
     result = cutout_main.SelectCutoutSelection.modal(operator, context, SimpleNamespace(type=reason, value="PRESS"))
     assert result == {"CANCELLED"}
     operator._finish.assert_called_once_with(context)

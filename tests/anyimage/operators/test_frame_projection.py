@@ -19,7 +19,7 @@ def test_frame_overlap_matches_finite_front_samples(focal, angle, depth):
     source = frame_projection.frame_source_projection(
         projection, np.eye(4), world, (-1, 1, -1, 1), (100, 100), perspective=True
     )
-    assert frame_projection.frame_source_coordinates(source, np.array(((50, 50),)))[2][0]
+    assert frame_projection.frame_source_coordinates(source, (50, 50))[2]
     overlap = frame_projection.frame_source_overlap(source, ((0, 100), (100, 100), (100, 0), (0, 0)))
     assert len(overlap) >= 3
     assert np.isfinite(overlap).all()

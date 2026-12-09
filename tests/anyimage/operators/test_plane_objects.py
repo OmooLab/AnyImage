@@ -5,9 +5,8 @@ from mathutils import Matrix, Vector
 
 from anyimage.common import image as image_data
 from anyimage.common import node
-from anyimage.common.depth_geometry import depth_node_direction, reference_and_median_depth
-from anyimage.common.geometry_image import camera_depth_values
-from anyimage.operators.convert_to_plane import create_plane_object
+from anyimage.common.depth_geometry import camera_depth_values, depth_node_direction, reference_and_median_depth
+from anyimage.common import conversion
 from anyimage.operators import depth_plane as plane_object
 from anyimage.operators.cutout_tool import shape as cutout_shape
 from tests.support.planes import surface
@@ -26,11 +25,11 @@ def test_build_plane_keeps_one_quad_and_generates_topology_in_geometry_nodes():
     bpy.context.collection.objects.link(source)
     material = bpy.data.materials.new("Source.material")
 
-    result = create_plane_object(
+    result = conversion.create_plane_object(
         bpy.context,
         source,
         material,
-        source.data.size,
+        image_data.image_empty_bounds(source),
     )
 
     assert result["o_image_object"] is True
@@ -98,11 +97,11 @@ def test_converted_planes_center_the_origin_without_moving_world_corners():
     plane_bounds = image_data.image_empty_bounds(plane_source)
     plane_matrix = plane_source.matrix_world.copy()
     plane_material = bpy.data.materials.new("Centered Plane Material")
-    plane = create_plane_object(
+    plane = conversion.create_plane_object(
         bpy.context,
         plane_source,
         plane_material,
-        plane_source.data.size,
+        plane_bounds,
     )
     assert_centered(plane, plane_bounds, plane_matrix)
     assert plane["o_image_object"] is True
@@ -296,7 +295,7 @@ def test_relief_plane_initializes_a_fitted_depth_direction():
 def test_conversion_preserves_offset_world_placement_and_initializes_inputs(surface, monkeypatch):
     obj, _, _, inputs, image = surface
     group = obj.modifiers[0].node_group
-    monkeypatch.setattr(plane_object, "load_node_group", lambda name: group)
+    monkeypatch.setattr(conversion, "load_node_group", lambda name: group)
     source = bpy.data.objects.new("Offset Image", None)
     source.empty_display_type = "IMAGE"
     source.data = image
@@ -333,7 +332,7 @@ def test_conversion_preserves_offset_world_placement_and_initializes_inputs(surf
 
 def test_failed_modifier_initialization_removes_partial_object(surface, monkeypatch):
     obj, _, _, _, image = surface
-    monkeypatch.setattr(plane_object, "load_node_group", lambda name: obj.modifiers[0].node_group)
+    monkeypatch.setattr(conversion, "load_node_group", lambda name: obj.modifiers[0].node_group)
     source = bpy.data.objects.new("Source", None)
     source.empty_display_type = "IMAGE"
     source.data = image
@@ -344,7 +343,7 @@ def test_failed_modifier_initialization_removes_partial_object(surface, monkeypa
     def fail(*args):
         raise RuntimeError("input failed")
 
-    monkeypatch.setattr(plane_object, "set_modifier_input", fail)
+    monkeypatch.setattr(conversion, "set_modifier_input", fail)
     intrinsics = ((4, 0, 5), (0, 4, 3), (0, 0, 1))
     with pytest.raises(RuntimeError, match="input failed"):
         plane_object.create_depth_plane_object(bpy.context, source, 2, material, image, intrinsics, "DEPTH")

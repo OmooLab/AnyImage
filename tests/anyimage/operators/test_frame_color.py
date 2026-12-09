@@ -53,7 +53,7 @@ def test_frame_outside_active_image_skips_pixel_reads(frame_context, monkeypatch
     active = image_empty((1, 0, 0, 1))
     other = image_empty((0, 1, 0, 1))
     frame_context.active_object = active
-    monkeypatch.setattr(operators, "image_pixels", lambda _: pytest.fail("Unexpected pixel read"))
+    monkeypatch.setattr(operators, "image_rgba", lambda _: pytest.fail("Unexpected pixel read"))
     with pytest.raises(operators.ImageEditWarning, match="does not overlap"):
         operators.apply_frame(frame_context, (other, active), ((4, 6), (6, 6), (6, 4), (4, 4)))
 
@@ -64,8 +64,8 @@ def test_frame_composites_two_empties_sharing_one_image(frame_context, monkeypat
     active = image_empty((1, 0, 0, .5), floating=True)
     other = active.copy()
     bpy.context.collection.objects.link(other)
-    read = Mock(wraps=operators.image_pixels)
-    monkeypatch.setattr(operators, "image_pixels", read)
+    read = Mock(wraps=operators.image_rgba)
+    monkeypatch.setattr(operators, "image_rgba", read)
 
     result = apply(frame_context, (other, active))
 

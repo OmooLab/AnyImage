@@ -4,7 +4,7 @@ import bpy
 
 from ...common.node import get_modifier_input
 from .geometry import PROTOCOL_ATTRIBUTES, mesh_bake_modifiers
-from .materialization import materialize_mesh_and_textures
+from .materials import materialize_mesh_and_textures
 
 
 class BakeMesh(bpy.types.Operator):

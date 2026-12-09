@@ -32,18 +32,16 @@ def reference_selection_mask(
         if antialias
         else mask.astype(np.float32)
     )
-    bounds = selection._selection_canvas_bounds(
-        image_size,
-        selection_path,
-        2 if antialias else 0,
-    )
-    left, top, right, bottom = bounds
+    padding = 2 if antialias else 0
+    x0, y0, x1, y1 = selection_path.bounds
+    left, top = max(0, x0 - padding), max(0, y0 - padding)
+    right, bottom = min(width, x1 + padding), min(height, y1 + padding)
     mask = mask[top:bottom, left:right]
     if not np.any(mask > 0.0):
         raise selection.ImageEditWarning(
             "The selection contains no visible image pixels"
         )
-    return selection.SelectionMask(mask, bounds)
+    return selection.SelectionMask(mask, (left, top, right, bottom))
 
 
 def assert_matches_reference(image_size, selection_path, **options):

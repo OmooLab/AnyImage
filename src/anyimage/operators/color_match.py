@@ -17,6 +17,7 @@ from ..common.color_reference import get_color_reference, invalidate_color_refer
 from ..common.color_space import image_rgba_to_linear, linear_rgba_to_image
 from ..common.animation import current_frame
 from ..common.image import (
+    assign_owner_image,
     image_content_signature,
     TEMPORARY_IMAGE_PREVIEW_PROPERTY,
     create_image_edit_result,
@@ -92,8 +93,7 @@ class SetColorReference(bpy.types.Operator):
         if is_animated_image(image):
             try:
                 with current_frame(image_edit_owner(context)) as frame:
-                    rgba = image_rgba(frame)
-                    snapshot = create_image_edit_result(frame, rgba[::-1].ravel(), frame.size)
+                    snapshot = create_image_edit_result(frame, image_rgba(frame))
                 try:
                     snapshot.pack()
                 except Exception:
@@ -156,7 +156,7 @@ class MatchColorReference(bpy.types.Operator):
         try:
             self._target, rgba = ImageEditTarget.capture(context)
             self._reference = _prepare_match_reference(current_color_reference(context), self._target.image)
-            self._preview_signature = image_content_signature(self._target.image, rgba[::-1])
+            self._preview_signature = image_content_signature(self._target.image, rgba)
             linear = image_rgba_to_linear(self._target.image, rgba)
             self._mapping = build_color_mapping(self._reference.transfer, linear)
             self._preview_match = build_color_match(
@@ -237,15 +237,14 @@ class MatchColorReference(bpy.types.Operator):
             self._preview_match, color=self._color, lightness=self._lightness,
         )
         rgba = linear_rgba_to_image(target.image, matched)
-        pixels = np.flipud(rgba).ravel()
         if self._preview_image is not None:
-            self._preview_image.pixels.foreach_set(pixels)
+            self._preview_image.pixels.foreach_set(rgba[::-1].ravel())
             self._preview_image.update()
             if self._preview_world is not None:
                 self._preview_image.update_tag()
                 self._preview_world.update_tag()
             return
-        self._preview_image = create_image_edit_result(target.image, pixels, rgba.shape[1::-1])
+        self._preview_image = create_image_edit_result(target.image, rgba)
         self._preview_image[TEMPORARY_IMAGE_PREVIEW_PROPERTY] = True
         owner = target.owner
         if target.object_owner is not None and material_has_other_object_user(target.material, target.object_owner):
@@ -256,10 +255,7 @@ class MatchColorReference(bpy.types.Operator):
             slot.link = "OBJECT"
             slot.material = self._preview_material
         self._preview_owner = owner
-        if target.tree is None:
-            owner.data = self._preview_image
-        else:
-            owner.image = self._preview_image
+        assign_owner_image(owner, self._preview_image)
         if self._preview_world is not None:
             self._preview_world.update_tag()
 
@@ -277,10 +273,7 @@ class MatchColorReference(bpy.types.Operator):
                     slot.material = target.material
                     slot.link = self._original_slot_link
             elif self._preview_owner is not None and owner_image(self._preview_owner) == image:
-                if target.tree is None:
-                    self._preview_owner.data = target.image
-                else:
-                    self._preview_owner.image = target.image
+                assign_owner_image(self._preview_owner, target.image)
         except ReferenceError:
             pass
         finally:
@@ -307,7 +300,7 @@ class MatchColorReference(bpy.types.Operator):
         image = self._target.image
         with current_frame(self._target.owner) as frame:
             rgba = image_rgba(frame)
-        if image_content_signature(image, rgba[::-1]) != self._preview_signature:
+        if image_content_signature(image, rgba) != self._preview_signature:
             raise RuntimeError("The source image content or settings have changed")
         if self._color == 0.0 and self._lightness == 0.0:
             return

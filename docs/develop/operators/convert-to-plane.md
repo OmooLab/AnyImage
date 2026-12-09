@@ -1,6 +1,6 @@
 # 转为面片、转为凹凸面与转为浮雕
 
-普通面片入口位于 `operators/convert_to_plane.py`。`operators/depth_plane.py` 将整张图提交给 MoGe，在结果返回后用提交时留下的颜色贴图创建材质，并用深度与法线创建对象。三种面片共用 `common/image_plane.py` 的基础矩形网格。
+普通面片入口位于 `operators/convert_to_plane.py`。`operators/depth_plane.py` 将整张图提交给 MoGe，在结果返回后用提交时留下的颜色贴图创建材质，并用深度与法线创建对象。三种面片共用 `common/conversion.py` 的网格创建、修改器配置和源对象替换流程。
 
 ```mermaid
 flowchart TD

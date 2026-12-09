@@ -8,14 +8,24 @@ import pytest
 from PIL import Image
 
 from anyimage.common import ai
+from anyimage.ai_preferences import limited_image_size
 from anyimage.common.image import image_rgba
-from anyimage.common.image_input import cleanup_image_input
 from anyimage.common.image_target import ImageEditTarget
 from anyimage.operators import upscale
 from anyimage.operators import depth_plane
 from anyimage.operators import remove_background as background
 from anyimage.runtime import runtime
 from tests.support.image_texture import finish_steps, image_job_state, texture, texture_context
+
+
+def test_ai_input_limit_preserves_aspect_and_never_enlarges():
+    assert limited_image_size((100, 80), 256) == (100, 80)
+    assert limited_image_size((1000, 333), 256) == (256, 85)
+    assert limited_image_size((1, 2000), 256) == (1, 256)
+    with pytest.raises(ValueError, match="dimensions"):
+        limited_image_size((0, 2), 256)
+    with pytest.raises(ValueError, match="Maximum AI Input Size"):
+        limited_image_size((10, 2), 8193)
 
 
 @pytest.mark.parametrize("space", ["sRGB", "Linear Rec.709", "Display P3", "Non-Color", "AgX Base sRGB"])
@@ -31,7 +41,7 @@ def test_three_jobs_submit_the_same_half_transparent_color(texture, monkeypatch,
     operations = (
         (background.RemoveImageBackground, image_job_state(background.RemoveImageBackground)),
         (upscale.UpscaleImage, image_job_state(upscale.UpscaleImage)),
-        (depth_plane.DepthPlaneJob, SimpleNamespace(_source_object=texture, _source_image=image, plane_type="DEPTH", _input_path=None)),
+        (depth_plane.DepthPlaneJob, SimpleNamespace(_source_object=texture, _source_image=image, plane_type="DEPTH", _temporary=None)),
     )
     snapshots = []
     try:
@@ -74,15 +84,12 @@ def test_inverse_material_edits_roundtrip_source_samples(texture, tmp_path, monk
     np.testing.assert_array_equal(np.rint(image_rgba(image) * 255), doubled)
 
     target, rgba = ImageEditTarget.capture(context)
-    snapshot = background.BackgroundInput.prepare(image, rgba)
-    try:
-        mask = np.ones(rgba.shape[:2], np.float32)
-        mask[:, 2:5] = 0
-        alpha_path = tmp_path / "mask.npy"
-        np.save(alpha_path, mask[None])
-        snapshot.apply(target, alpha_path)
-    finally:
-        cleanup_image_input(snapshot.path)
+    snapshot = background.BackgroundInput.prepare(image, rgba, path=tmp_path / "input.npy")
+    mask = np.ones(rgba.shape[:2], np.float32)
+    mask[:, 2:5] = 0
+    alpha_path = tmp_path / "mask.npy"
+    np.save(alpha_path, mask[None])
+    snapshot.apply(target, alpha_path)
     image.reload()
     assert image.colorspace_settings.name == "AgX Base sRGB" and image.alpha_mode == "STRAIGHT"
     doubled[..., 3] *= mask.astype(np.uint8)
@@ -209,22 +216,19 @@ def test_remove_background_keeps_16bit_inverse_source_samples(texture, tmp_path)
     image.alpha_mode = "STRAIGHT"
     texture.image = image
     target, pixels = ImageEditTarget.capture(texture_context(texture))
-    snapshot = background.BackgroundInput.prepare(image, pixels)
-    try:
-        np.testing.assert_allclose(snapshot.rgba, rgba, atol=3e-5)
-        np.testing.assert_array_equal(np.load(snapshot.path), (snapshot.rgba * 255 + .5).astype(np.uint8))
-        mask = np.array([[.5, .75]], np.float32)
-        alpha_path = tmp_path / "mask.npy"
-        np.save(alpha_path, mask[None])
-        result = snapshot.apply(target, alpha_path)
-        result.reload()
-        assert result.is_float and result.file_format == "PNG"
-        assert result.alpha_mode == "STRAIGHT" and result.colorspace_settings.name == "AgX Base sRGB"
-        result.colorspace_settings.name = "Non-Color"
-        rgba[..., 3] *= mask
-        np.testing.assert_allclose(image_rgba(result), rgba, atol=3e-5)
-    finally:
-        cleanup_image_input(snapshot.path)
+    snapshot = background.BackgroundInput.prepare(image, pixels, path=tmp_path / "input.npy")
+    np.testing.assert_allclose(snapshot.rgba, rgba, atol=3e-5)
+    np.testing.assert_array_equal(np.load(snapshot.path), (snapshot.rgba * 255 + .5).astype(np.uint8))
+    mask = np.array([[.5, .75]], np.float32)
+    alpha_path = tmp_path / "mask.npy"
+    np.save(alpha_path, mask[None])
+    result = snapshot.apply(target, alpha_path)
+    result.reload()
+    assert result.is_float and result.file_format == "PNG"
+    assert result.alpha_mode == "STRAIGHT" and result.colorspace_settings.name == "AgX Base sRGB"
+    result.colorspace_settings.name = "Non-Color"
+    rgba[..., 3] *= mask
+    np.testing.assert_allclose(image_rgba(result), rgba, atol=3e-5)
 
 
 @pytest.mark.parametrize("kind", ["external", "packed", "generated"])

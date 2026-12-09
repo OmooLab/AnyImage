@@ -9,7 +9,7 @@ from PIL import Image
 
 from anyimage.operators.remove_background import BackgroundInput
 from anyimage.common.image import image_rgba
-from anyimage.common.image_input import cleanup_image_input, prepare_ai_input
+from anyimage.common.image_input import prepare_ai_input, prepare_edit_inputs
 from anyimage.common.image_target import ImageEditTarget
 from anyimage.runtime import runtime
 from tests.support.image_texture import write_result
@@ -43,7 +43,9 @@ def test_queued_edits_capture_inputs_and_apply_in_order(tmp_path, same_target, s
 
         def request(self, context):
             self.target, rgba = ImageEditTarget.capture(context)
-            self.source = BackgroundInput.prepare(self.target.image, rgba)
+            parameters = {}
+            self.temporary = prepare_edit_inputs(parameters, None)
+            self.source = BackgroundInput.prepare(self.target.image, rgba, path=parameters["inputs"][0])
             inputs.append(self.source.path)
             return {"input": str(self.source.path)}
 
@@ -52,7 +54,7 @@ def test_queued_edits_capture_inputs_and_apply_in_order(tmp_path, same_target, s
             completed.append(self.target.owner)
 
         def cleanup(self):
-            cleanup_image_input(self.source.path)
+            self.temporary.cleanup()
 
     states = {}
 
@@ -114,9 +116,8 @@ def test_input_snapshot_exports_current_unsaved_pixels(tmp_path, kind):
     image.update()
     before = image_pixels(image)
     settings = image.source, image.filepath_raw, image.file_format
-    path = None
     try:
-        path = prepare_ai_input(image, image_rgba(image, before))
+        path = prepare_ai_input(image, image_rgba(image), path=tmp_path / "input.npy")
         np.testing.assert_allclose(np.load(path).reshape(-1) / 255, before, atol=1 / 255)
         np.testing.assert_array_equal(image_pixels(image), before)
         assert (image.source, image.filepath_raw, image.file_format) == settings
@@ -124,5 +125,4 @@ def test_input_snapshot_exports_current_unsaved_pixels(tmp_path, kind):
             with Image.open(original) as disk:
                 assert disk.getpixel((0, 0)) == (255, 0, 0, 255)
     finally:
-        cleanup_image_input(path)
         bpy.data.images.remove(image)

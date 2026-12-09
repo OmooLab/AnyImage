@@ -1,17 +1,12 @@
 """Analytic projection, production inference and artifact lifecycle checks."""
 
-from types import SimpleNamespace
-
 import numpy as np
 import pytest
 from PIL import Image
 
-from tests.anyimage.server.support import FakeJobContext, load_server_module
-
-geometry = load_server_module("geometry.panorama")
-relief = load_server_module("geometry.panorama_relief")
-onnx = load_server_module("models.onnx_moge2")
-job = load_server_module("jobs.panorama")
+from server.geometry import panorama as geometry, panorama_relief as relief
+from server.models import moge_geometry, onnx_moge2 as onnx
+from tests.anyimage.server.support import FakeJobContext
 
 
 def test_panorama_projection_preserves_asymmetric_source_pixels():
@@ -70,7 +65,7 @@ def test_known_fov_recovers_shift_metric_and_excludes_invisible_points():
     points[:8] = np.nan
     raw = {"points": points[None], "normal": np.zeros_like(points)[None],
            "mask": np.ones((1, 64, 64)), "metric_scale": [1.5]}
-    prediction = load_server_module("models.moge_geometry").postprocess(raw, fov_x=90, source_valid=visible)
+    prediction = moge_geometry.postprocess(raw, fov_x=90, source_valid=visible)
     np.testing.assert_allclose(prediction["depth"][visible], depth[visible] * 1.5, rtol=1e-5)
     assert not prediction["mask"][:8].any()
     assert np.isfinite(prediction["points"]).all()
@@ -98,8 +93,7 @@ def test_periodic_fusion_removes_view_scale_offsets():
 @pytest.fixture
 def panorama_job(tmp_path, monkeypatch):
     source = tmp_path / "source.npy"
-    context = FakeJobContext(tmp_path / "result", "generate_panorama_geometry",
-                             SimpleNamespace(directory=lambda _: tmp_path, get_session=lambda *_: (object(), 0.0)))
+    context = FakeJobContext(tmp_path / "result", "generate_panorama_geometry")
     calls, pixels = [], []
 
     def infer(session, color, level, **options):
@@ -109,8 +103,8 @@ def panorama_job(tmp_path, monkeypatch):
         return {"points": points, "normal": -points / 3, "mask": np.ones(color.shape[:2])}
 
     monkeypatch.setattr(onnx, "infer", infer)
-    write = job.write_float_exr
-    monkeypatch.setattr(job, "write_float_exr", lambda rgba, path: (pixels.append(rgba.copy()), write(rgba, path))[1])
+    write = geometry.write_float_exr
+    monkeypatch.setattr(geometry, "write_float_exr", lambda rgba, path: (pixels.append(rgba.copy()), write(rgba, path))[1])
     parameters = {"input": str(source), "model": "MOGE2_VITS_NORMAL", "device": "cpu", "resolution_level": 3}
     return source, context, parameters, calls, pixels
 
@@ -121,7 +115,7 @@ def test_job_outputs_geometry_combines_alpha_once_and_skips_transparent_views(pa
     image[:24, :, 3] = 0
     image[26:28, :, 3] = 128
     np.save(source, image)
-    result = job.run(context, parameters)
+    result = geometry.generate_panorama(context, parameters)
     assert 0 < len(calls) < 12
     assert all(level == 3 and opts["fov_x"] == 90 for _, level, opts in calls)
     assert all(np.all(color[~opts["source_valid"]] == 0) for color, _, opts in calls)
@@ -147,8 +141,8 @@ def test_job_writes_fused_depth_and_object_normals(panorama_job, monkeypatch):
     facing = directions @ expected
     valid = facing < -.2
     distance = (-3 / np.minimum(facing, -.01)).astype(np.float32)
-    monkeypatch.setattr(job, "merge_distances", lambda *args, **kwargs: (distance, valid))
-    job.run(context, parameters)
+    monkeypatch.setattr(geometry, "merge_distances", lambda *args, **kwargs: (distance, valid))
+    geometry.generate_panorama(context, parameters)
     np.testing.assert_array_equal(pixels[0][..., 0], distance)
     np.testing.assert_array_equal(pixels[0][..., 3], valid)
     with Image.open(context.directory / "object-normal.png") as image:
@@ -237,7 +231,7 @@ def test_failed_jobs_leave_no_partial_artifacts(panorama_job, monkeypatch, kind)
                 raise RuntimeError("Cancelled")
         context.check_cancelled = cancel
     with pytest.raises((ValueError, RuntimeError, OSError)):
-        job.run(context, parameters)
+        geometry.generate_panorama(context, parameters)
     assert not list(context.directory.iterdir())
     if kind == "transparent":
         assert not calls

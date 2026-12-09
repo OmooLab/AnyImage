@@ -17,7 +17,7 @@ class OTextureToLayer(CustomShaderGroup):
         normal_scale = tree.inputs.float("Normal Scale", 1.0, description="Control the strength of surface detail from the normal map.", min_value=0.0, max_value=2.0)
         bump_scale = tree.inputs.float("Bump Scale", 1.0, description="Control bump detail derived from image brightness. Negative values reverse the bumps. Zero disables the effect.", min_value=-10.0, max_value=10.0)
         with tree.inputs.panel("Options", default_closed=True):
-            highlight_threshold = tree.inputs.float("Highlight Threshold", 1.0, description="Increase emission and suppress color-derived bump from this brightness to four times it.", min_value=0.0001, max_value=2.0)
+            highlight_threshold = tree.inputs.float("Highlight Threshold", 1.0, description="Increase emission from this brightness to four times it.", min_value=0.0001, max_value=2.0)
             roughness_contrast = tree.inputs.float("Roughness Contrast", -1.0, description="Positive values smooth dark areas; negative values smooth bright areas.", min_value=-1.0, max_value=1.0, subtype="FACTOR")
             alpha_background = tree.inputs.float("Alpha Background", 0.0001, description="Set the linear brightness of the transparent background.", min_value=0.0, max_value=2.0)
             object_space = tree.inputs.boolean("Object Space", False, description="Interpret the normal map in object space when enabled, or tangent space when disabled.")
@@ -42,7 +42,7 @@ class OTextureToLayer(CustomShaderGroup):
         decoded_normal = g.VectorMath.multiply_add(normal_texture, (2.0, 2.0, 2.0), (-1.0, -1.0, -1.0)).o.vector
         aligned_normal = g.VectorRotate.axis_angle(
             decoded_normal,
-            axis=g.CombineXYZ(x=normal_transform.x.cos(), z=normal_transform.x.sin()),
+            axis=g.VectorRotate.y_axis((1.0, 0.0, 0.0), angle=normal_transform.x, invert=True),
             angle=normal_transform.y,
             invert=True,
         ).o.vector
@@ -55,9 +55,17 @@ class OTextureToLayer(CustomShaderGroup):
             normal_texture,
             transformed_normal.mul_add((0.5, 0.5, 0.5), (0.5, 0.5, 0.5)),
         ).o.result_vector
-        object_normal = s.NormalMap(strength=normal_strength, color=object_color, space="OBJECT")
-        selected_normal = g.Mix.vector(object_space, s.NormalMap(strength=normal_strength, color=normal_texture), object_normal, clamp_factor=True)
-        bump = s.Bump(strength=1.0 - highlight_weight, distance=bump_scale * 0.01, height=compressed_brightness, normal=selected_normal.o.result_vector)
+        # Apply strength after the object-to-world normal transform has normalized the vector.
+        mapped_normal = s.NormalMap(strength=1.0, color=object_color, space="OBJECT")
+        surface = s.Geometry().o.normal
+        object_normal = g.Mix.vector(
+            normal_strength, surface, mapped_normal, clamp_factor=False,
+        ).o.result_vector.normalize()
+        tangent_normal = s.NormalMap(strength=normal_strength, color=normal_texture)
+        selected_normal = g.Mix.vector(object_space, tangent_normal, object_normal, clamp_factor=True)
+        bump = s.Bump(
+            distance=bump_scale * 0.01, filter_width=1.0, height=color_texture, normal=selected_normal.o.result_vector,
+        )
 
         color_texture >> color
         g.Math.add(mapped_roughness, dark_roughness, use_clamp=True) >> roughness

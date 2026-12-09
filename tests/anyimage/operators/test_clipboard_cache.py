@@ -11,7 +11,7 @@ from PIL import Image
 
 from anyimage.common import image as images
 from anyimage.common.selection import SelectionMask
-from anyimage.operators.clipboard_image import actions, cache
+from anyimage.operators.clipboard_image import actions
 from anyimage.operators.mask_tool import EditImageAlpha
 
 
@@ -44,12 +44,12 @@ def test_changed_cache_is_skipped_without_modifying_candidate(clipboard, edit, m
     elif edit == "alpha":
         original.alpha_mode = "PREMUL"
     else:
-        read = cache._clipboard_content_hash
+        read = actions._clipboard_content_hash
         def fail_candidate(image):
             if image == original:
                 raise RuntimeError("Unreadable candidate")
             return read(image)
-        monkeypatch.setattr(cache, "_clipboard_content_hash", fail_candidate)
+        monkeypatch.setattr(actions, "_clipboard_content_hash", fail_candidate)
     state = images.image_content_state(original)
     current_pixels = original.pixels[:]
     replacement, reused = packed_clipboard_image(clipboard, ".png")
@@ -115,7 +115,7 @@ def test_replacement_invalidates_cache_without_exchanging_target(clipboard, same
     actions.replace_pasted_image(target, incoming)
     assert owner.data == original and original.packed_file
     assert actions.CLIPBOARD_HASH_PROPERTY not in original
-    assert cache.CLIPBOARD_CONTENT_PROPERTY not in original
+    assert actions.CLIPBOARD_CONTENT_PROPERTY not in original
     np.testing.assert_array_equal(images.image_pixels(original), expected)
     pasted, reused = packed_clipboard_image(clipboard, ".png")
     assert pasted != original and not reused
@@ -132,11 +132,11 @@ def test_shared_cached_target_keeps_original_cache_and_creates_independent_resul
     bpy.context.collection.objects.link(owner)
     bpy.context.collection.objects.link(other)
     pixels = images.image_pixels(original)
-    baseline = original[cache.CLIPBOARD_CONTENT_PROPERTY]
+    baseline = original[actions.CLIPBOARD_CONTENT_PROPERTY]
     target = actions.ClipboardImageTarget(original, owner)
     result = actions.replace_pasted_image(target, original)
     assert result == owner.data and result != original
-    assert other.data == original and original[cache.CLIPBOARD_CONTENT_PROPERTY] == baseline
+    assert other.data == original and original[actions.CLIPBOARD_CONTENT_PROPERTY] == baseline
     assert packed_clipboard_image(clipboard, ".png") == (original, True)
     assert actions.CLIPBOARD_HASH_PROPERTY not in result
     np.testing.assert_array_equal(images.image_pixels(original), pixels)

@@ -1,6 +1,8 @@
 """Convert a static panorama into a textured mesh and a matching World."""
 
 from contextlib import ExitStack
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import bpy
 import numpy as np
@@ -9,14 +11,14 @@ from ..ai_preferences import configured_max_ai_input_size
 from ..common.bake import BAKE_MARGIN, bake_context
 from ..common.ai import geometry_job_parameters, invoke_ai_setup_if_needed
 from ..common.color_image import load_material_color, material_highlight_threshold, write_material_color
-from ..common.geometry_image import depth_data_name, load_depth_result_image, normal_data_name
-from ..common.animation import current_frame, image_size
-from ..common.image import ImageFormat, image_base_name, image_pixels, image_rgba, is_image_empty
-from ..common.image_input import cleanup_image_input, prepare_ai_input
-from ..common.image_target import prepare_image_undo
+from ..common.depth_geometry import depth_data_name, load_geometry_image, normal_data_name
+from ..common.animation import current_frame
+from ..common.image import image_size, ImageFormat, image_base_name, image_pixels, image_rgba, is_image_empty
+from ..common.image_input import prepare_ai_input
+from ..common.image_target import prepare_image_undo, push_edit_undo
 from ..common.material import create_image_material
 from ..common.node import load_node_group, set_modifier_input
-from ..common.object import conversion_source, finalize_object_result
+from ..common.conversion import conversion_source, finalize_object_result
 from ..common.panorama import create_panorama_world, panorama_crop_bounds, report_panorama_crop
 from ..common.viewport import apply_material_preview
 from ..runtime import JobOperator
@@ -98,7 +100,7 @@ class ConvertToPanorama(JobOperator, bpy.types.Operator):
 
     job_type = "generate_panorama_geometry"
     starting_message = "Preparing panorama conversion"
-    _input_path = None
+    _temporary = None
 
     @classmethod
     def poll(cls, context):
@@ -129,19 +131,21 @@ class ConvertToPanorama(JobOperator, bpy.types.Operator):
         parameters = geometry_job_parameters(context)
         with current_frame(self._source_object) as image:
             rgba = image_rgba(image)
-            self._input_path = prepare_ai_input(
+            self._temporary = TemporaryDirectory(prefix="anyimage-input-", ignore_cleanup_errors=True)
+            directory = Path(self._temporary.name)
+            input_path = prepare_ai_input(
                 image, rgba, bounds=self.crop_bounds,
-                max_input_size=configured_max_ai_input_size(context), panorama=True,
+                path=directory / "input.npy", max_input_size=configured_max_ai_input_size(context), panorama=True,
             )
             self._color_format = ImageFormat.capture(image)
             left, top, right, bottom = self.crop_bounds
             self._highlight_threshold = None
             if (right - left, bottom - top) != tuple(image.size):
                 self._highlight_threshold = material_highlight_threshold(image, rgba, context.scene, panorama=True)
-            self._color_path = write_material_color(self._input_path.with_name("color"), self._color_format, rgba[top:bottom, left:right])
+            self._color_path = write_material_color(directory / "color", self._color_format, rgba[top:bottom, left:right])
             return {
                 **parameters,
-                "input": str(self._input_path),
+                "input": str(input_path),
             }
 
     def response(self, context, result):
@@ -150,26 +154,25 @@ class ConvertToPanorama(JobOperator, bpy.types.Operator):
         color = depth = normal = material = mesh = obj = world = None
         previous_world = context.scene.world
         try:
-            depth = load_depth_result_image(result.file("depth"), depth_data_name(source))
-            depth.pack()
+            depth = load_geometry_image(result.file("depth"), depth_data_name(source), packed_alpha=True)
             width, height = depth.size
             if height <= 0 or width != 2 * height:
                 raise ValueError("Panorama depth texture must have a 2:1 aspect ratio")
-            color = load_material_color(self._color_path, image_base_name(source.data), self._color_format)
+            name = image_base_name(source.data)
+            color = load_material_color(self._color_path, name, self._color_format)
             group = load_node_group("O Depth Panorama")
-            normal = bpy.data.images.load(str(result.file("object_normal")), check_existing=False)
-            normal.name = normal_data_name(source)
-            normal.colorspace_settings.is_data = True
-            normal.alpha_mode = "CHANNEL_PACKED"
+            normal = load_geometry_image(
+                result.file("object_normal"), normal_data_name(source), packed_alpha=True, pack=False,
+            )
             material = create_image_material(
-                source.data, color,
-                color_is_full_source=True, highlight_threshold=self._highlight_threshold,
+                color, material_name=name, highlight_threshold=self._highlight_threshold,
                 normal_image=normal, normal_space="OBJECT",
-                scene=context.scene, texture_extension="REPEAT", emission_strength=1.0, panorama=True)
+                texture_extension="REPEAT", emission_strength=1.0, panorama=True,
+            )
             material.use_backface_culling = True
             material.use_backface_culling_shadow = True
             mesh = bpy.data.meshes.new(source.name)
-            mesh.from_pydata([(0, 0, 0)], [], [])
+            mesh.from_pydata([(0, 0, 0)], [], [], shade_flat=False)
             mesh.materials.append(material)
             obj = bpy.data.objects.new(source.name, mesh)
             context.collection.objects.link(obj)
@@ -207,11 +210,12 @@ class ConvertToPanorama(JobOperator, bpy.types.Operator):
                 if image is not None and image.users == 0:
                     bpy.data.images.remove(image, do_unlink=True)
             raise
-        if "FINISHED" not in bpy.ops.ed.undo_push(message="Convert to Panorama"):
-            raise RuntimeError("Unable to create the Convert to Panorama Undo step")
+        push_edit_undo(self.bl_label)
         apply_material_preview(context, use_scene_world=True)
         return "Panorama is ready"
 
     def cleanup(self):
-        cleanup_image_input(self._input_path)
+        if self._temporary is not None:
+            self._temporary.cleanup()
+            self._temporary = None
         self._scene = self._source_object = self._source_image = None

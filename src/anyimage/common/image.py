@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 import hashlib
+from pathlib import Path
 
 import bpy
 
@@ -43,6 +44,39 @@ def require_image_empty(object_name):
     return source_object
 
 
+def media_path(image):
+    if not getattr(image, "filepath", ""):
+        raise ValueError("Animated image requires a readable external file")
+    path = Path(bpy.path.abspath(image.filepath, library=image.library))
+    if not path.is_file():
+        raise ValueError("Animated image requires a readable external file")
+    return path.resolve()
+
+
+def image_size(image):
+    if getattr(image, "source", None) != "SEQUENCE":
+        return tuple(getattr(image, "size", (0, 0)))
+    path = media_path(image)
+    if path.suffix.lower() == ".exr":
+        if all(image.size):
+            return tuple(image.size)
+        try:
+            reader = bpy.data.images.load(str(path), check_existing=False)
+        except RuntimeError as error:
+            raise ValueError("Cannot read the sequence frame") from error
+        try:
+            return tuple(reader.size)
+        finally:
+            bpy.data.images.remove(reader)
+    from PIL import Image
+
+    try:
+        with Image.open(path) as frame:
+            return frame.size
+    except OSError as error:
+        raise ValueError("Cannot read the sequence frame") from error
+
+
 def image_pixels(image):
     """Read straight-alpha business pixels without changing presentation mode."""
     import numpy as np
@@ -68,16 +102,12 @@ def image_pixels(image):
     return pixels
 
 
-def image_rgba(image, pixels=None):
-    """Return top-down RGBA, reusing Blender-order pixels when supplied."""
-    import numpy as np
-
-    width, height = (int(value) for value in image.size)
+def image_rgba(image):
+    """Read a top-down RGBA view of Blender's pixel buffer."""
+    width, height = image.size
     if width <= 0 or height <= 0:
         raise ValueError("The source image has no readable dimensions")
-    if pixels is None:
-        pixels = image_pixels(image)
-    return np.flipud(pixels.reshape((height, width, 4)))
+    return image_pixels(image).reshape(height, width, 4)[::-1]
 
 
 def is_animated_image(image):
@@ -142,7 +172,7 @@ def create_linear_image_edit_result(source_image, linear_rgba):
     from .color_space import linear_rgba_to_image
 
     rgba = linear_rgba_to_image(source_image, linear_rgba)
-    return create_image_edit_result(source_image, rgba[::-1].ravel(), rgba.shape[1::-1])
+    return create_image_edit_result(source_image, rgba)
 
 
 @dataclass(frozen=True)
@@ -191,24 +221,18 @@ def load_image_edit_result(path, source):
         raise
 
 
-def create_image_edit_result(source_image, pixels, output_size):
-    """Create an Image datablock from edited RGBA pixels."""
-    output_width, output_height = (int(value) for value in output_size)
-    if output_width <= 0 or output_height <= 0:
-        raise ValueError("The edited image dimensions must be positive")
-    if len(pixels) != output_width * output_height * 4:
-        raise ValueError("The edited pixels do not match the image dimensions")
-    fmt = ImageFormat.capture(source_image)
+def create_image_edit_result(source_image, rgba):
+    """Write top-down RGBA to a new Blender image in the source format."""
+    if rgba.ndim != 3 or rgba.shape[2] != 4 or not rgba.size:
+        raise ValueError("Expected a nonempty RGBA image")
+    height, width = rgba.shape[:2]
     image = bpy.data.images.new(
         source_image.name,
-        width=output_width,
-        height=output_height,
-        alpha=True,
-        float_buffer=fmt.is_float,
+        width=width, height=height, alpha=True, float_buffer=source_image.is_float,
     )
     try:
         set_edit_settings(image, source_image)
-        image.pixels.foreach_set(pixels)
+        image.pixels.foreach_set(rgba[::-1].ravel())
         image.update()
     except Exception:
         bpy.data.images.remove(image, do_unlink=True)
@@ -225,6 +249,19 @@ def owner_image(owner):
     inputs = getattr(owner, "inputs", None)
     socket = inputs.get("Image") if inputs is not None else None
     return getattr(socket, "default_value", None)
+
+
+def assign_owner_image(owner, image):
+    """Bind an image to an Empty, texture or Geometry Nodes image input."""
+    if getattr(owner, "type", None) == "EMPTY":
+        owner.data = image
+    elif hasattr(owner, "image"):
+        owner.image = image
+    else:
+        socket = getattr(owner, "inputs", {}).get("Image")
+        if not hasattr(socket, "default_value"):
+            raise RuntimeError("The image node has no assignable image input")
+        socket.default_value = image
 
 
 def has_other_image_user(owner, *, removed_objects=()):
@@ -261,19 +298,17 @@ def pixel_digest(pixels):
     return digest.digest()
 
 
-def image_content_signature(image, pixels=None):
+def image_content_signature(image, rgba=None):
     """Identify the current pixels and their interpretation across pending edits."""
     return (
         tuple(image.size), image.source, image.is_float,
         image.colorspace_settings.name, image.alpha_mode,
-        pixel_digest(image_pixels(image) if pixels is None else pixels),
+        pixel_digest(image_rgba(image) if rgba is None else rgba),
     )
 
 
 def image_content_state(image):
     """Capture encoded content and pixels that must survive image reloading."""
-    import numpy as np
-
     state = {
         "source": image.source,
         "filepath": image.filepath_raw,
@@ -284,11 +319,8 @@ def image_content_state(image):
     }
     if is_animated_image(image):
         return state
-    pixels = None
     # Reloading float images can change color and alpha representation.
-    if image.is_dirty or image.is_float:
-        pixels = np.empty(len(image.pixels), dtype=np.float32)
-        image.pixels.foreach_get(pixels)
+    pixels = image_pixels(image) if image.is_dirty or image.is_float else None
     return {
         **state,
         "file_format": image.file_format,
@@ -360,8 +392,6 @@ def refresh_image_content(image):
 def replace_image(owner, result_image, *, timing=None, placement_bounds=None, removed_objects=()):
     """Commit an edit to an Empty or texture, preserving other users and undoing partial writes."""
     source = owner_image(owner)
-    empty = is_image_empty(owner)
-    attribute = "data" if empty else "image"
     fake_user = source.use_fake_user
     playback = image_user_settings(owner)
     refresh = owner.image_user.use_auto_refresh
@@ -369,7 +399,6 @@ def replace_image(owner, result_image, *, timing=None, placement_bounds=None, re
     alignment = None
     try:
         if placement_bounds is not None:
-            from .animation import image_size
             alignment = empty_display_alignment(owner, image_size(source), tuple(result_image.size), placement_bounds)
             previous = owner.empty_display_size, tuple(owner.empty_image_offset)
         source.use_fake_user = True
@@ -380,7 +409,7 @@ def replace_image(owner, result_image, *, timing=None, placement_bounds=None, re
             original = image_content_state(source)
             restore_image_content(source, image_content_state(result_image))
             final = source
-        setattr(owner, attribute, final)
+        assign_owner_image(owner, final)
         if timing is not None:
             set_playback(owner, timing)
         if alignment is not None:
@@ -389,7 +418,7 @@ def replace_image(owner, result_image, *, timing=None, placement_bounds=None, re
     except Exception:
         if original is not None:
             restore_image_content(source, original)
-        setattr(owner, attribute, source)
+        assign_owner_image(owner, source)
         if alignment is not None:
             owner.empty_display_size, owner.empty_image_offset = previous
         set_playback(owner, playback, refresh)
@@ -400,72 +429,50 @@ def replace_image(owner, result_image, *, timing=None, placement_bounds=None, re
             bpy.data.images.remove(result_image)
 
 
-def image_empty_bounds(source_object, size=None):
-    from .animation import image_size
-
-    image_width, image_height = image_size(source_object.data) if size is None else size
-    if image_width <= 0 or image_height <= 0:
+def display_dimensions(display_size, size):
+    width, height = size
+    if width <= 0 or height <= 0:
         raise ValueError("The source image has no readable dimensions")
+    aspect = width / height
+    if aspect >= 1:
+        return display_size, display_size / aspect
+    return display_size * aspect, display_size
 
-    aspect = image_width / image_height
-    display_size = float(source_object.empty_display_size)
-    if aspect >= 1.0:
-        width = display_size
-        height = display_size / aspect
-    else:
-        width = display_size * aspect
-        height = display_size
 
+def image_empty_bounds(source_object, size=None):
+    if size is None:
+        size = image_size(source_object.data)
+    width, height = display_dimensions(float(source_object.empty_display_size), size)
     offset = source_object.empty_image_offset
     x_min = float(offset[0]) * width
     y_min = float(offset[1]) * height
+    return x_min, x_min + width, y_min, y_min + height
+
+
+def crop_plane_bounds(bounds, crop_bounds, source_size):
+    source_width, source_height = (float(value) for value in source_size)
+    left, top, right, bottom = (float(value) for value in crop_bounds)
+    x_min, x_max, y_min, y_max = bounds
+    width = x_max - x_min
+    height = y_max - y_min
     return (
-        x_min,
-        x_min + width,
-        y_min,
-        y_min + height,
+        x_min + left * width / source_width,
+        x_min + right * width / source_width,
+        y_max - bottom * height / source_height,
+        y_max - top * height / source_height,
     )
 
 
-def empty_display_alignment(
-    source_object,
-    source_size,
-    output_size,
-    placement_bounds,
-):
-    """Return the display size and offset for an edited Image Empty."""
-    source_width, source_height = source_size
-    output_width, output_height = output_size
+def empty_display_alignment(source_object, source_size, output_size, placement_bounds):
+    """Center an edited Image Empty on the selected part of its source."""
     left, top, right, bottom = placement_bounds
-    if (
-        source_width <= 0
-        or source_height <= 0
-        or output_width <= 0
-        or output_height <= 0
-        or right <= left
-        or bottom <= top
-    ):
+    if min(*source_size, *output_size) <= 0 or right <= left or bottom <= top:
         raise ValueError("The edited image placement is invalid")
-    x_min, x_max, y_min, y_max = image_empty_bounds(source_object, source_size)
-    local_width = x_max - x_min
-    local_height = y_max - y_min
-    desired_x_min = x_min + left * local_width / source_width
-    desired_x_max = x_min + right * local_width / source_width
-    desired_y_max = y_max - top * local_height / source_height
-    desired_y_min = y_max - bottom * local_height / source_height
-    desired_width = desired_x_max - desired_x_min
-    desired_height = desired_y_max - desired_y_min
-    display_size = max(desired_width, desired_height)
-    aspect = output_width / output_height
-    if aspect >= 1.0:
-        display_width = display_size
-        display_height = display_size / aspect
-    else:
-        display_width = display_size * aspect
-        display_height = display_size
-    center_x = (desired_x_min + desired_x_max) * 0.5
-    center_y = (desired_y_min + desired_y_max) * 0.5
+    bounds = image_empty_bounds(source_object, source_size)
+    x_min, x_max, y_min, y_max = crop_plane_bounds(bounds, placement_bounds, source_size)
+    display_size = max(x_max - x_min, y_max - y_min)
+    width, height = display_dimensions(display_size, output_size)
     return display_size, (
-        center_x / display_width - 0.5,
-        center_y / display_height - 0.5,
+        (x_min + x_max) * 0.5 / width - 0.5,
+        (y_min + y_max) * 0.5 / height - 0.5,
     )

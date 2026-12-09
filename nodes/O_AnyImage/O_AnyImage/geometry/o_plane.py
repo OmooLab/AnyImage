@@ -41,6 +41,7 @@ class OPlane(CustomGeometryGroup):
             g.JoinGeometry(geometry=(geometry, (thickness > 0.0).switch.geometry(transform_geometry_1, transform_geometry)))
             >> g.SetMaterialIndex()
             >> g.DeleteGeometry.point(selection=g.Compare.integer.less_than(g.Index(), g.DomainSize(geometry=geometry).o.point_count))
+            >> g.SetShadeSmooth.face()
             >> geometry_1
         )
 

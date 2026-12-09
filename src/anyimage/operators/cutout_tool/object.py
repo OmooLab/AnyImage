@@ -7,22 +7,22 @@ import bpy
 from ...common.color_image import (
     create_crop_color_image, material_highlight_threshold,
 )
-from ...common.image import ImageFormat, image_base_name
-from ...common.geometry_image import camera_depth_values
+from ...common.image import ImageFormat, crop_plane_bounds, image_base_name, image_empty_bounds
 from ...common.depth_geometry import (
+    camera_depth_values,
     depth_limit_preset,
     depth_node_direction,
     depth_uniform_scale,
     fit_symmetry_depth_direction,
     reference_and_median_depth,
 )
-from ...common.image_plane import build_image_plane_matrix
+from ...common.conversion import activate_conversion_result, build_image_plane_matrix
+from ...common.image_target import push_edit_undo
 from ...common.material import create_image_material
 from ...common.node import load_node_group, set_modifier_input
 from ...common.viewport import apply_material_preview
 from .geometry import (
     build_reference_mask,
-    crop_plane_bounds,
     build_cutout_shape,
     CUTOUT_ALPHA_THRESHOLD,
 )
@@ -36,6 +36,7 @@ class CutoutSource:
     """Source values needed to create a cutout after the original is gone."""
 
     name: str
+    session_uid: int
     image_name: str
     matrix_world: object
     collection: object
@@ -50,40 +51,24 @@ class CutoutSource:
         fmt = ImageFormat.capture(image)
         threshold = material_highlight_threshold(image, rgba, context.scene)
         left, top, right, bottom = bounds
-        return cls(source.name, image_base_name(image), source.matrix_world.copy(), context.collection,
-                   crop_plane_bounds(source, bounds, rgba.shape[1::-1]), rgba[top:bottom, left:right].copy(), fmt, threshold)
+        local_bounds = crop_plane_bounds(image_empty_bounds(source), bounds, rgba.shape[1::-1])
+        return cls(source.name, source.session_uid, image_base_name(image), source.matrix_world.copy(), context.collection,
+                   local_bounds, rgba[top:bottom, left:right].copy(), fmt, threshold)
 
 
-def create_cutout_mesh_object(source, bounds, base_shape, material):
+def populate_cutout_mesh(mesh, base_shape, material):
     import numpy as np
 
-    source_name = source.name
-    mesh = bpy.data.meshes.new(source_name)
-    mesh_object = None
-    try:
-        mesh.from_pydata(np.asarray(base_shape.vertices).tolist(), [], base_shape.faces)
-        for face in mesh.polygons:
-            face.use_smooth = True
-        uv_layer = mesh.uv_layers.new(name="UVMap")
-        loop_vertices = np.empty(len(mesh.loops), dtype=np.int32)
-        mesh.loops.foreach_get("vertex_index", loop_vertices)
-        loop_uv = np.asarray(base_shape.uv, dtype=np.float32)[loop_vertices]
-        uv_layer.data.foreach_set("uv", loop_uv.ravel())
-        balloon = mesh.attributes.new(name=BALLOON_ATTRIBUTE_NAME, type="FLOAT", domain="POINT")
-        balloon.data.foreach_set("value", np.asarray(base_shape.balloon, dtype=np.float32))
-        mesh.materials.append(material)
-        mesh.update()
-        mesh_object = bpy.data.objects.new(source_name, mesh)
-        source.collection.objects.link(mesh_object)
-        mesh_object.matrix_world = build_image_plane_matrix(source.matrix_world, bounds)
-        mesh_object["o_image_object"] = True
-        return mesh_object
-    except Exception:
-        if mesh_object is not None:
-            bpy.data.objects.remove(mesh_object, do_unlink=True)
-        if mesh.users == 0:
-            bpy.data.meshes.remove(mesh)
-        raise
+    mesh.from_pydata(base_shape.vertices.tolist(), [], base_shape.faces, shade_flat=False)
+    uv_layer = mesh.uv_layers.new(name="UVMap")
+    loop_vertices = np.empty(len(mesh.loops), dtype=np.int32)
+    mesh.loops.foreach_get("vertex_index", loop_vertices)
+    loop_uv = np.asarray(base_shape.uv, dtype=np.float32)[loop_vertices]
+    uv_layer.data.foreach_set("uv", loop_uv.ravel())
+    balloon = mesh.attributes.new(name=BALLOON_ATTRIBUTE_NAME, type="FLOAT", domain="POINT")
+    balloon.data.foreach_set("value", np.asarray(base_shape.balloon, dtype=np.float32))
+    mesh.materials.append(material)
+    mesh.update()
 
 
 def create_cutout_modifier(obj, group, shape, gesture):
@@ -105,7 +90,6 @@ def create_shape_object(
     context,
     source,
     shape,
-    bounds,
     base_shape,
     *,
     depth_pixels=None,
@@ -124,16 +108,15 @@ def create_shape_object(
     mesh_object = None
     try:
         material = create_image_material(
-            color_image, color_image,
-            highlight_threshold=source.highlight_threshold, material_name=source.image_name,
-            normal_image=normal_image,
-            normal_space="OBJECT",
-            scene=context.scene,
+            color_image, material_name=source.image_name, highlight_threshold=source.highlight_threshold,
+            normal_image=normal_image, normal_space="OBJECT",
         )
-        mesh_object = create_cutout_mesh_object(
-            source, bounds, base_shape, material
-        )
-        mesh = mesh_object.data
+        mesh = bpy.data.meshes.new(source.name)
+        populate_cutout_mesh(mesh, base_shape, material)
+        mesh_object = bpy.data.objects.new(source.name, mesh)
+        source.collection.objects.link(mesh_object)
+        mesh_object.matrix_world = build_image_plane_matrix(source.matrix_world, source.bounds)
+        mesh_object["o_image_object"] = True
         node_group = load_node_group(
             CUTOUT_NODE_GROUP_NAMES["DEPTH_SOLID" if shape == "DEPTH_SYMMETRY" else shape]
         )
@@ -145,7 +128,7 @@ def create_shape_object(
             reference_mask = build_reference_mask(content_values, depth_image.size, alpha_threshold)
             depth, valid = camera_depth_values(depth_pixels)
             model_reference, model_median = reference_and_median_depth(depth[valid & reference_mask])
-            uniform_scale = depth_uniform_scale(bounds, depth_image.size, intrinsics, model_reference)
+            uniform_scale = depth_uniform_scale(source.bounds, depth_image.size, intrinsics, model_reference)
             depth_limit = depth_limit_preset(model_median, model_reference, uniform_scale)
             set_modifier_input(modifier, "Depth Scale", 1.0)
             set_modifier_input(modifier, "Uniform Scale", uniform_scale)
@@ -166,10 +149,7 @@ def create_shape_object(
                 symmetry.node_group = symmetry_group
                 symmetry.show_group_selector = False
                 set_modifier_input(symmetry, "Direction", depth_node_direction(direction))
-        for selected in context.selected_objects:
-            selected.select_set(False)
-        mesh_object.select_set(True)
-        context.view_layer.objects.active = mesh_object
+        activate_conversion_result(context, source.session_uid, mesh_object)
         return mesh_object
     except Exception:
         if mesh_object is not None:
@@ -179,12 +159,6 @@ def create_shape_object(
         if material is not None and material.users == 0:
             bpy.data.materials.remove(material)
         raise
-
-
-def push_cutout_undo(shape):
-    message = f"Convert to {shape.replace('_', ' ').title()}"
-    if "FINISHED" not in bpy.ops.ed.undo_push(message=message):
-        raise RuntimeError(f"Unable to create the {message} Undo step")
 
 
 def create_cutout_shape(
@@ -203,38 +177,24 @@ def create_cutout_shape(
     gesture="LASSO",
     report=None,
 ):
-    bounds = source.bounds
     base_shape = build_cutout_shape(
-        context, source, edge_length, selection.values, bounds,
+        context, source, edge_length, selection.values, source.bounds,
         alpha_threshold, fine_outline, report,
     )
     depth_pixels = pad_cutout_images(
-        source.rgba,
-        depth_image,
-        intrinsics,
-        base_shape.mask,
-        boundary_padding,
+        source.rgba, depth_image, intrinsics, base_shape.mask, boundary_padding,
     )
     color_image = create_crop_color_image(source.image_name, source.image_format, source.rgba)
     try:
         apply_material_preview(context)
         result = create_shape_object(
-            context,
-            source,
-            shape,
-            bounds,
-            base_shape,
-            content_values=selection.values,
-            depth_pixels=depth_pixels,
-            alpha_threshold=alpha_threshold,
-            depth_image=depth_image,
-            intrinsics=intrinsics,
-            normal_image=normal_image,
-            color_image=color_image,
-            gesture=gesture,
+            context, source, shape, base_shape, content_values=selection.values,
+            depth_pixels=depth_pixels, alpha_threshold=alpha_threshold,
+            depth_image=depth_image, intrinsics=intrinsics, normal_image=normal_image,
+            color_image=color_image, gesture=gesture,
         )
     finally:
         if color_image.users == 0:
             bpy.data.images.remove(color_image)
-    push_cutout_undo(shape)
+    push_edit_undo(f"Convert to {shape.replace('_', ' ').title()}")
     return result

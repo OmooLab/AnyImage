@@ -4,7 +4,7 @@ from contextlib import contextmanager
 
 import numpy as np
 
-from ...common.image_plane import IMAGE_PLANE_NODE_GROUP_NAME
+from ...common.conversion import IMAGE_PLANE_NODE_GROUP_NAME
 from ...common.image_target import is_image_object
 from ..cutout_tool.shape import CUTOUT_NODE_GROUP_NAMES, IMAGE_REGION_ATTRIBUTE_NAME
 
@@ -15,7 +15,7 @@ SINGLE_REGION_GROUPS = frozenset({
     "O Depth Panorama",
 })
 PROTOCOL_ATTRIBUTES = frozenset({
-    "o_balloon", "o_normal_transform", IMAGE_REGION_ATTRIBUTE_NAME,
+    "o_balloon", "o_normal_transform", "o_normal_reduction", IMAGE_REGION_ATTRIBUTE_NAME,
     "_o_depth_cut", "_o_depth_limit_boundary", "_o_boundary_smooth_weight",
     "_o_boundary_falloff", "_o_cut_boundary", "_o_front_normal", "_o_leaf_id",
     "_o_side_ring_target", "_o_leaf_source_index", "_o_side_base_uv", "_o_side_top_uv",

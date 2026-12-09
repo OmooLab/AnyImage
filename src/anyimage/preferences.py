@@ -1,4 +1,8 @@
+from pathlib import Path
+
 import bpy
+
+DEFAULT_ROOT = Path.home() / ".anyimage"
 
 DEFAULT_MAX_FRAME_RESOLUTION = 2048
 MIN_FRAME_RESOLUTION = 64
@@ -23,6 +27,22 @@ def addon_preferences(context=None):
     )
     addon = preference_context.preferences.addons.get(ADDON_PACKAGE)
     return getattr(addon, "preferences", None)
+
+
+def server_location(path=None):
+    """Read the Server location or persist a new one in Blender preferences."""
+    preferences = addon_preferences()
+    if path is not None:
+        previous = preferences.root
+        preferences.root = str(path)
+        try:
+            if "FINISHED" not in bpy.ops.wm.save_userpref():
+                raise RuntimeError("Unable to save the Server location")
+        except Exception:
+            preferences.root = previous
+            raise
+    configured = getattr(preferences, "root", "")
+    return Path(bpy.path.abspath(configured)) if configured else DEFAULT_ROOT
 
 
 def configured_min_cutout_relative_edge_length(context=None):

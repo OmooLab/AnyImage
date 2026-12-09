@@ -52,18 +52,8 @@ def dashed_line_segments(vertices, dash_length=4.0, gap_length=4.0, offset=0.0):
             phase = (distance_offset + position) % pattern_length
             if phase < dash_length:
                 run_length = min(dash_length - phase, segment_length - position)
-                segments.extend(
-                    (
-                        (
-                            start_x + direction_x * position,
-                            start_y + direction_y * position,
-                        ),
-                        (
-                            start_x + direction_x * (position + run_length),
-                            start_y + direction_y * (position + run_length),
-                        ),
-                    )
-                )
+                for distance in (position, position + run_length):
+                    segments.append((start_x + direction_x * distance, start_y + direction_y * distance))
             else:
                 run_length = min(pattern_length - phase, segment_length - position)
             position += run_length
@@ -171,35 +161,20 @@ def merge_intervals(intervals):
     return tuple((left, right) for left, right in merged)
 
 
-def scanline_union_bands(polygons, step=2.0):
-    """Union simple polygons into local screen-space scanline bands."""
-    polygons = tuple(tuple(polygon) for polygon in polygons if len(polygon) >= 3)
-    if not polygons:
-        return ()
-    minimum_y = math.floor(min(point[1] for polygon in polygons for point in polygon) / step) * step
-    maximum_y = math.ceil(max(point[1] for polygon in polygons for point in polygon) / step) * step
-    bounds = tuple(
-        (
-            tuple(zip(polygon, (*polygon[1:], polygon[0]))),
-            min(point[1] for point in polygon),
-            max(point[1] for point in polygon),
-        )
-        for polygon in polygons
-    )
-    bands = []
-    band_bottom = minimum_y
-    while band_bottom < maximum_y:
-        band_top = min(band_bottom + step, maximum_y)
-        sample_y = (band_bottom + band_top) * 0.5
-        intervals = merge_intervals(
-            interval
-            for edges, bottom, top in bounds
-            if bottom <= sample_y < top
-            for interval in _scanline_intervals(edges, sample_y)
-        )
-        bands.append((band_bottom, band_top, intervals))
-        band_bottom = band_top
-    return tuple(bands)
+def scanline_union_rows(polygons, step=2.0):
+    """Union brush primitives on a fixed screen grid, keeping only covered rows."""
+    rows = {}
+    for polygon in polygons:
+        if len(polygon) < 3:
+            continue
+        edges = tuple(zip(polygon, (*polygon[1:], polygon[0])))
+        first = math.floor(min(y for _, y in polygon) / step)
+        stop = math.ceil(max(y for _, y in polygon) / step)
+        for row in range(first, stop):
+            intervals = _scanline_intervals(edges, (row + 0.5) * step)
+            if intervals:
+                rows.setdefault(row, []).extend(intervals)
+    return {row: merge_intervals(intervals) for row, intervals in rows.items()}
 
 
 def scanline_band_triangles(bands):
@@ -263,15 +238,10 @@ def _closed_edge_loops(edges):
         unused.remove(edge_index)
         loop = [points[start_key], points[current_key]]
         while current_key != start_key:
-            candidates = (
-                candidate
-                for candidate in adjacency[current_key]
-                if candidate[0] in unused
-            )
-            try:
-                edge_index, next_key = next(candidates)
-            except StopIteration:
+            candidate = next((edge for edge in adjacency[current_key] if edge[0] in unused), None)
+            if candidate is None:
                 break
+            edge_index, next_key = candidate
             unused.remove(edge_index)
             current_key = next_key
             loop.append(points[current_key])
@@ -280,33 +250,24 @@ def _closed_edge_loops(edges):
     return tuple(loops)
 
 
-def scanline_outline_segments(bands):
-    """Return only the dashed outer boundary of merged scanline bands."""
-    if not bands:
-        return ()
-    edges = []
+def scanline_edges(bands, lower=()):
+    """Yield sides and exposed lower edges, preserving outline traversal order."""
     for bottom, top, intervals in bands:
         for left, right in intervals:
-            edges.extend(
-                (
-                    ((left, bottom), (left, top)),
-                    ((right, bottom), (right, top)),
-                )
-            )
-    boundaries = [
-        (bands[0][0], (), bands[0][2]),
-        *(
-            (current[0], previous[2], current[2])
-            for previous, current in zip(bands, bands[1:])
-        ),
-        (bands[-1][1], bands[-1][2], ()),
-    ]
-    for y, lower, upper in boundaries:
-        for left, right in (
-            *subtract_intervals(lower, upper),
-            *subtract_intervals(upper, lower),
-        ):
-            edges.append(((left, y), (right, y)))
+            yield (left, bottom), (left, top)
+            yield (right, bottom), (right, top)
+    for bottom, _, intervals in bands:
+        for left, right in (*subtract_intervals(lower, intervals), *subtract_intervals(intervals, lower)):
+            yield (left, bottom), (right, bottom)
+        lower = intervals
+
+
+def scanline_outline_segments(bands):
+    """Close the top band and keep the dash phase continuous around each loop."""
+    if not bands:
+        return ()
+    top = bands[-1][1]
+    edges = scanline_edges((*bands, (top, top, ())))
     return tuple(
         point
         for loop in _closed_edge_loops(edges)

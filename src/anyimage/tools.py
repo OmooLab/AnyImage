@@ -4,8 +4,7 @@ from .operators.cutout_tool import SelectCutoutSelection
 from .operators.frame_tool import FrameImages
 from .operators.frame_tool.operators import FRAME_TOOL_ID
 from .operators.mask_tool import EditImageAlpha, MASK_TOOL_ID
-from .operators.rectify_tool import RectifyImagePerspective
-from .operators.rectify_tool.operators import RECTIFY_TOOL_ID
+from .operators.rectify_tool import RECTIFY_TOOL_ID, RectifyImagePerspective
 
 
 def image_edit_keymap(operator_id, *events):

@@ -3,6 +3,11 @@ from unittest.mock import Mock, patch
 from tests.support.blender import BlenderTestCase
 
 
+def image_empty(name, source="FILE"):
+    return SimpleNamespace(name=name, type="EMPTY", empty_display_type="IMAGE",
+                           data=SimpleNamespace(source=source, frame_duration=2))
+
+
 class FrameToolTest(BlenderTestCase):
     def test_frame_builds_a_canonical_rectangular_screen_path(self):
         self.assertEqual(
@@ -14,20 +19,9 @@ class FrameToolTest(BlenderTestCase):
             (),
         )
 
-
     def test_frame_uses_selected_still_images_and_ignores_other_objects(self):
-        active = SimpleNamespace(
-            name="Active",
-            type="EMPTY",
-            empty_display_type="IMAGE",
-            data=SimpleNamespace(source="FILE"),
-        )
-        other = SimpleNamespace(
-            name="Other",
-            type="EMPTY",
-            empty_display_type="IMAGE",
-            data=SimpleNamespace(source="FILE"),
-        )
+        active = image_empty("Active")
+        other = image_empty("Other")
         mesh = SimpleNamespace(name="Mesh", type="MESH")
         context = SimpleNamespace(
             active_object=active,
@@ -39,20 +33,9 @@ class FrameToolTest(BlenderTestCase):
             (other, active),
         )
 
-
     def test_frame_rejects_active_image_that_is_not_selected(self):
-        active = SimpleNamespace(
-            name="Active",
-            type="EMPTY",
-            empty_display_type="IMAGE",
-            data=SimpleNamespace(source="FILE"),
-        )
-        other = SimpleNamespace(
-            name="Other",
-            type="EMPTY",
-            empty_display_type="IMAGE",
-            data=SimpleNamespace(source="FILE"),
-        )
+        active = image_empty("Active")
+        other = image_empty("Other")
         context = SimpleNamespace(
             active_object=active,
             selected_objects=(other,),
@@ -64,14 +47,8 @@ class FrameToolTest(BlenderTestCase):
         ):
             self.image_frame.selected_frame_sources(context)
 
-
     def test_frame_warns_when_active_is_not_an_image(self):
-        image = SimpleNamespace(
-            name="Image",
-            type="EMPTY",
-            empty_display_type="IMAGE",
-            data=SimpleNamespace(source="FILE"),
-        )
+        image = image_empty("Image")
         mesh = SimpleNamespace(name="Mesh", type="MESH")
         context = SimpleNamespace(
             active_object=mesh,
@@ -87,7 +64,6 @@ class FrameToolTest(BlenderTestCase):
             {"WARNING"},
             "Select an active Image Empty to use an Image tool",
         )
-
 
     def test_frame_modal_can_start_outside_source_projection(self):
         active = SimpleNamespace(name="Active")
@@ -130,20 +106,9 @@ class FrameToolTest(BlenderTestCase):
         modal_handler_add.assert_called_once_with(operator)
         space.draw_handler_remove.assert_called_once_with("handle", "WINDOW")
 
-
     def test_frame_accepts_an_animated_selected_image(self):
-        active = SimpleNamespace(
-            name="Active",
-            type="EMPTY",
-            empty_display_type="IMAGE",
-            data=SimpleNamespace(source="FILE"),
-        )
-        video = SimpleNamespace(
-            name="Video",
-            type="EMPTY",
-            empty_display_type="IMAGE",
-            data=SimpleNamespace(source="MOVIE", frame_duration=2),
-        )
+        active = image_empty("Active")
+        video = image_empty("Video", "MOVIE")
         context = SimpleNamespace(
             active_object=active,
             selected_objects=(active, video),

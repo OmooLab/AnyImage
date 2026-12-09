@@ -52,11 +52,12 @@ def get_color_reference(image, *, refresh=False):
     key = str(image.session_uid)
     cached = _references.get(key)
     metadata = _metadata(image)
-    if cached is not None and cached.image == image and cached.metadata == metadata and not refresh:
+    matches = cached is not None and cached.image == image and cached.metadata == metadata
+    if matches and not refresh:
         return cached
     rgba = image_rgba(image)
     content_digest = pixel_digest(rgba)
-    if cached is not None and cached.image == image and cached.metadata == metadata and cached.content_digest == content_digest:
+    if matches and cached.content_digest == content_digest:
         return cached
     linear = image_rgba_to_linear(image, rgba)
     transfer = prepare_color_reference(linear) if np.any(linear[..., 3] > 0) else None
@@ -67,7 +68,10 @@ def get_color_reference(image, *, refresh=False):
 
 
 def invalidate_color_reference(image):
-    key = str(image.session_uid)
+    _discard_reference(str(image.session_uid))
+
+
+def _discard_reference(key):
     _references.pop(key, None)
     if _previews is not None and key in _previews:
         del _previews[key]
@@ -77,9 +81,7 @@ def release_unused_references(_settings, _context):
     selected = {scene.anyimage_settings.color_reference for scene in bpy.data.scenes}
     keep = {str(image.session_uid) for image in selected if image is not None}
     for key in _references.keys() - keep:
-        del _references[key]
-        if _previews is not None and key in _previews:
-            del _previews[key]
+        _discard_reference(key)
 
 
 def clear_color_references(*_args):
@@ -92,13 +94,14 @@ def clear_color_references(*_args):
         _previews = None
 
 
+def _reference_handlers():
+    handlers = bpy.app.handlers
+    return handlers.load_post, handlers.undo_post, handlers.redo_post
+
+
 def register_color_references():
     clear_color_references._bpy_persistent = True
-    for handlers in (
-        bpy.app.handlers.load_post,
-        bpy.app.handlers.undo_post,
-        bpy.app.handlers.redo_post,
-    ):
+    for handlers in _reference_handlers():
         if clear_color_references not in handlers:
             handlers.append(clear_color_references)
     if invalidate_color_reference not in image_content_handlers:
@@ -106,11 +109,7 @@ def register_color_references():
 
 
 def unregister_color_references():
-    for handlers in (
-        bpy.app.handlers.load_post,
-        bpy.app.handlers.undo_post,
-        bpy.app.handlers.redo_post,
-    ):
+    for handlers in _reference_handlers():
         if clear_color_references in handlers:
             handlers.remove(clear_color_references)
     if invalidate_color_reference in image_content_handlers:

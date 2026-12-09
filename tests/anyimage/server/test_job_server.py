@@ -50,7 +50,7 @@ def test_server_registration_and_metadata_do_not_load_backend_dependencies():
 class JobServerTest(unittest.TestCase):
     def test_model_job_resource_failure_clears_cache_without_retry(self):
         error = onnx_runtime.OnnxResourceError("memory exhausted")
-        manager = SimpleNamespace(sessions=Mock())
+        manager = SimpleNamespace(clear=Mock())
         context = SimpleNamespace(resource=lambda _name: manager)
         handler = Mock(side_effect=error)
 
@@ -59,10 +59,10 @@ class JobServerTest(unittest.TestCase):
 
         self.assertIs(raised.exception, error)
         handler.assert_called_once_with(context, {"value": 1})
-        manager.sessions.close.assert_called_once_with()
+        manager.clear.assert_called_once_with()
 
     def test_model_job_success_and_ordinary_failure_keep_cache(self):
-        manager = SimpleNamespace(sessions=Mock())
+        manager = SimpleNamespace(clear=Mock())
         context = SimpleNamespace(resource=lambda _name: manager)
         success = Mock(return_value={"value": 1})
 
@@ -77,4 +77,4 @@ class JobServerTest(unittest.TestCase):
                 {},
             )
 
-        manager.sessions.close.assert_not_called()
+        manager.clear.assert_not_called()

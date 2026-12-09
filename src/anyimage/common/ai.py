@@ -1,13 +1,20 @@
-"""Shared Blender-side AI setup, validation, UI, and Job parameters."""
+"""Prepare AI jobs and apply image edits on the Blender main thread."""
 
 from pathlib import Path
 
 import bpy
 
-from ..ai_preferences import configured_device, configured_geometry_model
+from ..ai_preferences import configured_device, configured_model
 from ..preferences import addon_preferences
-from ..runtime import JobOperator, runtime
-from .animation import animation_needs_save
+from ..runtime import JobOperator, ai_status, model_files_installed, require_environment, runtime
+from .animation import (
+    animation_needs_save, commit_sequence, result_playback,
+    publish_sequence, sequence_frame, sequence_output,
+)
+from .color_image import save_float_png
+from .hdr_image import save_hdr_image
+from .image import load_image_edit_result
+from .image_input import save_ai_input
 from .image_target import editable_ai_image
 from ..server import model_catalog as shared_model_catalog
 
@@ -27,86 +34,16 @@ def load_result_frames(path, count):
     return array
 
 
-def server_root(location):
-    if not str(location).strip():
-        raise ValueError("Choose a Server Location")
-    selected = Path(location).expanduser().resolve()
-    root = next(
-        (path for path in (selected, *selected.parents) if path.name.lower() == ".anyimage"),
-        selected / ".anyimage",
-    )
-    if root.resolve() != root:
-        raise ValueError("Choose a location with a regular .anyimage directory")
-    return root
-
-
-def inspect_installation(root):
-    status = runtime.inspect_installation(root)
-    missing = []
-    for key in shared_model_catalog.DEFAULT_MODEL_KEYS:
-        model = shared_model_catalog.get_downloadable_model(key)
-        if not model_files_installed(root, model):
-            missing.append(key)
-    return {**status, "missing_models": tuple(missing)}
-
-
-def model_files_installed(root, model):
-    directory = Path(root) / "models" / model.directory_name
-    try:
-        return all((directory / name).stat().st_size == size for name, size, _checksum in model.files)
-    except OSError:
-        return False
-
-
-def model_catalog():
-    """Read local model installation state and the current server snapshot."""
-    errors = runtime.resource("model_manager").get("validation_errors", {})
-    root = runtime.root()
-    return tuple(
-        {
-            **shared_model_catalog.model_record(model, model_files_installed(root, model)),
-            "validation_error": errors.get(model.key, ""),
-        }
-        for model in shared_model_catalog.DOWNLOADABLE_MODELS.values()
-    )
-
-
-def ai_status(models=None):
-    environment_ready = runtime.is_ready()
-    if models is None:
-        models = model_catalog()
-    ready_models = {
-        model["key"] for model in models
-        if model.get("installed") and not model.get("validation_error")
-    }
-    missing_models = tuple(
-        key for key in shared_model_catalog.DEFAULT_MODEL_KEYS if key not in ready_models
-    )
-    return {
-        "environment_ready": environment_ready,
-        "missing_models": missing_models,
-        "ready": environment_ready and not missing_models,
-    }
+def load_float_edit_result(source, rgba, path):
+    if path.suffix == ".exr":
+        save_hdr_image(rgba, path)
+    else:
+        save_float_png(rgba, path)
+    return load_image_edit_result(path, source)
 
 
 def ai_ready():
     return ai_status()["ready"]
-
-
-def draw_ai_setup(layout, status=None):
-    from ..operators.ai_setup import SetupAIServer, DownloadRequiredModels
-
-    if status is None:
-        status = ai_status()
-    if not status["ready"]:
-        operator = DownloadRequiredModels if status["environment_ready"] else SetupAIServer
-        layout.operator(operator.bl_idname, icon="IMPORT")
-    return status
-
-
-def require_environment():
-    if not runtime.is_ready():
-        raise RuntimeError("Install the Any Image Environment first")
 
 
 def invoke_ai_setup_if_needed(operator):
@@ -138,32 +75,67 @@ def model_job_parameters(model):
 
 
 def geometry_job_parameters(context):
-    model = configured_geometry_model(context)
-    parameters = model_job_parameters(model)
     preferences = addon_preferences(context)
+    model = configured_model("geometry_model", preferences)
+    parameters = model_job_parameters(model)
     parameters["resolution_level"] = int(getattr(preferences, "geometry_resolution_level", 3))
     if model == "MOGE3_VITL":
         parameters["refine_steps"] = int(getattr(preferences, "geometry_refine_steps", 1))
     return parameters
 
 
-def invoke_edit(operator, context):
-    if animation_needs_save(operator, editable_ai_image(context)):
-        return {"CANCELLED"}
-    setup = invoke_ai_setup_if_needed(operator)
-    return setup if setup is not None else operator.execute(context)
+class ImageEditJob(JobOperator):
+    """Run an image edit on a still, or prepare and commit a sequence one frame at a time."""
 
+    _source = None
+    _temporary = None
 
-def execute_edit(operator, context):
-    image = editable_ai_image(context)
-    if animation_needs_save(operator, image):
-        return {"CANCELLED"}
-    if getattr(image, "source", None) == "MOVIE":
-        status = bpy.ops.anyimage.extract_frames(after_extract=operator.job_type)
-        return {"FINISHED"} if "RUNNING_MODAL" in status else status
-    return JobOperator.execute(operator, context)
+    def invoke(self, context, _event):
+        if animation_needs_save(self, editable_ai_image(context)):
+            return {"CANCELLED"}
+        setup = invoke_ai_setup_if_needed(self)
+        return setup if setup is not None else self.execute(context)
 
+    def execute(self, context):
+        image = editable_ai_image(context)
+        if animation_needs_save(self, image):
+            return {"CANCELLED"}
+        if getattr(image, "source", None) == "MOVIE":
+            status = bpy.ops.anyimage.extract_frames(after_extract=self.job_type)
+            return {"FINISHED"} if "RUNNING_MODAL" in status else status
+        return JobOperator.execute(self, context)
 
-def push_edit_undo(label):
-    if "FINISHED" not in bpy.ops.ed.undo_push(message=label):
-        raise RuntimeError(f"Unable to create the {label} Undo step")
+    def cleanup(self):
+        if self._temporary:
+            self._temporary.cleanup()
+        self._temporary = self._image_target = self._source = None
+
+    def prepare_frames(self, inputs):
+        label = bpy.app.translations.pgettext_iface("Preparing frames")
+        for index, path in enumerate(inputs):
+            with sequence_frame(self._source, index) as image:
+                save_ai_input(self.prepare_frame(image), path)
+            yield (index + 1) / len(inputs), f"{label} {index + 1}/{len(inputs)}"
+
+    def save_frames(self, path, operation, *, show_alpha=False):
+        from PIL import Image
+
+        target, source = self._image_target, self._source
+        count = source["count"]
+        frames = load_result_frames(path, count)
+        target.validate_binding()
+        result_playback(target.owner, source)
+        label = bpy.app.translations.pgettext_iface("Saving frames")
+        linear = source["format"].is_float
+        extension = "exr" if linear else "png"
+        with sequence_output(source, operation, extension=extension) as (directory, paths):
+            for index, frame in enumerate(frames):
+                pixels = self.result_frame(index, frame)
+                if linear:
+                    save_hdr_image(pixels, paths[index])
+                else:
+                    Image.fromarray(pixels).save(paths[index], compress_level=1)
+                yield (index + 1) / count, f"{label} {index + 1}/{count}"
+            timing = result_playback(target.owner, source)
+            with publish_sequence(directory, paths) as first:
+                commit_sequence(target, first, timing, show_alpha=show_alpha)

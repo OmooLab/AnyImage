@@ -1,46 +1,16 @@
 """External media and Blender playback settings."""
 
 import re
-import shutil
-from contextlib import contextmanager
+from tempfile import TemporaryDirectory
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import bpy
 
-from .image import MOVIE_EXTENSIONS, ImageFormat, image_base_name, image_rgba, image_user_settings, is_animated_image, owner_image, playback_frame, set_edit_settings
-
-
-def media_path(image):
-    if not getattr(image, "filepath", ""):
-        raise ValueError("Animated image requires a readable external file")
-    path = Path(bpy.path.abspath(image.filepath, library=image.library))
-    if not path.is_file():
-        raise ValueError("Animated image requires a readable external file")
-    return path.resolve()
-
-
-def image_size(image):
-    if getattr(image, "source", None) != "SEQUENCE":
-        return tuple(getattr(image, "size", (0, 0)))
-    path = media_path(image)
-    if path.suffix.lower() == ".exr":
-        if all(image.size):
-            return tuple(image.size)
-        try:
-            reader = bpy.data.images.load(str(path), check_existing=False)
-        except RuntimeError as error:
-            raise ValueError("Cannot read the sequence frame") from error
-        try:
-            return tuple(reader.size)
-        finally:
-            bpy.data.images.remove(reader)
-    from PIL import Image
-
-    try:
-        with Image.open(path) as frame:
-            return frame.size
-    except OSError as error:
-        raise ValueError("Cannot read the sequence frame") from error
+from .image import (
+    MOVIE_EXTENSIONS, ImageFormat, image_base_name, image_rgba, image_size, image_user_settings,
+    is_animated_image, media_path, owner_image, playback_frame, set_edit_settings,
+)
 
 
 @contextmanager
@@ -154,7 +124,7 @@ def animation_source(image, owner, *, size=None):
     name = image_base_name(image)
     if digits and image.name == path.name:
         name = path.stem[:-digits].rstrip("._-") or path.stem
-    return dict(name=bpy.path.clean_name(name), path=str(path), digits=digits, start=start, count=count,
+    return dict(project=bpy.data.filepath, name=bpy.path.clean_name(name), path=str(path), digits=digits, start=start, count=count,
                 size=list(size or image_size(image)), format=ImageFormat(expected_space, image.alpha_mode, linear),
                 playback=playback, refresh=owner.image_user.use_auto_refresh)
 
@@ -162,11 +132,20 @@ def animation_source(image, owner, *, size=None):
 def result_playback(owner, source):
     """Validate the source and loop the actual output range at the original scene start."""
     image = owner_image(owner)
-    if (image_user_settings(owner) != source["playback"] or owner.image_user.use_auto_refresh != source["refresh"]
-            or str(media_path(image)) != source["path"]
-            or image.alpha_mode != source["format"].alpha_mode
-            or image.colorspace_settings.name != source["format"].color_space):
-        raise RuntimeError("The source media or playback settings changed")
+    if Path(bpy.data.filepath) != Path(source["project"]):
+        raise RuntimeError(f"{image.name}: Blender project path changed")
+    if media_path(image) != Path(source["path"]):
+        raise RuntimeError(f"{image.name}: source media path changed")
+    fields = ("Frame Start", "Offset", "Frames", "Cyclic")
+    for field, before, current in zip(fields, source["playback"], image_user_settings(owner)):
+        if current != before:
+            raise RuntimeError(f"{image.name}: {field} changed from {before} to {current}")
+    if owner.image_user.use_auto_refresh != source["refresh"]:
+        raise RuntimeError(f"{image.name}: Auto Refresh changed")
+    if image.alpha_mode != source["format"].alpha_mode:
+        raise RuntimeError(f"{image.name}: alpha mode changed")
+    if image.colorspace_settings.name != source["format"].color_space:
+        raise RuntimeError(f"{image.name}: color space changed")
     return owner.image_user.frame_start, source["start"] - 1, source["count"], True
 
 
@@ -229,36 +208,45 @@ def commit_sequence(target, first, timing, *, show_alpha=False):
 
 @contextmanager
 def sequence_output(source, operation=None, *, extension):
-    """Prune obsolete frames only after committing the new sequence."""
+    """Stage frames beside their destination so pending jobs never overwrite each other."""
     name = source["name"]
-    directory = Path(bpy.data.filepath).with_name("AnyImage") / (f"{name}_{operation}" if operation else name)
-    try:
-        directory.mkdir(parents=True)
-        created = True
-    except FileExistsError:
-        if not directory.is_dir():
-            raise
-        created = False
-    try:
-        yield directory
-    except BaseException:
-        if created:
-            shutil.rmtree(directory)
-        raise
-
-    if not created:
-        keep = {sequence_path(directory, source, i, extension) for i in range(source["count"])}
-        for path in directory.iterdir():
-            if path in keep or not re.fullmatch(r"frame\.[0-9]{4,}\.(png|exr)", path.name):
-                continue
-            if path.is_file():
-                try:
-                    path.unlink()
-                except OSError as error:
-                    print(f"Any Image: Could not remove old frame {path}: {error}")
+    directory = Path(source["project"]).with_name("AnyImage") / (f"{name}_{operation}" if operation else name)
+    directory.parent.mkdir(parents=True, exist_ok=True)
+    start, count = source["start"], source["count"]
+    padding = max(4, len(str(start + count - 1)))
+    with TemporaryDirectory(dir=directory.parent, prefix=".frames-") as temp:
+        paths = [Path(temp) / f"frame.{number:0{padding}d}.{extension}" for number in range(start, start + count)]
+        yield directory, paths
 
 
-def sequence_path(directory, source, index, extension):
-    start = source["start"]
-    padding = max(4, len(str(start + source["count"] - 1)))
-    return directory / f"frame.{start + index:0{padding}d}.{extension}"
+@contextmanager
+def publish_sequence(directory, paths):
+    """Replace only the requested frames and restore them if Blender rejects the edit."""
+    outputs = set()
+    backups = set()
+    with ExitStack() as rollback:
+        if not directory.exists():
+            directory.mkdir()
+            rollback.callback(directory.rmdir)
+        for path in paths:
+            output = directory / path.name
+            outputs.add(output)
+            existing = output.is_file()
+            if existing:
+                # Preserve the backup if the OS blocks restoration.
+                backup = output.rename(directory / f"{path.parent.name}-{path.name}.bak")
+                backups.add(backup)
+                rollback.callback(backup.replace, output)
+            path.replace(output)
+            if not existing:
+                rollback.callback(output.unlink, missing_ok=True)
+        yield directory / paths[0].name
+        rollback.pop_all()
+
+    for path in directory.iterdir():
+        obsolete = path not in outputs and re.fullmatch(r"frame\.[0-9]{4,}\.(png|exr)", path.name)
+        if path in backups or (obsolete and path.is_file()):
+            try:
+                path.unlink()
+            except OSError as error:
+                print(f"Any Image: Could not remove old frame {path}: {error}")

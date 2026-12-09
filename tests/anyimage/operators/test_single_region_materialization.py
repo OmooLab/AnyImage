@@ -11,7 +11,7 @@ from anyimage.common.material import create_image_material
 from anyimage.common.node import set_modifier_input
 from anyimage.operators.bake_mesh import BakeMesh
 from anyimage.operators.bake_mesh.geometry import PROTOCOL_ATTRIBUTES, mesh_bake_modifiers
-from anyimage.operators.bake_mesh import materialization
+from anyimage.operators.bake_mesh import materials
 from nodes.O_AnyImage.O_AnyImage.shader.o_texture_to_layer import OTextureToLayer
 from tests.support.planes import create_surface
 from tests.support.panorama import panorama
@@ -25,7 +25,7 @@ def image_object(request):
     if kind == "PANORAMA":
         obj, set_value = panorama(subdivide=1)
         set_value("Horizon Bend", -0.1)
-        obj.data.from_pydata([(0, 0, 0)], [], [])
+        obj.data.from_pydata([(0, 0, 0)], [], [], shade_flat=False)
     else:
         obj, set_value, plane, *_ = create_surface("DEPTH" if kind == "PLANE" else kind)
         if kind == "PLANE":
@@ -44,9 +44,9 @@ def image_object(request):
         normal.pixels.foreach_set(np.tile(np.array([.7, .6, .95, 1], np.float32), 128 * 64))
         normal.pack()
     if kind == "PANORAMA":
-        material = create_image_material(color, color, texture_extension="REPEAT", emission_strength=1.0)
+        material = create_image_material(color, texture_extension="REPEAT", emission_strength=1.0)
     else:
-        material = create_image_material(color, color, normal_image=normal,
+        material = create_image_material(color, normal_image=normal,
                                          normal_space="OBJECT" if kind == "DEPTH" else "TANGENT")
     obj.data.materials.clear()
     obj.data.materials.append(material)
@@ -75,8 +75,8 @@ def test_four_conversions_keep_single_uv_and_existing_images(image_object, monke
     material = obj.active_material
     images = {i.name: i.as_pointer() for i in bpy.data.images}
     expected_color = image_pixels(color).copy()
-    bake = Mock(wraps=materialization.bake_tangent_normal)
-    monkeypatch.setattr(materialization, "bake_tangent_normal", bake)
+    bake = Mock(wraps=materials.bake_tangent_normal)
+    monkeypatch.setattr(materials, "bake_tangent_normal", bake)
     assert BakeMesh.poll(bpy.context)
     operator = SimpleNamespace(report=Mock())
     assert BakeMesh.execute(operator, bpy.context) == {"FINISHED"}
@@ -100,11 +100,18 @@ def test_four_conversions_keep_single_uv_and_existing_images(image_object, monke
     assert actual_faces == final_faces
     assert not set(obj.data.attributes.keys()) & PROTOCOL_ATTRIBUTES
     assert list(obj.data.uv_layers.keys()) == ["UVMap"]
-    assert bake.call_count == int(kind == "DEPTH")
+    assert "sharp_face" not in obj.data.attributes
+    assert bake.call_count == int(kind in {"DEPTH", "RELIEF"})
     if normal is not None:
         assert tuple(normal.size) == (128, 64)
         layer = next(n for n in material.node_tree.nodes if n.type == "GROUP")
         assert not layer.inputs["Object Space"].default_value
+    if kind == "RELIEF":
+        # The uniform source normal should fade to a flat tangent normal at the rim.
+        pixels = image_pixels(normal).reshape(64, 128, 4)
+        np.testing.assert_allclose(pixels[32, 0, :3], (.5, .5, 1), atol=.02)
+        np.testing.assert_allclose(pixels[32, 64, :3], (.6, .55, .987), atol=.01)
+        assert "o_normal_reduction" not in obj.data.attributes
     bpy.context.scene.frame_set(2)
     assert trailing[0].strength == pytest.approx(.6)
 
@@ -145,7 +152,7 @@ def test_single_region_normal_render_survives_attribute_cleanup(image_object, tm
     layer.inputs["Normal Scale"].default_value = strength
     direction = (0, -.2, 0) if kind == "PANORAMA" else (0, -1, 0)
     before = render_material(obj, tmp_path / "before.exr", direction, with_uv_coverage=True)
-    obj.data = materialization.materialize_mesh_and_textures(bpy.context, obj, mesh_bake_modifiers(obj))
+    obj.data = materials.materialize_mesh_and_textures(bpy.context, obj, mesh_bake_modifiers(obj))
     obj.modifiers.clear()
     after = render_material(obj, tmp_path / "after.exr", direction, with_uv_coverage=True)
     np.testing.assert_array_equal(before[1], after[1])
@@ -287,7 +294,7 @@ def test_bake_existing_shadeless_material(image_object, animated):
 @pytest.mark.parametrize("image_object", ["PLANE"], indirect=True)
 def test_baked_color_texture_supports_object_and_node_actions(image_object):
     import anyimage
-    from anyimage import ai_menus as menu
+    from anyimage import ai_ui as menu
     from anyimage.common.image_target import active_texture_node, image_edit_owner
     from anyimage.operators.color_match import MatchColorReference
     from anyimage.operators.remove_background import RemoveImageBackground

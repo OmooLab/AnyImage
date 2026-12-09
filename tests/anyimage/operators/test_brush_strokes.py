@@ -45,10 +45,9 @@ def test_incremental_preview_matches_full_union_when_tail_moves_and_crosses():
             else:
                 path.append(point)
         cache.update(path, 8)
-        reference = {round(bottom / cache.step): intervals
-                     for bottom, _, intervals in polygon_geometry.scanline_union_bands(
-                         polygon_geometry.brush_footprint_polygons(path, 8), cache.step)
-                     if intervals}
+        reference = polygon_geometry.scanline_union_rows(
+            polygon_geometry.brush_footprint_polygons(path, 8), cache.step
+        )
         assert cache.coverage.keys() == reference.keys()
         for row in reference:
             np.testing.assert_allclose(cache.coverage[row], reference[row], atol=1e-10)
@@ -64,7 +63,8 @@ def test_preview_reuses_batches_and_limits_updates_to_changed_rows():
         cache.draw((1, 1, 1, 0.16))
         initial = dict(cache.batches)
         builds = build.call_count
-        with patch.object(cache, "_polygon_rows", wraps=cache._polygon_rows) as rasterize:
+        with patch.object(polygon_geometry, "scanline_union_rows",
+                          wraps=polygon_geometry.scanline_union_rows) as rasterize:
             cache.update(path, 5)
             cache.draw((1, 1, 1, 0.16))
             rasterize.assert_not_called()

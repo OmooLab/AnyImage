@@ -6,13 +6,10 @@ from tempfile import TemporaryDirectory
 import bpy
 
 from ...common.color_image import create_material_color_image
+from ...common.image import display_dimensions
 
 CLIPBOARD_TEXTURE_PROPERTY = "anyimage_clipboard_texture"
 DEFAULT_STENCIL_SIZE = 256.0
-WHITE_BRUSH_COLOR_MODES = {
-    "PAINT_TEXTURE",
-    "PAINT_VERTEX",
-}
 
 PAINT_SETTINGS_BY_MODE = {
     "SCULPT": "sculpt",
@@ -43,10 +40,7 @@ def set_tool_texture(context, image):
         brush.texture = texture
         brush.texture_slot.texture = texture
         brush.texture_slot.map_mode = "STENCIL"
-        brush.stencil_dimension = _stencil_dimensions(
-            image.size,
-            brush.stencil_dimension,
-        )
+        brush.stencil_dimension = _stencil_dimensions(image.size, brush.stencil_dimension)
         if brush.texture != texture or brush.texture_slot.texture != texture:
             raise RuntimeError("Blender did not bind the texture to the active brush")
         _set_unbiased_paint_color(context, brush)
@@ -87,16 +81,13 @@ def set_brush_preview(context, brush, image):
 
 
 def _set_unbiased_paint_color(context, brush):
-    if getattr(context, "mode", "") not in WHITE_BRUSH_COLOR_MODES:
+    if getattr(context, "mode", "") not in {"PAINT_TEXTURE", "PAINT_VERTEX"}:
         return
 
     white = (1.0, 1.0, 1.0)
     brush.color = white
 
-    tool_settings = getattr(context, "tool_settings", None)
-    if tool_settings is None:
-        scene = getattr(context, "scene", None)
-        tool_settings = getattr(scene, "tool_settings", None)
+    tool_settings = _tool_settings(context)
 
     paint_settings = getattr(tool_settings, PAINT_SETTINGS_BY_MODE[context.mode], None)
     unified_settings = getattr(paint_settings, "unified_paint_settings", None)
@@ -107,13 +98,10 @@ def _set_unbiased_paint_color(context, brush):
 
 
 def _ensure_editable_brush(context, brush):
-    brush_library = getattr(brush, "library", None)
-    brush_is_editable = getattr(brush, "is_editable", True)
-    if brush_library is None and brush_is_editable:
-        return brush
-
-    if brush_library is not None:
+    if getattr(brush, "library", None) is not None:
         return _copy_and_activate_library_brush(context, brush)
+    if getattr(brush, "is_editable", True):
+        return brush
 
     make_local = getattr(brush, "make_local", None)
     if make_local is None:
@@ -168,30 +156,23 @@ def _find_or_create_image_texture(image):
 
 
 def _stencil_dimensions(image_size, current_dimensions):
-    width, height = image_size
-    if width <= 0 or height <= 0:
+    if min(image_size) <= 0:
         raise RuntimeError("The clipboard image has invalid dimensions")
 
     stencil_size = max(current_dimensions, default=DEFAULT_STENCIL_SIZE)
     if stencil_size <= 0:
         stencil_size = DEFAULT_STENCIL_SIZE
-    if width >= height:
-        return stencil_size, stencil_size * height / width
-    return stencil_size * width / height, stencil_size
+    return display_dimensions(stencil_size, image_size)
+
+
+def _tool_settings(context):
+    return getattr(context, "tool_settings", None) or getattr(getattr(context, "scene", None), "tool_settings", None)
 
 
 def active_brush(context):
     mode = getattr(context, "mode", "")
-    tool_settings = getattr(context, "tool_settings", None)
-    if tool_settings is None:
-        scene = getattr(context, "scene", None)
-        tool_settings = getattr(scene, "tool_settings", None)
-
-    settings_name = PAINT_SETTINGS_BY_MODE.get(mode)
-    if settings_name is not None:
-        paint_settings = getattr(tool_settings, settings_name, None)
-        brush = getattr(paint_settings, "brush", None)
-        if brush is not None:
+    if mode in PAINT_SETTINGS_BY_MODE:
+        paint = getattr(_tool_settings(context), PAINT_SETTINGS_BY_MODE[mode], None)
+        if (brush := getattr(paint, "brush", None)) is not None:
             return brush
-
     return getattr(context, "brush", None)

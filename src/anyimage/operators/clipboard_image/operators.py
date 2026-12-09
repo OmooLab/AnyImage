@@ -1,6 +1,7 @@
 import bpy
 
 from .actions import (
+    clipboard_source,
     paste_image,
     paste_movie,
     paste_location,
@@ -8,7 +9,6 @@ from .actions import (
     replace_pasted_image,
     target_for_context,
 )
-from .cache import clipboard_source
 from ...common.image import MOVIE_EXTENSIONS
 from ...common.viewport import redraw_area
 from .brush import active_brush, set_brush_preview
@@ -33,9 +33,7 @@ class PasteClipboardImage(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        if not clipboard_image_supported():
-            return False
-        return target_for_context(context) is not None
+        return clipboard_image_supported() and target_for_context(context) is not None
 
     def invoke(self, context, event):
         location = paste_location(context, event)

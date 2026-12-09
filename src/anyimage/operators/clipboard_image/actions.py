@@ -1,3 +1,7 @@
+import hashlib
+import tempfile
+from contextlib import contextmanager
+from pathlib import Path
 from dataclasses import dataclass
 
 import bpy
@@ -5,7 +9,10 @@ import bpy
 from ...common.color_image import create_material_color_image
 from ...common.image import (
     CLIPBOARD_HASH_PROPERTY,
+    assign_owner_image,
     image_content_state,
+    image_pixels,
+    owner_image,
     pack_image_result,
     is_image_empty,
     set_playback,
@@ -13,9 +20,9 @@ from ...common.image import (
     has_other_image_user,
 )
 from ...preferences import addon_preferences
-from .cache import CLIPBOARD_CONTENT_PROPERTY
 from .brush import PAINT_SETTINGS_BY_MODE, active_brush, set_tool_texture
 
+CLIPBOARD_CONTENT_PROPERTY = "anyimage_clipboard_content_sha256"
 REFERENCE_IMAGE_SIZE = 5.0
 NODE_HEADER_HEIGHT = 20.0
 NODE_TYPES = {
@@ -26,21 +33,60 @@ NODE_TYPES = {
 WORLD_TEXTURE_NODE_TYPE = "ShaderNodeTexEnvironment"
 IMAGE_NODE_TYPES = {*NODE_TYPES.values(), WORLD_TEXTURE_NODE_TYPE, "GeometryNodeInputImage"}
 
+
+@contextmanager
+def clipboard_source(image_data, suffix):
+    """Keep the source file available until the pasted image is committed."""
+    image_hash = hashlib.sha256(image_data).hexdigest()
+    existing = _find_packed_clipboard_image(image_hash)
+    if existing is not None:
+        yield existing
+        return
+    with tempfile.TemporaryDirectory(prefix="blender-clipboard-") as directory:
+        path = Path(directory) / ("clipboard" + suffix)
+        path.write_bytes(image_data)
+        image = bpy.data.images.load(str(path), check_existing=False)
+        try:
+            image.name = "Clipboard"
+            image[CLIPBOARD_HASH_PROPERTY] = image_hash
+            image[CLIPBOARD_CONTENT_PROPERTY] = _clipboard_content_hash(image)
+            yield image
+        finally:
+            if image.users == 0:
+                bpy.data.images.remove(image)
+
+
+def _find_packed_clipboard_image(image_hash):
+    for image in bpy.data.images:
+        if image.get(CLIPBOARD_HASH_PROPERTY) != image_hash or not image.packed_files:
+            continue
+        baseline = image.get(CLIPBOARD_CONTENT_PROPERTY)
+        if not baseline:
+            continue
+        try:
+            if _clipboard_content_hash(image) == baseline:
+                return image
+        except (RuntimeError, ValueError, ReferenceError, OSError):
+            continue
+    return None
+
+
+def _clipboard_content_hash(image):
+    """Fingerprint current pixels and interpretation without changing the image."""
+    digest = hashlib.sha256()
+    digest.update(repr((tuple(image.size), image.colorspace_settings.name, image.alpha_mode)).encode())
+    digest.update(image_pixels(image))
+    return digest.hexdigest()
+
+
 def target_for_context(context):
-    area = getattr(context, "area", None)
-    area_type = getattr(area, "type", None)
-    if area_type == "VIEW_3D":
+    area = getattr(getattr(context, "area", None), "type", None)
+    if area == "VIEW_3D":
         mode = getattr(context, "mode", "OBJECT")
         if mode in PAINT_SETTINGS_BY_MODE:
             return "TOOL_TEXTURE"
-        if mode == "OBJECT":
-            return "IMAGE_EMPTY"
-        return None
-    if area_type != "NODE_EDITOR":
-        return None
-
-    tree_type = getattr(getattr(context, "space_data", None), "tree_type", None)
-    if tree_type in NODE_TYPES:
+        return "IMAGE_EMPTY" if mode == "OBJECT" else None
+    if area == "NODE_EDITOR" and getattr(getattr(context, "space_data", None), "tree_type", None) in NODE_TYPES:
         return "NODE"
     return None
 
@@ -53,13 +99,6 @@ class ClipboardImageTarget:
     owner: object
     brush: object = None
 
-    def assign_image(self, image):
-        """Bind an image to the selected owner without changing its settings."""
-        if is_image_empty(self.owner):
-            self.owner.data = image
-        else:
-            _assign_node_image(self.owner, image)
-
 
 def replacement_for_context(context):
     """Resolve a single image owner and validate its editable datablocks."""
@@ -70,7 +109,7 @@ def replacement_for_context(context):
         if len(selected) != 1 or not is_image_empty(selected[0]):
             return None
         owner = selected[0]
-        image, owners = owner.data, (owner,)
+        owners = (owner,)
     elif target == "NODE":
         space = context.space_data
         tree = getattr(space, "edit_tree", None) or getattr(space, "node_tree", None)
@@ -79,24 +118,22 @@ def replacement_for_context(context):
         selected = [node for node in tree.nodes if node.select]
         if len(selected) != 1 or selected[0].bl_idname not in IMAGE_NODE_TYPES:
             return None
-        node = selected[0]
-        owner = node
-        image = getattr(node, "image", None)
-        if not hasattr(node, "image"):
-            socket = node.inputs.get("Image")
+        owner = selected[0]
+        if not hasattr(owner, "image"):
+            socket = owner.inputs.get("Image")
             if socket is None or socket.is_linked:
                 return None
-            image = socket.default_value
         owners = (tree,)
     elif target == "TOOL_TEXTURE":
         brush = active_brush(context)
         texture = getattr(brush, "texture", None)
         if texture is None or texture.type != "IMAGE":
             return None
-        image, owners = texture.image, (brush, texture)
+        owners = (brush, texture)
         owner = texture
     else:
         return None
+    image = owner_image(owner)
     if image is None:
         return None
     if any(not owner.is_editable or owner.library is not None for owner in (*owners, image)):
@@ -138,7 +175,7 @@ def replace_pasted_image(target, image):
                 texture.image = destination
                 target.brush.texture = texture
             elif shared:
-                target.assign_image(destination)
+                assign_owner_image(target.owner, destination)
             if target.brush is not None:
                 target.brush.texture.update_tag()
                 target.brush.update_tag()
@@ -147,7 +184,7 @@ def replace_pasted_image(target, image):
                 target.brush.texture = target.owner
                 bpy.data.textures.remove(texture)
             elif shared:
-                target.assign_image(source)
+                assign_owner_image(target.owner, source)
             if content is not None:
                 restore_image_content(source, content)
             raise
@@ -208,7 +245,10 @@ def add_reference_image(context, image, location=None):
             set_playback(reference, (context.scene.frame_current, 0, image.frame_duration, True))
         context.collection.objects.link(reference)
         _place_in_view(context, reference, location)
-        _select_only(context, reference)
+        for obj in getattr(context, "selected_objects", ()):
+            obj.select_set(False)
+        reference.select_set(True)
+        context.view_layer.objects.active = reference
     except Exception:
         bpy.data.objects.remove(reference, do_unlink=True)
         raise
@@ -228,18 +268,9 @@ def _place_in_view(context, target_object, location=None):
         target_object.rotation_euler = region_data.view_rotation.to_euler()
 
 
-def _select_only(context, obj):
-    for selected_object in getattr(context, "selected_objects", ()):
-        selected_object.select_set(False)
-    obj.select_set(True)
-    context.view_layer.objects.active = obj
-
-
 def add_image_node(context, image, location=None):
     space = context.space_data
-    node_tree = getattr(space, "edit_tree", None)
-    if node_tree is None:
-        node_tree = getattr(space, "node_tree", None)
+    node_tree = getattr(space, "edit_tree", None) or getattr(space, "node_tree", None)
     if node_tree is None:
         raise RuntimeError("The Node Editor has no editable node tree")
 
@@ -249,9 +280,11 @@ def add_image_node(context, image, location=None):
 
     node = node_tree.nodes.new(node_type)
     try:
-        _assign_node_image(node, image)
+        assign_owner_image(node, image)
         node.location = _node_location(context, None) if location is None else location[:2]
-        _select_only_node(node_tree, node)
+        for other in node_tree.nodes:
+            other.select = other == node
+        node_tree.nodes.active = node
     except Exception:
         node_tree.nodes.remove(node)
         raise
@@ -259,73 +292,34 @@ def add_image_node(context, image, location=None):
 
 
 def _node_type_for_space(space):
-    if _is_world_shader_space(space):
-        return WORLD_TEXTURE_NODE_TYPE
-    return NODE_TYPES.get(getattr(space, "tree_type", None))
-
-
-def _is_world_shader_space(space):
-    if getattr(space, "tree_type", None) != "ShaderNodeTree":
-        return False
-    if getattr(space, "shader_type", None) == "WORLD":
-        return True
-
-    owner_id = getattr(space, "id", None)
-    owner_rna = getattr(owner_id, "bl_rna", None)
-    return getattr(owner_rna, "identifier", None) == "World"
-
-
-def _assign_node_image(node, image):
-    if hasattr(node, "image"):
-        node.image = image
-        return
-
-    # Geometry Nodes 的 Image Texture 把图片存在 Image socket，而非 node.image。
-    image_input = node.inputs.get("Image")
-    if image_input is None or not hasattr(image_input, "default_value"):
-        raise RuntimeError("The image node has no assignable image input")
-    image_input.default_value = image
+    if space.tree_type == "ShaderNodeTree":
+        owner = getattr(getattr(space, "id", None), "bl_rna", None)
+        if getattr(space, "shader_type", None) == "WORLD" or getattr(owner, "identifier", None) == "World":
+            return WORLD_TEXTURE_NODE_TYPE
+    return NODE_TYPES.get(space.tree_type)
 
 
 def _node_location(context, event):
-    if event is not None:
-        region = getattr(context, "region", None)
-        view2d = getattr(region, "view2d", None)
-        if view2d is not None:
-            view_x, view_y = view2d.region_to_view(
-                event.mouse_region_x,
-                event.mouse_region_y,
-            )
-            system = getattr(getattr(context, "preferences", None), "system", None)
-            ui_scale = float(getattr(system, "ui_scale", 1.0) or 1.0)
-            return (
-                (view_x - NODE_HEADER_HEIGHT * 1.5) / ui_scale,
-                (view_y + NODE_HEADER_HEIGHT * 0.5) / ui_scale,
-            )
-
-    cursor_location = getattr(context.space_data, "cursor_location", None)
-    if cursor_location is not None:
-        return cursor_location
-    return (0.0, 0.0)
+    view = getattr(getattr(context, "region", None), "view2d", None)
+    if event is None or view is None:
+        cursor = getattr(context.space_data, "cursor_location", None)
+        return (0.0, 0.0) if cursor is None else cursor
+    x, y = view.region_to_view(event.mouse_region_x, event.mouse_region_y)
+    system = getattr(getattr(context, "preferences", None), "system", None)
+    scale = float(getattr(system, "ui_scale", 1.0) or 1.0)
+    return (x - NODE_HEADER_HEIGHT * 1.5) / scale, (y + NODE_HEADER_HEIGHT * 0.5) / scale
 
 
 def paste_location(context, event=None):
     target = target_for_context(context)
-    if target == "IMAGE_EMPTY":
-        return _view3d_location(context, event)
     if target == "NODE":
         return _node_location(context, event)
-    return None
-
-
-def _view3d_location(context, event=None):
+    if target != "IMAGE_EMPTY":
+        return None
     cursor_location = context.scene.cursor.location
-    if event is None:
-        return cursor_location.copy()
-
     region = getattr(context, "region", None)
     region_data = getattr(context, "region_data", None)
-    if region is None or region_data is None:
+    if event is None or region is None or region_data is None:
         return cursor_location.copy()
 
     from bpy_extras.view3d_utils import region_2d_to_location_3d
@@ -336,10 +330,3 @@ def _view3d_location(context, event=None):
         (event.mouse_region_x, event.mouse_region_y),
         cursor_location,
     )
-
-
-def _select_only_node(node_tree, node):
-    for existing_node in node_tree.nodes:
-        existing_node.select = False
-    node.select = True
-    node_tree.nodes.active = node

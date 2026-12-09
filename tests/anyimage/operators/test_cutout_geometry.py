@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 import bpy
+from anyimage.common.image import crop_plane_bounds, image_empty_bounds
 import numpy as np
 from mathutils import Matrix
 
@@ -32,11 +33,7 @@ def test_cutout_crop_bounds_map_to_the_source_plane():
         empty_image_offset=(-0.5, -0.5),
     )
 
-    bounds = cutout_geometry.crop_plane_bounds(
-        source,
-        (50, 25, 150, 75),
-        (200, 100),
-    )
+    bounds = crop_plane_bounds(image_empty_bounds(source), (50, 25, 150, 75), (200, 100))
 
     np.testing.assert_allclose(bounds, (-0.5, 0.5, -0.25, 0.25))
 
@@ -76,7 +73,7 @@ def test_small_selection_generates_a_centered_mesh_with_source_uvs():
         empty_display_size=2.0, empty_image_offset=(-0.5, -0.5),
     )
     crop = (2046, 2046, 2050, 2050)
-    bounds = cutout_geometry.crop_plane_bounds(source, crop, source.data.size)
+    bounds = crop_plane_bounds(image_empty_bounds(source), crop, source.data.size)
     shape = cutout_geometry.build_cutout_shape(bpy.context, source, .5, np.ones((4, 4)), bounds)
     assert len(shape.faces) > 0
     xz = shape.vertices[:, (0, 2)]

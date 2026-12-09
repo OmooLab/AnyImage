@@ -1,17 +1,11 @@
-from .preferences import (
-    ADDON_PACKAGE,
-    addon_preferences,
-    PreferencesLite,
-)
-from pathlib import Path
-import bpy
 import platform
 import sys
-from .server.media.input import (
-    DEFAULT_MAX_AI_INPUT_SIZE,
-    MAX_MAX_AI_INPUT_SIZE,
-    MIN_MAX_AI_INPUT_SIZE,
-)
+
+import bpy
+
+from .preferences import ADDON_PACKAGE, DEFAULT_ROOT, PreferencesLite, addon_preferences, server_location
+from .operators.ai_setup import DownloadModel, SetupAIServer, draw_ai_setup
+from .runtime import ai_status, runtime
 from .server.model_catalog import (
     BACKGROUND_MODELS,
     MOGE_MODELS,
@@ -21,20 +15,26 @@ from .server.model_catalog import (
     UPSCALE_MODELS,
 )
 
-DEFAULT_ROOT = Path.home() / ".anyimage"
+DEFAULT_MAX_AI_INPUT_SIZE = 2048
+MIN_MAX_AI_INPUT_SIZE = 256
+MAX_MAX_AI_INPUT_SIZE = 8192
 DEVICE_LABELS = {
     "directml": ("DirectML", "Windows GPU (DirectML)"),
     "coreml": ("CoreML", "Apple CoreML"),
     "cpu": ("CPU", "CPU"),
 }
-UPSCALE_MODEL_ITEMS = tuple(
-    (model.key, f"{model.tier} | {model.label}", model.description, model.enum_value)
-    for model in UPSCALE_MODELS.values()
-)
-BACKGROUND_MODEL_ITEMS = tuple(
-    (model.key, f"{model.tier} | {model.label}", model.description, model.enum_value)
-    for model in BACKGROUND_MODELS.values()
-)
+MODEL_PROPERTIES = {
+    "geometry_model": (MOGE_MODELS, DEFAULT_GEOMETRY_MODEL_KEY, "Depth & Normal Model"),
+    "background_model": (BACKGROUND_MODELS, DEFAULT_BACKGROUND_MODEL_KEY, "AI Remove Background"),
+    "upscale_model": (UPSCALE_MODELS, DEFAULT_UPSCALE_MODEL_KEY, "AI Upscale Image"),
+}
+
+
+def model_items(models):
+    return tuple(
+        (model.key, f"{model.tier} | {model.label}", model.description, model.enum_value)
+        for model in models.values()
+    )
 
 
 def migrate_root_preference():
@@ -47,24 +47,8 @@ def migrate_root_preference():
     del preferences["storage_root"]
 
 
-def root(path=None):
-    """Read the Server location or persist a new one in Blender preferences."""
-    preferences = addon_preferences()
-    if path is not None:
-        previous = preferences.root
-        preferences.root = str(path)
-        try:
-            if "FINISHED" not in bpy.ops.wm.save_userpref():
-                raise RuntimeError("Unable to save the Server location")
-        except Exception:
-            preferences.root = previous
-            raise
-    configured = getattr(preferences, "root", "")
-    return Path(bpy.path.abspath(configured)) if configured else DEFAULT_ROOT
-
-
-def _configured_model(context, property_name, models, default):
-    preferences = addon_preferences(context)
+def configured_model(property_name, preferences):
+    models, default, _ = MODEL_PROPERTIES[property_name]
     model = getattr(preferences, property_name, default)
     if model not in models:
         setattr(preferences, property_name, default)
@@ -76,24 +60,25 @@ def configured_device():
     return getattr(addon_preferences(), "device", "AUTO").lower()
 
 
-def configured_geometry_model(context=None):
-    return _configured_model(context, "geometry_model", MOGE_MODELS, DEFAULT_GEOMETRY_MODEL_KEY)
-
-
-def configured_background_model(context=None):
-    return _configured_model(
-        context, "background_model", BACKGROUND_MODELS, DEFAULT_BACKGROUND_MODEL_KEY
-    )
-
-
-def configured_upscale_model(context=None):
-    return _configured_model(context, "upscale_model", UPSCALE_MODELS, DEFAULT_UPSCALE_MODEL_KEY)
-
-
 def configured_max_ai_input_size(context=None):
     preferences = addon_preferences(context)
     value = int(getattr(preferences, "max_ai_input_size", DEFAULT_MAX_AI_INPUT_SIZE))
     return min(max(value, MIN_MAX_AI_INPUT_SIZE), MAX_MAX_AI_INPUT_SIZE)
+
+
+def limited_image_size(image_size, max_input_size):
+    """Fit a model input to the configured longest edge without upscaling."""
+    width, height = map(int, image_size)
+    if width < 1 or height < 1:
+        raise ValueError("Image dimensions must be positive")
+    maximum = int(max_input_size)
+    if not 1 <= maximum <= MAX_MAX_AI_INPUT_SIZE:
+        raise ValueError(f"Maximum AI Input Size must be between 1 and {MAX_MAX_AI_INPUT_SIZE} pixels")
+    longest = max(width, height)
+    if longest <= maximum:
+        return width, height
+    scale = maximum / longest
+    return max(1, round(width * scale)), max(1, round(height * scale))
 
 
 def supports_coreml():
@@ -154,7 +139,7 @@ class Preferences(PreferencesLite):
     upscale_model: bpy.props.EnumProperty(
         name="Upscale Image Model",
         description="Model used to upscale images",
-        items=UPSCALE_MODEL_ITEMS,
+        items=model_items(UPSCALE_MODELS),
         default=DEFAULT_UPSCALE_MODEL_KEY,
     )
 
@@ -171,7 +156,7 @@ class Preferences(PreferencesLite):
     background_model: bpy.props.EnumProperty(
         name="Remove Background Model",
         description="Model used to remove image backgrounds",
-        items=BACKGROUND_MODEL_ITEMS,
+        items=model_items(BACKGROUND_MODELS),
         default=DEFAULT_BACKGROUND_MODEL_KEY,
     )
 
@@ -201,25 +186,15 @@ class Preferences(PreferencesLite):
     )
 
     def draw(self, _context):
-        from .operators.ai_setup import SetupAIServer
-        from .common.ai import ai_status, model_catalog, draw_ai_setup
-        from .runtime import runtime
-
         layout = self.layout
-        catalog = model_catalog()
-        status = ai_status(catalog)
-        models = {model["key"]: model for model in catalog}
-
+        status = ai_status()
         server = self._draw_box(layout, "AI Server")
         location_row = server.row(align=True)
-        location_row.label(text=str(root()), icon="FILE_FOLDER")
+        location_row.label(text=str(server_location()), icon="FILE_FOLDER")
         if not status["environment_ready"]:
             setup_row = server.row(align=True)
             setup_row.enabled = (runtime.state() == "UNAVAILABLE")
-            setup_row.operator(
-                SetupAIServer.bl_idname,
-                icon="IMPORT",
-            )
+            setup_row.operator(SetupAIServer.bl_idname, icon="IMPORT")
         else:
             storage_actions = location_row.row(align=True)
             storage_actions.operator("anyimage.migrate_storage", icon="FILE_FOLDER")
@@ -232,63 +207,19 @@ class Preferences(PreferencesLite):
             ai.prop(self, "device")
             ai.prop(self, "max_ai_input_size")
             ai.separator(type="LINE")
-            self._draw_model_property(
-                ai,
-                "geometry_model",
-                models,
-                DEFAULT_GEOMETRY_MODEL_KEY,
-                "Depth & Normal Model",
-            )
-            self._draw_model_property(
-                ai,
-                "background_model",
-                models,
-                DEFAULT_BACKGROUND_MODEL_KEY,
-                "AI Remove Background",
-            )
-            self._draw_model_property(
-                ai,
-                "upscale_model",
-                models,
-                DEFAULT_UPSCALE_MODEL_KEY,
-                "AI Upscale Image",
-            )
+            for name, (_, _, label) in MODEL_PROPERTIES.items():
+                key = configured_model(name, self)
+                split = ai.split(factor=0.58, align=True)
+                split.column(align=True).prop(self, name, text="")
+                self._draw_model_status(split.column(align=True), status["models"].get(key), label)
             ai.prop(self, "geometry_resolution_level")
             if self.geometry_model == "MOGE3_VITL":
                 ai.prop(self, "geometry_refine_steps")
 
         super().draw(_context)
 
-    def _draw_model_property(
-        self,
-        layout,
-        property_name,
-        models,
-        default_model_key,
-        ready_label,
-    ):
-        model_key = getattr(self, property_name, default_model_key)
-        choices = {
-            "geometry_model": MOGE_MODELS,
-            "background_model": BACKGROUND_MODELS,
-            "upscale_model": UPSCALE_MODELS,
-        }
-        if model_key not in choices[property_name]:
-            model_key = default_model_key
-            setattr(self, property_name, model_key)
-        split = layout.split(factor=0.58, align=True)
-        split.column(align=True).prop(self, property_name, text="")
-        self._draw_model_status(
-            split.column(align=True),
-            models.get(model_key),
-            ready_label,
-        )
-
     @staticmethod
     def _draw_model_status(layout, model, ready_label):
-        from .operators.ai_setup import DownloadModel
-        from .runtime import runtime
-
         row = layout.row(align=True)
         if model is None:
             row.label(text="Unavailable", icon="ERROR")

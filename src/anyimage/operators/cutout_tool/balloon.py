@@ -1,14 +1,16 @@
 """Compute Poisson and Teddy height profiles for Cutout meshes."""
 
-import math
+import numpy as np
+from scipy.sparse import coo_matrix, diags
+from scipy.sparse.linalg import cg
+
+from .contours import contour_edge_indices
 
 
 DEFAULT_INFLATION = 0.45
 
 
 def distances_to_contour(points, contour):
-    import numpy as np
-
     points = np.asarray(points, dtype=np.float64)
     contour = np.asarray(contour, dtype=np.float64)
     squared = np.full(len(points), np.inf, dtype=np.float64)
@@ -31,15 +33,12 @@ def distances_to_contour(points, contour):
 
 
 def chordal_axis(contour, epsilon=1e-9):
-    import numpy as np
     from mathutils import Vector
     from mathutils.geometry import delaunay_2d_cdt
 
     contour = np.asarray(contour, dtype=np.float64)
     boundary_count = len(contour)
-    boundary_edges = [
-        (index, (index + 1) % boundary_count) for index in range(boundary_count)
-    ]
+    boundary_edges = contour_edge_indices([contour])
     result = delaunay_2d_cdt(
         [Vector(point) for point in contour],
         boundary_edges,
@@ -47,51 +46,34 @@ def chordal_axis(contour, epsilon=1e-9):
         1,
         epsilon,
     )
-    points = np.asarray(
-        [tuple(point) for point in result[0]],
-        dtype=np.float64,
-    )
-    triangles = [tuple(face) for face in result[2] if len(face) == 3]
+    points = np.asarray(result[0], dtype=np.float64)
     boundary = {tuple(sorted(edge)) for edge in boundary_edges}
     node_indices = {}
     nodes = []
     segments = set()
 
     def edge_node(edge):
-        key = ("edge", *tuple(sorted(edge)))
+        key = tuple(sorted(edge))
         if key not in node_indices:
             node_indices[key] = len(nodes)
             nodes.append((points[edge[0]] + points[edge[1]]) * 0.5)
         return node_indices[key]
 
-    for face_index, face in enumerate(triangles):
-        edges = [
-            (face[0], face[1]),
-            (face[1], face[2]),
-            (face[2], face[0]),
-        ]
-        internal = [edge for edge in edges if tuple(sorted(edge)) not in boundary]
-        internal_nodes = [edge_node(edge) for edge in internal]
+    for face in result[2]:
+        if len(face) != 3:
+            continue
+        edges = zip(face, face[1:] + face[:1])
+        internal_nodes = [edge_node(edge) for edge in edges if tuple(sorted(edge)) not in boundary]
         if len(internal_nodes) == 2:
             segments.add(tuple(sorted(internal_nodes)))
         elif len(internal_nodes) == 3:
-            key = ("face", face_index)
             center_index = len(nodes)
-            node_indices[key] = center_index
             nodes.append(points[list(face)].mean(axis=0))
             for midpoint_index in internal_nodes:
                 segments.add(tuple(sorted((center_index, midpoint_index))))
 
     if not nodes:
-        center = contour.mean(axis=0)
-        return (
-            np.asarray((center,), dtype=np.float64),
-            [],
-            np.asarray(
-                (distances_to_contour((center,), contour)[0],),
-                dtype=np.float64,
-            ),
-        )
+        nodes.append(contour.mean(axis=0))
 
     nodes = np.asarray(nodes, dtype=np.float64)
     radii = distances_to_contour(nodes, contour)
@@ -128,34 +110,20 @@ def chordal_axis(contour, epsilon=1e-9):
     return nodes, sorted(active), radii
 
 
-def smooth_interior_heights(
-    heights,
-    planar_faces,
-    boundary_mask,
-    iterations=2,
-    factor=0.3,
-):
-    import numpy as np
-
+def smooth_interior_heights(heights, planar_faces, boundary_mask, iterations=2, factor=0.3):
+    """Blend each interior height with the mean of its interior neighbors."""
     values = np.asarray(heights, dtype=np.float64).copy()
-    boundary_mask = np.asarray(boundary_mask, dtype=bool)
-    neighbors = [set() for _index in range(len(values))]
-    for face in planar_faces:
-        for start, end in zip(face, face[1:] + face[:1]):
-            neighbors[start].add(end)
-            neighbors[end].add(start)
-    interior_neighbors = []
-    for index in np.flatnonzero(~boundary_mask):
-        adjacent = [neighbor for neighbor in neighbors[index] if not boundary_mask[neighbor]]
-        if adjacent:
-            interior_neighbors.append((index, adjacent))
-    for _iteration in range(iterations):
-        updated = values.copy()
-        for index, adjacent in interior_neighbors:
-            average = float(values[adjacent].mean())
-            updated[index] = values[index] * (1.0 - factor) + average * factor
-        updated[boundary_mask] = 0.0
-        values = updated
+    faces = np.asarray(planar_faces, dtype=int).reshape(-1, 3)
+    edges = np.stack((faces, np.roll(faces, -1, axis=1)), axis=-1).reshape(-1, 2)
+    edges = edges[~boundary_mask[edges].any(axis=1)]
+    adjacency = coo_matrix((np.ones(len(edges)), tuple(edges.T)), shape=(len(values), len(values)))
+    adjacency = (adjacency + adjacency.T).astype(bool)
+    degree = np.asarray(adjacency.sum(axis=1)).ravel()
+    connected = degree > 0
+    for _ in range(iterations):
+        average = (adjacency @ values)[connected] / degree[connected]
+        values[connected] += factor * (average - values[connected])
+        values[boundary_mask] = 0
     return values
 
 
@@ -166,8 +134,6 @@ def teddy_balloon_heights(
     boundary_mask,
     inflation,
 ):
-    import numpy as np
-
     points = np.asarray(planar_points, dtype=np.float64)
     boundary_mask = np.asarray(boundary_mask, dtype=bool)
     nodes, segments, radii = chordal_axis(contour)
@@ -193,10 +159,7 @@ def teddy_balloon_heights(
             local_radii * local_radii - distance_squared,
         )
 
-    degree = np.zeros(len(nodes), dtype=np.int64)
-    for start, end in segments:
-        degree[start] += 1
-        degree[end] += 1
+    degree = np.bincount(np.asarray(segments, dtype=int).ravel(), minlength=len(nodes))
     for index in np.flatnonzero(degree != 2):
         distance_squared = np.sum((points - nodes[index]) ** 2, axis=1)
         squared_heights = np.maximum(
@@ -223,8 +186,6 @@ def cotangent_poisson_field(
     boundary_mask,
     tolerance=1e-8,
 ):
-    import numpy as np
-
     points = np.asarray(planar_points, dtype=np.float64)
     faces = np.asarray(planar_faces, dtype=np.int64)
     if faces.size == 0:
@@ -233,11 +194,8 @@ def cotangent_poisson_field(
         raise ValueError("Balloon profile faces must be triangles")
     boundary_mask = np.asarray(boundary_mask, dtype=bool)
     triangles = points[faces]
-    a, b, c = (triangles[:, index] for index in range(3))
-    cross = np.abs(
-        (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1])
-        - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
-    )
+    a, b, c = triangles.transpose(1, 0, 2)
+    cross = np.abs(np.cross(b - a, c - a))
     usable = cross > 1e-14
     faces = faces[usable]
     a, b, c = a[usable], b[usable], c[usable]
@@ -247,151 +205,50 @@ def cotangent_poisson_field(
         weights=np.repeat(cross / 6.0, 3),
         minlength=len(points),
     )
-    edges = np.concatenate(
-        (
-            faces[:, (1, 2)],
-            faces[:, (0, 2)],
-            faces[:, (0, 1)],
-        ),
-        axis=0,
-    )
-    edge_weights = np.concatenate(
-        (
-            np.sum((b - a) * (c - a), axis=1),
-            np.sum((a - b) * (c - b), axis=1),
-            np.sum((a - c) * (b - c), axis=1),
-        )
-    ) / np.tile(cross * 2.0, 3)
-    edges.sort(axis=1)
-    edges, inverse = np.unique(edges, axis=0, return_inverse=True)
-    edge_weights = np.bincount(
-        inverse,
-        weights=edge_weights,
-        minlength=len(edges),
-    )
-
+    edges = np.concatenate([faces[:, pair] for pair in ((1, 2), (0, 2), (0, 1))])
+    weights = np.concatenate([
+        np.sum((q - p) * (r - p), axis=1) / (2 * cross)
+        for p, q, r in ((a, b, c), (b, a, c), (c, a, b))
+    ])
     interior = np.flatnonzero(~boundary_mask)
     field = np.zeros(len(points), dtype=np.float64)
     if not len(interior):
         return field
-    compact = np.full(len(points), -1, dtype=np.int64)
-    compact[interior] = np.arange(len(interior), dtype=np.int64)
-    # Constrained triangulation can create negative cotangent weights.
-    # Clamping them keeps the Dirichlet system positive definite.
-    edge_weights = np.maximum(edge_weights, 0.0)
-    usable = edge_weights > 1e-14
-    compact_edges = compact[edges[usable]]
-    edge_weights = edge_weights[usable]
-    start_compact = compact_edges[:, 0]
-    end_compact = compact_edges[:, 1]
-    start_usable = start_compact >= 0
-    end_usable = end_compact >= 0
-    diagonal = np.zeros(len(interior), dtype=np.float64)
-    diagonal += np.bincount(
-        start_compact[start_usable],
-        weights=edge_weights[start_usable],
-        minlength=len(interior),
-    )
-    diagonal += np.bincount(
-        end_compact[end_usable],
-        weights=edge_weights[end_usable],
-        minlength=len(interior),
-    )
+
+    # Sum both incident triangles before clamping negative cotangent weights.
+    adjacency = coo_matrix((weights, tuple(edges.T)), shape=(len(points), len(points)))
+    adjacency = (adjacency + adjacency.T).tocsr()
+    adjacency.data[adjacency.data <= 1e-14] = 0
+    diagonal = np.asarray(adjacency.sum(axis=1)).ravel()[interior]
     if np.any(diagonal <= 1e-14):
         raise ValueError("Unable to build a stable Balloon profile")
 
-    interior_edges = start_usable & end_usable
-    edge_starts = start_compact[interior_edges]
-    edge_ends = end_compact[interior_edges]
-    weights = edge_weights[interior_edges]
-    directed_starts = np.concatenate((edge_starts, edge_ends))
-    directed_ends = np.concatenate((edge_ends, edge_starts))
-    directed_weights = np.concatenate((weights, weights))
-
-    def multiply(values):
-        result = diagonal * values
-        if len(directed_weights):
-            result -= np.bincount(
-                directed_starts,
-                weights=directed_weights * values[directed_ends],
-                minlength=len(values),
-            )
-        return result
-
-    right_hand_side = loads[interior]
-    solution = np.zeros(len(interior), dtype=np.float64)
-    residual = right_hand_side.copy()
-    preconditioned = residual / diagonal
-    direction = preconditioned.copy()
-    residual_product = float(residual.dot(preconditioned))
-    target = max(float(np.linalg.norm(right_hand_side)) * tolerance, 1e-12)
-    max_iterations = max(64, min(len(interior) * 4, 4000))
-    for _iteration in range(max_iterations):
-        if float(np.linalg.norm(residual)) <= target:
-            break
-        multiplied = multiply(direction)
-        denominator = float(direction.dot(multiplied))
-        if denominator <= 0.0 or not math.isfinite(denominator):
-            raise ValueError("Unable to solve the Balloon profile")
-        step = residual_product / denominator
-        solution += step * direction
-        residual -= step * multiplied
-        preconditioned = residual / diagonal
-        next_product = float(residual.dot(preconditioned))
-        if not math.isfinite(next_product):
-            raise ValueError("Unable to solve the Balloon profile")
-        if abs(residual_product) <= 1e-30:
-            break
-        direction = preconditioned + next_product / residual_product * direction
-        residual_product = next_product
-
+    # Boundary heights are zero, but their incident weights stay on the diagonal.
+    system = diags(diagonal) - adjacency[interior][:, interior]
+    solution, status = cg(
+        system, loads[interior], M=diags(1 / diagonal), rtol=tolerance, atol=1e-12,
+        maxiter=max(64, min(len(interior) * 4, 4000)),
+    )
+    if status < 0 or not np.isfinite(solution).all():
+        raise ValueError("Unable to solve the Balloon profile")
     field[interior] = np.maximum(solution, 0.0)
     return field
 
 
-def poisson_balloon_profile(
-    planar_points,
-    planar_faces,
-    boundary_mask,
-    inflation=DEFAULT_INFLATION,
-):
-    import numpy as np
-
-    field = cotangent_poisson_field(
-        planar_points,
-        planar_faces,
-        boundary_mask,
-    )
+def poisson_balloon_profile(points, faces, boundary, inflation=DEFAULT_INFLATION):
+    field = cotangent_poisson_field(points, faces, boundary)
     return 2.0 * float(inflation) * np.sqrt(field)
 
 
-def balloon_profile(
-    algorithm,
-    planar_points,
-    planar_faces,
-    boundary_mask,
-    components,
-    inflation=DEFAULT_INFLATION,
-):
-    import numpy as np
-
+def balloon_profile(algorithm, planar_points, planar_faces, boundary_mask, components, inflation=DEFAULT_INFLATION):
     algorithm = str(algorithm).upper()
     if algorithm == "POISSON":
-        return poisson_balloon_profile(
-            planar_points,
-            planar_faces,
-            boundary_mask,
-            inflation,
-        )
+        return poisson_balloon_profile(planar_points, planar_faces, boundary_mask, inflation)
     if algorithm != "TEDDY":
         raise ValueError(f"Unknown Balloon profile algorithm: {algorithm}")
     result = np.zeros(len(planar_points), dtype=np.float64)
-    for start, end, component_faces, outer_contour in components:
+    for start, end, faces, contour in components:
         result[start:end] = teddy_balloon_heights(
-            np.asarray(planar_points)[start:end],
-            component_faces,
-            outer_contour,
-            np.asarray(boundary_mask)[start:end],
-            inflation,
+            planar_points[start:end], faces, contour, boundary_mask[start:end], inflation,
         )
     return result

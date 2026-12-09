@@ -4,7 +4,6 @@ import pytest
 
 from anyimage.operators.remove_background import BackgroundInput
 from anyimage.common.image import image_rgba
-from anyimage.common.image_input import cleanup_image_input
 from anyimage.common.image_target import ImageEditTarget
 from tests.support.image_texture import hdr_texture, texture, texture_context
 
@@ -16,19 +15,13 @@ def test_hdr_texture_preserves_premultiplied_color(hdr_texture, tmp_path, use_al
     alpha = np.tile([0, 0.25, 0.5, 1], (3, 1)).astype(np.float32)
     path = tmp_path / "alpha.npy"
     np.save(path, alpha[None])
-    snapshot = BackgroundInput.prepare(source, image_rgba(source))
-    try:
-        result = snapshot.apply(ImageEditTarget.capture(texture_context(hdr_texture))[0], path)
-    finally:
-        cleanup_image_input(snapshot.path)
+    snapshot = BackgroundInput.prepare(source, image_rgba(source), path=tmp_path / "input.npy")
+    result = snapshot.apply(ImageEditTarget.capture(texture_context(hdr_texture))[0], path)
 
     # Reapplying the mask scales the associated color and opacity together.
-    snapshot = BackgroundInput.prepare(result, image_rgba(result))
-    try:
-        snapshot.apply(ImageEditTarget.capture(texture_context(hdr_texture))[0], path)
-        np.testing.assert_array_equal(image_rgba(result)[..., :3], alpha[..., None] ** 2 * [4, 2, 0.5])
-    finally:
-        cleanup_image_input(snapshot.path)
+    snapshot = BackgroundInput.prepare(result, image_rgba(result), path=tmp_path / "input.npy")
+    snapshot.apply(ImageEditTarget.capture(texture_context(hdr_texture))[0], path)
+    np.testing.assert_array_equal(image_rgba(result)[..., :3], alpha[..., None] ** 2 * [4, 2, 0.5])
     result.reload()
 
     scene = bpy.context.scene

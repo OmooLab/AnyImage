@@ -11,7 +11,7 @@ def _run_model_job(handler, context, parameters):
     try:
         return handler(context, parameters)
     except (OnnxResourceError, MemoryError) as error:
-        context.resource("model_manager").sessions.close()
+        context.resource("model_manager").clear()
         if isinstance(error, MemoryError):
             raise RuntimeError(
                 "Model processing exceeded available system memory. "
@@ -41,34 +41,34 @@ def download_required_models(context, parameters):
 
 @server.job("remove_background")
 def remove_background(context, parameters):
-    from .jobs.remove_background import run
+    from .jobs import remove_background
 
-    return _run_model_job(run, context, parameters)
+    return _run_model_job(remove_background, context, parameters)
 
 
 @server.job("upscale_image")
 def upscale_image(context, parameters):
-    from .jobs.upscale import run
+    from .jobs import upscale
 
-    return _run_model_job(run, context, parameters)
+    return _run_model_job(upscale, context, parameters)
 
 
 @server.job("generate_depth_plane_geometry")
 def generate_depth_plane_geometry(context, parameters):
-    from .jobs.depth_plane import run
+    from .geometry.prediction_artifacts import generate_depth_plane
 
-    return _run_model_job(run, context, parameters)
+    return _run_model_job(generate_depth_plane, context, parameters)
 
 
 @server.job("generate_cutout_artifacts")
 def generate_cutout_artifacts(context, parameters):
-    from .jobs.cutout import run
+    from .geometry.prediction_artifacts import generate_cutout
 
-    return _run_model_job(run, context, parameters)
+    return _run_model_job(generate_cutout, context, parameters)
 
 
 @server.job("generate_panorama_geometry")
 def generate_panorama_geometry(context, parameters):
-    from .jobs.panorama import run
+    from .geometry.panorama import generate_panorama
 
-    return _run_model_job(run, context, parameters)
+    return _run_model_job(generate_panorama, context, parameters)

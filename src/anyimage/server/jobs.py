@@ -1,13 +1,48 @@
-from ..media.frames import job_frames, npy_output, write_frame
-from ..model_catalog import UPSCALE_MODELS
-from ..models import model_adapter
+"""Run background removal and upscaling on static images and sequences."""
+
+import numpy as np
+from PIL import Image
+
+from .media import job_frames, npy_output, write_frame
+from .model_catalog import BACKGROUND_MODELS, UPSCALE_MODELS
+from .models import model_adapter
+
+
+def infer_mask(model, adapter, rgba):
+    if rgba.dtype != np.uint8:
+        raise ValueError("Background removal requires byte RGBA input")
+    rgb = rgba[..., :3].copy()
+    rgb[rgba[..., 3] == 0] = 0
+    alpha = adapter.infer_alpha(model, Image.fromarray(rgb))
+    if alpha.shape != rgba.shape[:2] or not np.isfinite(alpha).all() or alpha.min() < 0 or alpha.max() > 1:
+        raise ValueError("Invalid background alpha result")
+    return alpha
+
+
+def remove_background(context, parameters):
+    """Write one mask per input frame at source resolution."""
+    key = parameters["model"]
+    if key not in BACKGROUND_MODELS:
+        raise ValueError(f"Unknown background removal model: {key}")
+    context.progress(0.02, "Starting Environment")
+    context.check_cancelled()
+    count = len(parameters["inputs"])
+    context.progress(0.12, "Loading {model}", model=key)
+    model = context.resource("model_manager").get_session(key, parameters["device"])
+    adapter = model_adapter(key)
+    context.check_cancelled()
+    context.progress(0.35, "Removing background")
+    with npy_output(context, "alpha") as output:
+        for frame in job_frames(context, parameters, progress_start=0.35):
+            alpha = infer_mask(model, adapter, frame)
+            context.check_cancelled()
+            write_frame(output, np.asarray(alpha, dtype=np.float32), count)
+    context.progress(1.0, "Image background is removed")
+    return {"alpha": "alpha.npy"}
 
 
 def resize_float(pixels, size):
     """Resize float channels independently with Lanczos filtering."""
-    import numpy as np
-    from PIL import Image
-
     output = np.empty((size[1], size[0], pixels.shape[2]), dtype=np.float32)
     for index, channel in enumerate(pixels.transpose(2, 0, 1)):
         output[..., index] = Image.fromarray(channel).resize(size, Image.Resampling.LANCZOS)
@@ -16,9 +51,6 @@ def resize_float(pixels, size):
 
 def restore_shadow_chroma(rgb, source):
     """Keep model luma and borrow chroma from near-neutral HDR input shadows."""
-    import numpy as np
-    from PIL import Image
-
     # Bright HDR peaks can squeeze gray textures into the model's darkest codes.
     peak = source.max(axis=-1)
     saturation = np.ptp(source, axis=-1) / np.maximum(peak, 1e-6)
@@ -43,9 +75,6 @@ def restore_shadow_chroma(rgb, source):
 
 def upscale_frame(context, model, adapter, tile_border, frame):
     """Infer RGB and resize the original alpha at the same output resolution."""
-    import numpy as np
-    from PIL import Image
-
     linear = frame.dtype == np.float32
     height, width = frame.shape[:2]
     source = frame[..., :3] if linear else Image.fromarray(frame)
@@ -66,21 +95,18 @@ def upscale_frame(context, model, adapter, tile_border, frame):
     return prediction
 
 
-def run(context, parameters):
+def upscale(context, parameters):
     """Upscale each frame to twice its input dimensions."""
-    import numpy as np
-
     key = parameters["model"]
     if key not in UPSCALE_MODELS:
         raise ValueError(f"Unknown upscale model: {key}")
     context.log(f"Upscale model: {key}")
     context.progress(0.02, "Preparing upscale input")
     context.check_cancelled()
-    context.directory.mkdir(parents=True, exist_ok=True)
     count = len(parameters["inputs"])
 
     context.progress(0.08, "Upscaling image")
-    model, _ = context.resource("model_manager").get_session(key, parameters["device"])
+    model = context.resource("model_manager").get_session(key, parameters["device"])
     adapter = model_adapter(key)
     tile_border = UPSCALE_MODELS[key].tile_border
     with npy_output(context, "upscale") as output:

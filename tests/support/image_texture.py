@@ -1,8 +1,12 @@
+from contextlib import contextmanager
 from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import bpy
 import numpy as np
 import pytest
+
+from anyimage.operators.upscale import UpscaleImage, load_upscale_result
 
 
 @pytest.fixture
@@ -42,8 +46,8 @@ def hdr_texture(texture):
 def texture_context(node, **space_options):
     return SimpleNamespace(
         space_data=SimpleNamespace(
-            **dict(type="NODE_EDITOR", tree_type="ShaderNodeTree", shader_type="OBJECT",
-                   edit_tree=node.id_data, id=bpy.data.materials["Texture material"], **space_options),
+            type="NODE_EDITOR", tree_type="ShaderNodeTree", shader_type="OBJECT",
+            edit_tree=node.id_data, id=bpy.data.materials["Texture material"], **space_options,
         ),
         object=None,
         scene=SimpleNamespace(anyimage_settings=SimpleNamespace()),
@@ -57,6 +61,56 @@ def write_result(directory, filename="upscale.npy"):
     else:
         np.save(path, np.full((1, 6, 8, 4), (128, 64, 32, 80), np.uint8))
     return path
+
+
+def commit_upscale(target, directory):
+    result = load_upscale_result(target.image, write_result(directory), directory, output_size=(8, 6))
+    target.commit(result, prepare_undo=True)
+
+
+@contextmanager
+def image_edit_undo(operation, edit_context, directory):
+    """Run the real request and response inside Blender's undo stack with a local AI result."""
+    upscale = operation == UpscaleImage
+    path = write_result(directory, "upscale.npy" if upscale else "alpha.npy")
+
+    def execute(operator, context):
+        try:
+            with patch(f"{operation.__module__}.model_job_parameters", return_value={}):
+                finish_steps(operator.request(edit_context))
+            finish_steps(operator.response(context, SimpleNamespace(file=lambda key: path)))
+            return {"FINISHED"}
+        finally:
+            operator.cleanup()
+
+    bpy.context.preferences.edit.use_global_undo = True
+    with patch.object(operation, "execute", execute), patch.object(operation, "poll", classmethod(lambda cls, ctx: True)):
+        bpy.utils.register_class(operation)
+        try:
+            bpy.ops.ed.undo_push(message="Before image processing")
+            call = getattr(bpy.ops.anyimage, operation.bl_idname.split(".")[1])
+            assert call("EXEC_DEFAULT", True) == {"FINISHED"}
+            yield (8, 6) if upscale else (4, 3)
+        finally:
+            bpy.utils.unregister_class(operation)
+
+
+def assert_image_actions(menu, context, *, bake=False):
+    layout = Mock()
+    with patch("anyimage.operators.ai_setup.ai_status", return_value={"environment_ready": True, "ready": True}):
+        menu.draw(SimpleNamespace(layout=layout), context)
+    expected = ["anyimage.bake_mesh"] if bake else []
+    expected.extend([
+        "anyimage.remove_image_background",
+        "anyimage.upscale_image",
+        "anyimage.set_color_reference",
+        "anyimage.match_color_reference",
+        "anyimage.open_ai_environment_settings",
+    ])
+    calls = layout.operator.call_args_list
+    assert [call.args[0] for call in calls] == expected
+    assert calls[expected.index("anyimage.upscale_image")].kwargs["text"] == "Upscale (8 × 6)"
+    return layout
 
 
 def image_job_state(operator, **values):

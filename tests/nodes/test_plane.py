@@ -1,7 +1,7 @@
 import bpy
 
 
-from anyimage.common.image_plane import create_image_plane_mesh
+from anyimage.common.conversion import create_image_plane_mesh
 from anyimage.common.node import load_node_group, set_modifier_input
 
 
@@ -15,6 +15,7 @@ def test_saved_image_plane_evaluation():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     mesh = create_image_plane_mesh("Image Plane", (-1.0, 1.0, -0.5, 0.5))
     assert len(mesh.polygons) == 1
+    assert "sharp_face" not in mesh.attributes
     material = bpy.data.materials.new("Image Plane Material")
     mesh.materials.append(material)
     obj = bpy.data.objects.new("Image Plane", mesh)
@@ -39,6 +40,7 @@ def test_saved_image_plane_evaluation():
     try:
         assert result.materials[0].original == material
         assert len(result.polygons) == 2
+        assert "sharp_face" not in result.attributes
         assert len(result.vertices) == 6
         assert "UVMap" in result.attributes
         uv_values = {
@@ -74,6 +76,8 @@ def test_saved_image_plane_evaluation():
     try:
         assert result.materials[0].original == material
         assert len(result.polygons) == 184
+        assert "sharp_face" not in result.attributes
+        assert all(face.use_smooth for face in result.polygons)
         y_values = [vertex.co.y for vertex in result.vertices]
         assert abs(min(y_values) + 0.6) < 1e-6
         assert abs(max(y_values) - 0.6) < 1e-6

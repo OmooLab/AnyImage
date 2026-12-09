@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from anyimage import ai_menus as menu
+from anyimage import ai_ui as menu
 from anyimage.operators.bake_mesh import BakeMesh
 from anyimage.operators.bake_mesh.geometry import mesh_bake_modifiers
 

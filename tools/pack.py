@@ -9,10 +9,10 @@ import tomllib
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from tools import PROJECT_ROOT, project_config
 from tools.editions import EDITIONS, edition_sources
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SOURCE_DIR = PROJECT_ROOT / "src" / "anyimage"
 DIST_DIR = PROJECT_ROOT / "dist"
 PYTHON_TARGETS = {
@@ -42,12 +42,16 @@ def require_node_asset():
 
 def project_dependencies(edition="full"):
     """Return Extension wheel requirements declared by the project."""
-    config = tomllib.loads(
-        (PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    )
+    config = project_config()
     dependencies = config["project"].get("dependencies", [])
-    excluded = config.get("tool", {}).get("anyimage", {}).get("full-only-dependencies", []) if edition == "lite" else []
-    return [item for item in dependencies if re.split(r"[\s\[<>=!~;@]", item, maxsplit=1)[0] not in excluded]
+    if edition != "lite":
+        return dependencies
+    excluded = config.get("tool", {}).get("anyimage", {}).get("full-only-dependencies", [])
+    return [item for item in dependencies if dependency_name(item) not in excluded]
+
+
+def dependency_name(requirement):
+    return re.split(r"[\s\[<>=!~;@]", requirement, maxsplit=1)[0].lower().replace("_", "-")
 
 
 def download_wheels(platform, destination, edition="full"):
@@ -59,8 +63,7 @@ def download_wheels(platform, destination, edition="full"):
     dependencies = [
         dependency
         for dependency in dependencies
-        if re.split(r"[\s\[<>=!~;@]", dependency, maxsplit=1)[0]
-        .lower().replace("_", "-") not in BLENDER_PROVIDED_PACKAGES
+        if dependency_name(dependency) not in BLENDER_PROVIDED_PACKAGES
     ]
     wheels_by_name = {}
     shared_constraints = destination / "shared-constraints.txt"
@@ -68,15 +71,8 @@ def download_wheels(platform, destination, edition="full"):
         target_directory = destination / python_version
         target_directory.mkdir()
         command = [
-            sys.executable,
-            "-m",
-            "pip",
-            "download",
-            *dependencies,
-            numpy_requirement,
-            "--dest",
-            str(target_directory),
-            "--only-binary=:all:",
+            sys.executable, "-m", "pip", "download", *dependencies, numpy_requirement,
+            "--dest", str(target_directory), "--only-binary=:all:",
             f"--python-version={python_version}",
             "--implementation=cp",
             f"--platform={PIP_PLATFORMS[platform]}",
@@ -155,34 +151,21 @@ def manifest_for_platform(platform, wheels, edition="full"):
     """Return manifest text for one platform and its downloaded wheels."""
     wheels = extension_wheels(wheels)
     text = (SOURCE_DIR / "blender_manifest.toml").read_text(encoding="utf-8")
-    version = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    version = project_config()["project"]["version"]
     text = re.sub(r'^version = .*$', f'version = "{version}"', text, flags=re.MULTILINE)
     if edition == "lite":
         text = re.sub(r'^network = .*\n', '', text, flags=re.MULTILINE)
-    lines = text.splitlines()
-    table_start = next(
-        (i for i, line in enumerate(lines) if line.startswith("[")),
-        len(lines),
-    )
-    head = lines[:table_start]
-    tail = lines[table_start:]
-    head = [
-        line
-        for line in head
-        if not line.strip().startswith(("platforms =", "wheels ="))
-    ]
-    insert_at = next(
-        (
-            i + 1
-            for i, line in enumerate(head)
-            if line.strip().startswith("blender_version_min")
-        ),
-        len(head),
-    )
-    head.insert(insert_at, f'platforms = ["{platform}"]')
+    head, separator, tables = text.partition("\n[")
+    lines = [line for line in head.split("\n") if not line.strip().startswith(("platforms =", "wheels ="))]
+    index = next((i + 1 for i, line in enumerate(lines) if line.strip().startswith("blender_version_min")), len(lines))
     wheel_names = ", ".join(f'"./wheels/{wheel.name}"' for wheel in wheels)
-    head.insert(insert_at + 1, f"wheels = [{wheel_names}]")
-    return "\n".join(head + tail) + "\n"
+    lines[index:index] = [f'platforms = ["{platform}"]', f"wheels = [{wheel_names}]"]
+    return ("\n".join(lines) + separator + tables).rstrip("\n") + "\n"
+
+
+def archive_filename(name, version, platform, edition):
+    suffix = "_Lite" if edition == "lite" else ""
+    return f"{name.replace(' ', '')}{suffix}.v{version}.{platform}.zip"
 
 
 def _build_extension(platform, wheels, edition="full"):
@@ -190,10 +173,7 @@ def _build_extension(platform, wheels, edition="full"):
     wheels = extension_wheels(wheels)
     manifest_text = manifest_for_platform(platform, wheels, edition)
     manifest = tomllib.loads(manifest_text)
-    name = manifest['name'].replace(' ', '') + ('_Lite' if edition == 'lite' else '')
-    output_path = DIST_DIR / (
-        f"{name}.v{manifest['version']}.{platform}.zip"
-    )
+    output_path = DIST_DIR / archive_filename(manifest["name"], manifest["version"], platform, edition)
     DIST_DIR.mkdir(exist_ok=True)
     with ZipFile(output_path, "w", ZIP_DEFLATED) as archive:
         for relative_path, source_path in sorted(edition_sources(SOURCE_DIR, edition).items()):

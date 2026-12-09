@@ -8,16 +8,15 @@ import tomllib
 from pathlib import Path
 from zipfile import ZipFile
 
+from tools import project_config
 from tools.editions import EDITIONS, edition_sources
-from tools.pack import DIST_DIR, PLATFORMS, PROJECT_ROOT, SOURCE_DIR
+from tools.pack import DIST_DIR, PLATFORMS, SOURCE_DIR, archive_filename
 
 
 def validate_archives(paths):
     import bpy
 
-    version = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))[
-        "project"
-    ]["version"]
+    version = project_config()["project"]["version"]
     source_manifest = tomllib.loads((SOURCE_DIR / "blender_manifest.toml").read_text(encoding="utf-8"))
     name = source_manifest["name"].replace(" ", "")
     validator = Path(bpy.utils.system_resource("SCRIPTS")) / "addons_core/bl_pkg/cli/blender_ext.py"
@@ -26,7 +25,6 @@ def validate_archives(paths):
         with ZipFile(path) as archive:
             manifest = tomllib.loads(archive.read("blender_manifest.toml").decode())
             edition = "lite" if path.name.startswith(f"{name}_Lite.v") else "full"
-            archive_name = name + ("_Lite" if edition == "lite" else "")
             (platform,) = manifest["platforms"]
             if (
                 manifest["id"] != source_manifest["id"]
@@ -35,7 +33,7 @@ def validate_archives(paths):
                 or platform not in PLATFORMS
             ):
                 raise ValueError(f"Unexpected manifest: {path}")
-            if path.name != f"{archive_name}.v{version}.{platform}.zip":
+            if path.name != archive_filename(name, version, platform, edition):
                 raise ValueError(f"Unexpected archive name: {path}")
             sources = edition_sources(SOURCE_DIR, edition)
             expected = (
@@ -65,17 +63,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archives", nargs="*", type=Path)
     args = parser.parse_args()
-    version = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))[
-        "project"
-    ]["version"]
-    name = tomllib.loads((SOURCE_DIR / "blender_manifest.toml").read_text(encoding="utf-8"))["name"].replace(" ", "")
-    paths = args.archives or [
-        DIST_DIR
-        / f"{name}{'_Lite' if edition == 'lite' else ''}.v{version}.{platform}.zip"
-        for platform in PLATFORMS
-        for edition in EDITIONS
-    ]
-    validate_archives(paths)
+    if not args.archives:
+        version = project_config()["project"]["version"]
+        name = tomllib.loads((SOURCE_DIR / "blender_manifest.toml").read_text(encoding="utf-8"))["name"]
+        args.archives = [
+            DIST_DIR / archive_filename(name, version, platform, edition)
+            for platform in PLATFORMS for edition in EDITIONS
+        ]
+    validate_archives(args.archives)
 
 
 if __name__ == "__main__":

@@ -2,18 +2,18 @@
 
 import math
 
-from ...common.projective_image import PROJECTIVE_CHUNK_ROWS, sample_rgba
+import numpy as np
+
+from ...common.projective_image import pixel_center_blocks, sample_rgba
 from .projection import frame_source_coordinates
 
 
 def _composite_frame_samples(sources, screen_points):
     """Resolve independently sorted samples with an unweighted bottom RGB base."""
-    import numpy as np
-
     depths, coordinates = [], []
     for source in sources:
         normalized, depth, valid = frame_source_coordinates(source, screen_points)
-        points = normalized * source["image_size"]
+        points = normalized * source["rgba"].shape[1::-1]
         if len(sources) == 1:
             points[~valid] = -1.0
             return sample_rgba(source["rgba"], points), valid
@@ -38,22 +38,18 @@ def _composite_frame_samples(sources, screen_points):
 
 
 def _frame_boundary_lines(source, pixel_step):
-    import numpy as np
-
     width, height = source["region_size"]
     mapping = source["screen_to_source"] @ np.diag((1 / width, 1 / height, 1))
     u, v, w = mapping
     lines = [(line, True) for line in (u, v, w - u, w - v, w)]
     if source["perspective"]:
-        lines.append((source["source_to_view"][2] @ mapping, False))
+        lines.append((source["depth_plane"] @ mapping, False))
     return [(line, 0.5 * (abs(line[0] * pixel_step[0]) + abs(line[1] * pixel_step[1])), clips_image)
             for line, clips_image in lines]
 
 
 def _frame_boundary_pixels(sources, boundary_lines, points, pixel_step):
     """Conservatively detect projected contour and depth-order crossings."""
-    import numpy as np
-
     boundary = np.zeros(points.shape[:-1], dtype=bool)
     for lines in boundary_lines:
         positive = np.ones_like(boundary)
@@ -67,7 +63,7 @@ def _frame_boundary_pixels(sources, boundary_lines, points, pixel_step):
             source_boundary |= np.abs(value) < radius - 1e-10 * max(radius, 1e-20)
         boundary |= source_boundary & (positive | negative)
     # Constant-depth planes can change coverage only at the contours above.
-    if len(sources) > 1 and any(np.any(s["source_to_view"][2, :2]) for s in sources):
+    if len(sources) > 1 and any(np.any(s["depth_plane"][:2]) for s in sources):
         first_order = None
         for offset in ((-0.499999, -0.499999), (0.499999, -0.499999),
                        (-0.499999, 0.499999), (0.499999, 0.499999)):
@@ -85,9 +81,7 @@ def _frame_boundary_pixels(sources, boundary_lines, points, pixel_step):
 
 
 def composite_frame_pixels(sources, frame_quad, output_size):
-    """Composite linear Image Empty samples into Blender-order linear RGBA."""
-    import numpy as np
-
+    """Composite linear Image Empty samples into top-down linear RGBA."""
     output_width, output_height = (int(value) for value in output_size)
     if min(output_width, output_height) <= 0:
         raise ValueError("The Frame output dimensions must be positive")
@@ -101,13 +95,7 @@ def composite_frame_pixels(sources, frame_quad, output_size):
     pixel_step = np.array(((right - left) / output_width, (bottom - top) / output_height))
     boundary_lines = [_frame_boundary_lines(source, pixel_step) for source in sources]
     output = np.zeros((output_height, output_width, 4), dtype=np.float32)
-    target_x = left + (np.arange(output_width) + 0.5) * pixel_step[0]
-
-    for row_start in range(0, output_height, PROJECTIVE_CHUNK_ROWS):
-        row_end = min(row_start + PROJECTIVE_CHUNK_ROWS, output_height)
-        target_y = top + (np.arange(row_start, row_end) + 0.5) * pixel_step[1]
-        x, y = np.meshgrid(target_x, target_y)
-        points = np.stack((x, y), axis=-1)
+    for rows, points in pixel_center_blocks(output_width, output_height, (left, top), pixel_step):
         composite, _ = _composite_frame_samples(sources, points)
         boundary = _frame_boundary_pixels(sources, boundary_lines, points, pixel_step)
         if np.any(boundary):
@@ -125,7 +113,7 @@ def composite_frame_pixels(sources, frame_quad, output_size):
             accumulated[..., 3] /= 16
             accumulated[..., :3] /= np.maximum(counts, 1)[..., None]
             composite[boundary] = accumulated
-        output[row_start:row_end] = composite
+        output[rows] = composite
 
     output[..., 3][output[..., 3] <= 1e-8] = 0.0
-    return np.flipud(output).ravel()
+    return output

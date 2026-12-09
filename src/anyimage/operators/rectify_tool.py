@@ -1,48 +1,148 @@
 """Rectify interaction and Blender image replacement."""
 
-import numpy as np
 import math
 
 import bpy
+import numpy as np
 
-from ...common.image_preview import (
+from ..common.image_preview import (
     draw_preview_caption,
     preview_draw_bounds,
     create_preview_texture,
     draw_preview_texture,
 )
-from ...common.tool_status import set_tool_status
-from ...common.viewport import (
-    active_view3d_tool_id,
-    draw_dashed_line,
-    draw_polygon_fill,
+from ..common.tool_status import set_tool_status
+from ..common.viewport import (
+    draw_selection_polygon,
+    mouse_position,
+    tool_cancelled,
     draw_polygon_outline,
     drawing_in_region,
+    finish_tool_overlay,
+    start_tool_overlay,
     image_edit_poll,
     report_image_edit_exception,
     clicked_image_source,
     screen_path_to_image_pixels,
 )
-from ...common.selection import ImageEditWarning
-from ...common.object import conversion_source
-from ...common.animation import current_frame, image_size
-from ...common.image import (
+from ..common.selection import ImageEditWarning, selection_path_bounds, visible_pixel_bounds
+from ..common.conversion import conversion_source
+from ..common.animation import current_frame
+from ..common.image import (
+    image_size,
     create_linear_image_edit_result, image_content_signature, image_empty_bounds,
-    image_pixels, replace_image, require_image_empty,
+    image_rgba, replace_image, require_image_empty,
 )
-from ...common.projective_image import premultiplied_rgba, warp_projective_pixels
-from ...common.color_space import image_rgba_to_linear
-from .geometry import (
-    MAX_INTERACTIVE_ASPECT,
-    MIN_INTERACTIVE_ASPECT,
-    canonical_perspective_quad,
-    corners_in_cyclic_order,
-    extract_perspective_pixels,
-    perspective_quad_aspect,
-    perspective_quad_overlaps_image,
-    validate_perspective_quad,
-    validated_corner_ring,
+from ..common.color_space import image_rgba_to_linear
+from ..common.polygon import clip_polygon_halfplanes
+from ..common.projective_image import (
+    premultiplied_rgba, projective_output_size, quad_edge_dimensions, warp_projective_pixels,
 )
+
+
+MIN_INTERACTIVE_ASPECT = 0.05
+MAX_INTERACTIVE_ASPECT = 20.0
+
+
+def polygon_area(points):
+    x, y = points.T
+    return 0.5 * abs(float(x @ np.roll(y, -1) - y @ np.roll(x, -1)))
+
+
+def validate_perspective_quad(points, min_area=1e-6):
+    """Return four convex corners without changing their correspondence."""
+    quad = np.asarray(points, dtype=np.float64)
+    if quad.shape != (4, 2) or not np.isfinite(quad).all():
+        raise ValueError("Rectify requires four valid image corners")
+    edges = np.roll(quad, -1, axis=0) - quad
+    if np.any(np.linalg.norm(edges, axis=1) < 2.0):
+        raise ValueError("Rectify corners are too close together")
+    crosses = np.cross(edges, np.roll(edges, -1, axis=0))
+    if np.any(np.abs(crosses) <= 1e-8) or not (
+        np.all(crosses > 0.0) or np.all(crosses < 0.0)
+    ):
+        raise ValueError("Rectify corners must define one convex quadrilateral")
+    area = polygon_area(quad)
+    if area < min_area:
+        raise ValueError("Draw a larger Rectify quad")
+    return quad
+
+
+def corners_in_cyclic_order(points):
+    """Order corners around their center, keeping incomplete lines in click order."""
+    points = np.asarray(points, dtype=np.float64)
+    if len(points) < 3:
+        return points
+    offset = points - points.mean(axis=0)
+    return points[np.argsort(np.arctan2(offset[:, 1], offset[:, 0]))]
+
+
+def validated_corner_ring(points, min_area=1e-6):
+    """Return four distinct convex corners in cyclic order."""
+    points = np.asarray(points, dtype=np.float64)
+    if points.shape != (4, 2) or not np.isfinite(points).all():
+        raise ValueError("Rectify requires four valid image corners")
+    distances = np.linalg.norm(points[:, None] - points[None, :], axis=2)
+    distances += np.eye(4) * 1e9
+    if float(distances.min()) < 2.0:
+        raise ValueError("Rectify corners are too close together")
+    return validate_perspective_quad(corners_in_cyclic_order(points), min_area)
+
+
+def canonical_perspective_quad(points):
+    """Order four unordered points as source-oriented top-left through bottom-left."""
+    ring = validated_corner_ring(points)
+    candidates = []
+    for winding in (ring, ring[::-1]):
+        for start in range(4):
+            candidate = np.roll(winding, -start, axis=0)
+            top = candidate[1] - candidate[0]
+            left = candidate[3] - candidate[0]
+            score = top[0] / np.linalg.norm(top) + left[1] / np.linalg.norm(left)
+            candidates.append((float(score), -candidate[0, 1], -candidate[0, 0], candidate))
+    return max(candidates, key=lambda item: item[:3])[3]
+
+
+def perspective_quad_overlaps_image(points, image_size):
+    width, height = image_size
+    if min(width, height) <= 0:
+        raise ValueError("The source image has no readable dimensions")
+    clipped = np.asarray(clip_polygon_halfplanes(
+        points, ((1, 0, 0), (-1, 0, width), (0, 1, 0), (0, -1, height))
+    ))
+    if clipped.ndim != 2 or len(clipped) < 3:
+        return False
+    return polygon_area(clipped) > 1e-6
+
+
+def perspective_quad_aspect(quad):
+    """Estimate an initial output aspect from the visible quad edge lengths."""
+    width, height = quad_edge_dimensions(quad)
+    return min(
+        max(float(width / max(height, 1e-8)), MIN_INTERACTIVE_ASPECT),
+        MAX_INTERACTIVE_ASPECT,
+    )
+
+
+def perspective_placement_bounds(quad, output_size, trim_bounds):
+    """Map a rectified Alpha trim back to an approximate source-image rectangle."""
+    left, top, right, bottom = selection_path_bounds(quad)
+    x0, y0, x1, y1 = trim_bounds
+    width, height = output_size
+    return (
+        left + x0 * (right - left) / width, top + y0 * (bottom - top) / height,
+        left + x1 * (right - left) / width, top + y1 * (bottom - top) / height,
+    )
+
+
+def extract_perspective_pixels(premultiplied, quad, aspect_ratio):
+    output_size = projective_output_size(quad, aspect_ratio)
+    rgba = warp_projective_pixels(premultiplied, quad, output_size)
+    bounds = visible_pixel_bounds(rgba[..., 3] > 0.0)
+    if bounds is None:
+        raise ImageEditWarning("The edit contains no visible image pixels")
+    left, top, right, bottom = bounds
+    return rgba[top:bottom, left:right], perspective_placement_bounds(quad, output_size, bounds)
 
 
 MIN_QUAD_AREA = 16.0
@@ -98,15 +198,14 @@ def read_rectify_source(operator):
     """Read and check the source of an interactive perspective preview."""
     source = conversion_source(operator)
     with current_frame(source) as frame:
-        pixels = image_pixels(frame)
+        pixels = image_rgba(frame)
     if image_content_signature(source.data, pixels) != operator._source_signature:
         raise RuntimeError("The conversion source image has changed")
     return source, pixels
 
 
-def _rectify_sampling_pixels(image, pixels):
-    linear = image_rgba_to_linear(image, pixels.reshape(-1, 4))
-    return premultiplied_rgba(linear, image_size(image))
+def _rectify_sampling_pixels(image, rgba):
+    return premultiplied_rgba(image_rgba_to_linear(image, rgba))
 
 
 class RectifyImagePerspective(bpy.types.Operator):
@@ -161,18 +260,10 @@ class RectifyImagePerspective(bpy.types.Operator):
         draw_preview_caption(region, aspect_ratio_label(self.aspect_ratio, self._aspect_preset_label))
 
     def _draw_overlay(self):
-        if not self._points or not drawing_in_region(
-            self._area_pointer, self._region_pointer
-        ):
-            return
         if self._phase == "ASPECT":
             self._draw_preview()
-            return
-        vertices = list(interactive_preview_polygon(self._points, self._cursor))
-        draw_polygon_fill(vertices)
-        if len(vertices) > 2:
-            vertices.append(vertices[0])
-        draw_dashed_line(vertices)
+        elif self._points:
+            draw_selection_polygon(interactive_preview_polygon(self._points, self._cursor))
 
     def _set_point_status(self, context):
         label = bpy.app.translations.pgettext_iface("Place Corner {index}/4")
@@ -203,17 +294,12 @@ class RectifyImagePerspective(bpy.types.Operator):
         context.area.tag_redraw()
 
     def _finish(self, context):
-        if self._handle is not None:
-            bpy.types.SpaceView3D.draw_handler_remove(self._handle, "WINDOW")
-            self._handle = None
+        finish_tool_overlay(self, context)
         if self._timer is not None:
             context.window_manager.event_timer_remove(self._timer)
             self._timer = None
         self._preview_texture = None
         self._source_premultiplied = None
-        context.workspace.status_text_set(None)
-        if context.area is not None:
-            context.area.tag_redraw()
 
     def cancel(self, context):
         self._finish(context)
@@ -224,7 +310,7 @@ class RectifyImagePerspective(bpy.types.Operator):
             return {"PASS_THROUGH"}
         try:
             with current_frame(source_object) as frame:
-                self._source_signature = image_content_signature(source_object.data, image_pixels(frame))
+                self._source_signature = image_content_signature(source_object.data, image_rgba(frame))
         except ValueError as error:
             self.report({"WARNING"}, str(error))
             return {"CANCELLED"}
@@ -235,25 +321,14 @@ class RectifyImagePerspective(bpy.types.Operator):
         self._phase = "POINTS"
         self._preview_texture = None
         self._source_premultiplied = None
-        self._points = [(float(event.mouse_region_x), float(event.mouse_region_y))]
+        self._points = [mouse_position(event)]
         self._cursor = self._points[0]
-        self._area_pointer = context.area.as_pointer()
-        self._region_pointer = context.region.as_pointer()
-        self._handle = bpy.types.SpaceView3D.draw_handler_add(
-            self._draw_overlay, (), "WINDOW", "POST_PIXEL"
-        )
-        self._timer = context.window_manager.event_timer_add(
-            0.1, window=context.window
-        )
+        self._timer = context.window_manager.event_timer_add(0.1, window=context.window)
         self._set_point_status(context)
-        context.window_manager.modal_handler_add(self)
-        context.area.tag_redraw()
-        return {"RUNNING_MODAL"}
+        return start_tool_overlay(self, context)
 
     def modal(self, context, event):
-        active_tool = active_view3d_tool_id(context)
-        if ((active_tool is not None and active_tool != RECTIFY_TOOL_ID)
-                or (event.type == "ESC" and event.value == "PRESS")):
+        if tool_cancelled(context, event, RECTIFY_TOOL_ID):
             self._finish(context)
             return {"CANCELLED"}
         if self._phase == "ASPECT":
@@ -273,11 +348,11 @@ class RectifyImagePerspective(bpy.types.Operator):
         if not drawing_in_region(self._area_pointer, self._region_pointer):
             return {"PASS_THROUGH"}
         if event.type == "MOUSEMOVE":
-            self._cursor = (float(event.mouse_region_x), float(event.mouse_region_y))
+            self._cursor = mouse_position(event)
             context.area.tag_redraw()
             return {"RUNNING_MODAL"}
         if event.type == "LEFTMOUSE" and event.value == "PRESS":
-            point = (float(event.mouse_region_x), float(event.mouse_region_y))
+            point = mouse_position(event)
             if math.dist(point, self._points[-1]) < 2.0:
                 return {"RUNNING_MODAL"}
             self._points.append(point)
@@ -359,22 +434,13 @@ class RectifyImagePerspective(bpy.types.Operator):
                 if not perspective_quad_overlaps_image(quad, image_size(source_object.data)):
                     raise ImageEditWarning("Rectify quad does not overlap the source image")
                 with current_frame(source_object) as frame:
-                    sampling_pixels = _rectify_sampling_pixels(frame, image_pixels(frame))
+                    sampling_pixels = _rectify_sampling_pixels(frame, image_rgba(frame))
             rgba, placement_bounds = extract_perspective_pixels(
                 sampling_pixels, quad, self.aspect_ratio,
             )
             result_image = create_linear_image_edit_result(source_object.data, rgba)
-            replace_image(
-                source_object,
-                result_image,
-                placement_bounds=placement_bounds,
-            )
-        except (
-            OverflowError,
-            RuntimeError,
-            TypeError,
-            ValueError,
-        ) as error:
+            replace_image(source_object, result_image, placement_bounds=placement_bounds)
+        except (OverflowError, RuntimeError, TypeError, ValueError) as error:
             report_image_edit_exception(self, error)
             return {"CANCELLED"}
         finally:

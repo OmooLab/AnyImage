@@ -9,7 +9,6 @@ from PIL import Image
 
 from anyimage.operators.remove_background import BackgroundInput
 from anyimage.common.image import image_rgba
-from anyimage.common.image_input import cleanup_image_input
 from anyimage.common.image_target import ImageEditTarget
 from anyimage.operators import remove_background
 from tests.support.image_texture import finish_steps, image_job_state, hdr_texture, texture, texture_context
@@ -38,9 +37,9 @@ def test_undo_move_after_removing_rgb_background(tmp_path, move_image):
         bpy.ops.ed.undo_push(message="Original image")
         target, rgba = ImageEditTarget.capture(bpy.context)
         operator = image_job_state(
-            remove_background.RemoveImageBackground, _image_target=target, _background_input=BackgroundInput.prepare(owner.data, rgba),
+            remove_background.RemoveImageBackground, _image_target=target,
+            _background_input=BackgroundInput.prepare(owner.data, rgba, path=tmp_path / "input.npy"),
         )
-        operator._input_path = operator._background_input.path
         result = SimpleNamespace(file=lambda _: alpha_path)
         try:
             list(remove_background.RemoveImageBackground.response(operator, bpy.context, result))
@@ -94,8 +93,7 @@ def test_hdr_background_undo_redo(hdr_texture, tmp_path, owner_kind, shared):
         owner = current_owner()
         target_context = SimpleNamespace(object=owner, space_data=None) if owner_kind == "empty" else texture_context(owner)
         operator._image_target, rgba = ImageEditTarget.capture(target_context)
-        operator._background_input = BackgroundInput.prepare(operator._image_target.image, rgba)
-        operator._input_path = operator._background_input.path
+        operator._background_input = BackgroundInput.prepare(operator._image_target.image, rgba, path=tmp_path / "input.npy")
         try:
             list(operator.response(context, SimpleNamespace(file=lambda key: alpha_path)))
         finally:
@@ -167,14 +165,14 @@ def test_hdr_submission_failure_releases_preview_and_snapshot(hdr_texture, outco
 
 def test_hdr_request_uses_alpha_output_and_current_still(hdr_texture):
     operation = remove_background.RemoveImageBackground
-    operator = image_job_state(operation, _input_path=None)
+    operator = image_job_state(operation)
     try:
         with patch.object(remove_background, "model_job_parameters", return_value={}):
             parameters = finish_steps(operation.request(operator, texture_context(hdr_texture)))
         assert Path(parameters["inputs"][0]).is_file()
         assert "start_frame" not in parameters and "video_frames" not in parameters
     finally:
-        cleanup_image_input(operator._background_input.path)
+        operator.cleanup()
 
 
 @pytest.mark.parametrize("mode", ["STRAIGHT", "NONE"])
@@ -185,17 +183,14 @@ def test_byte_background_mask_keeps_submitted_rgb_after_reload(texture, tmp_path
     pixels[:, 0, 3] = 0
     image.pixels.foreach_set(pixels[::-1].ravel())
     target, submitted = ImageEditTarget.capture(texture_context(texture))
-    snapshot = BackgroundInput.prepare(image, submitted)
+    snapshot = BackgroundInput.prepare(image, submitted, path=tmp_path / "input.npy")
     alpha = np.linspace(0, 1, 12, dtype=np.float32).reshape(3, 4)
     path = tmp_path / "alpha.npy"
     np.save(path, alpha[None])
-    try:
-        result = snapshot.apply(target, path)
-        result.reload()
-        restored = image_rgba(result)
-        np.testing.assert_allclose(restored[..., :3], submitted[..., :3], atol=1 / 255)
-        assert result.alpha_mode == "STRAIGHT"
-        expected = alpha if mode == "NONE" else submitted[..., 3] * alpha
-        np.testing.assert_allclose(restored[..., 3], expected, atol=1 / 255)
-    finally:
-        cleanup_image_input(snapshot.path)
+    result = snapshot.apply(target, path)
+    result.reload()
+    restored = image_rgba(result)
+    np.testing.assert_allclose(restored[..., :3], submitted[..., :3], atol=1 / 255)
+    assert result.alpha_mode == "STRAIGHT"
+    expected = alpha if mode == "NONE" else submitted[..., 3] * alpha
+    np.testing.assert_allclose(restored[..., 3], expected, atol=1 / 255)

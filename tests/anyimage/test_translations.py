@@ -101,7 +101,7 @@ class TranslationsTest(BlenderTestCase):
             self.assertEqual(fields(source), fields(translated), source)
 
     def test_dynamic_menu_uses_current_blender_translation(self):
-        menu = self.anyimage.ai_menus
+        menu = self.anyimage.ai_ui
         translate = self.fake_bpy.app.translations
         source = "Upscale ({width} × {height})"
         chinese = self.anyimage.TRANSLATIONS["zh_HANS"][("*", source)]

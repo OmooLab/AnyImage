@@ -4,35 +4,32 @@
 
 | 模块 | 职责与主要入口 |
 | --- | --- |
-| `ai.py` | 环境与模型就绪检查、安装与下载入口、输入路径校验、`geometry_job_parameters()` 和安装 UI |
+| `ai.py` | 模型校验、任务参数，以及 `ImageEditJob` 的逐帧读写与清理 |
 | `image.py` | `image_rgba()`、Image User 帧设置读取、像素采样与摘要、真实引用检查、结果 Image 和 `replace_image()` |
-| `image_input.py` | 创建独立输入快照、导出当前像素和清理临时输入文件 |
-| `animation.py` | 计算素材帧区间、解码视频、读取序列帧和生成输出路径 |
-| `image_job.py` | `ImageEditJob` 提交一次任务，协调输入准备、结果写回和清理 |
-| `sequence_edit.py` | `SequenceEdit` 校验播放设置，按帧读取结果并写出 PNG 或 EXR 序列 |
-| `frame_progress.py` | `FrameProgress` 在定时事件中逐帧执行，显示状态栏进度并响应 Esc |
+| `image_input.py` | 按任务指定路径写入像素快照，准备序列输入 |
+| `animation.py` | 计算素材帧区间、解码视频、读取序列帧、暂存和提交输出 |
+| `frame_progress.py` | `FrameProgress` 在定时事件中逐帧执行，显示状态栏进度并清理定时器 |
 | `color_image.py` | 生成材质和笔刷颜色贴图，计算颜色补偿与高光阈值 |
 | `hdr_image.py` | HDR 分析颜色、EXR 保存和浮点图片创建 |
 | `image_target.py` | Image Empty、带能力标记的 Mesh 与 Shader Image Texture 编辑目标 |
 | `selection.py` | `SelectionPath`、`SelectionMask`、non-zero winding 栅格化与 Alpha 修整 |
-| `viewport.py` | 原生点选、屏幕投影、`ImageGesture`、**套索** / **画笔** / **折线**与 Overlay |
-| `image_plane.py` | 公共矩形网格、坐标变换与基础面片创建 |
-| `geometry_image.py` | 深度图片和元数据加载、相机坐标与显示范围的尺度换算、深度方向拟合与节点坐标转换 |
+| `viewport.py`、`image_gesture.py` | 原生点选、屏幕投影、`ImageGesture`、**套索** / **画笔** / **折线**与 Overlay |
+| `conversion.py` | 转换源校验、面片创建、坐标变换与源对象替换 |
+| `depth_geometry.py` | 深度与法线贴图加载、相机坐标与显示范围的尺度换算、深度方向拟合与节点坐标转换 |
 | `color_reference.py` | 参考图候选集合、内容摘要、色板和缩略图缓存 |
-| `color_match.py`、`color_palette.py`、`color_space.py` | 色板锚点匹配、亮度曲线、代表色提取与颜色转换 |
+| `color_match.py`、`color_space.py` | 色板锚点匹配、亮度曲线、代表色提取与颜色转换 |
 | `image_preview.py` | GPU 预览纹理、显示编码、布局和 HUD 绘制 |
 | `projective_image.py` | 透视变换与预乘 Alpha 插值 |
 | `polygon.py` | 屏幕多边形、**画笔**轮廓、扫描线区间和预览网格 |
 | `material.py` | `O Texture to Layer`、Normal、Alpha、**无光照**与全景材质 |
 | `bake.py` | `bake_context()` 创建隔离的 Cycles 烘焙场景并清理临时对象 |
-| `object.py` | Modifier 输入设置与结果对象激活、源对象替换 |
 | `node.py` | `node_asset_path()` 与 `load_node_group()` |
 
 ## 图像生命周期
 
-业务像素采用 Top-down RGBA，`image_pixels()` 使用 Blender 像素顺序。预乘采样用于投影插值；文件或 Packed 图像的业务读取保留隐藏 RGB。`ImageEditTarget` 确认目标仍绑定原 Image 后，通过 `replace_image()` 提交静态图或序列。未共享的 Image 原地替换内容；其他 Empty、材质或纹理仍引用源图时，为当前目标使用独立 Image，共享材质也按当前对象隔离。失败时回滚源数据。同一静态图目标的排队任务跟随成功提交更新基线，同一 Image 在等待期间的像素编辑允许被结果覆盖。移除背景与高清化在回填时记录 Undo，有未保存像素时先保存其撤销状态。
+`image_rgba()` 读取从上到下排列的 RGBA 数组，`create_image_edit_result()` 从数组形状获取尺寸，写入时转换为 Blender 的行序。`image_pixels()` 保留 Blender 原始行序，供内容快照与恢复使用。预乘采样用于投影插值；文件或 Packed 图像的业务读取保留隐藏 RGB。`ImageEditTarget` 确认目标仍绑定原 Image 后，通过 `replace_image()` 提交静态图或序列。未共享的 Image 原地替换内容；其他 Empty、材质或纹理仍引用源图时，为当前目标使用独立 Image，共享材质也按当前对象隔离。失败时回滚源数据。同一静态图目标的排队任务跟随成功提交更新基线，同一 Image 在等待期间的像素编辑允许被结果覆盖。移除背景与高清化在回填时记录 Undo，有未保存像素时先保存其撤销状态。
 
-动图任务保存目标绑定、媒体路径和播放设置。Blender 逐帧解码视频、转换线性 EXR 输入，服务器直接按编号读取普通序列。每个片段提交一次 Job，结果回填前重新核对绑定与播放设置。
+动图任务保存工程路径、目标绑定、媒体路径和播放设置。Blender 逐帧解码视频、转换线性 EXR 输入，服务器直接按编号读取普通序列。每个片段提交一次 Job，回填前重新核对工程、绑定与播放设置。各任务单独管理临时输入目录。
 
 静态图去背景、2倍高清和 MoGe 共用 `prepare_ai_input()`。它读取 Blender 当前 RGBA，将颜色按源色彩空间转为 sRGB，Non-Color 保留数据值，Alpha 单独保存。HDR 识别先按线性亮度压缩高光，再编码为 sRGB。整图与裁剪使用相同的亮度映射。
 

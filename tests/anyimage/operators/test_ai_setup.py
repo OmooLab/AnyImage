@@ -1,4 +1,3 @@
-import importlib
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -28,7 +27,7 @@ class AiSetupTest(BlenderTestCase):
         status = {"environment_ready": True, "missing_models": ("BIREFNET_LITE",)}
         with (
             patch.object(self.ai_setup, "inspect_installation", return_value=status) as inspect,
-            patch.object(self.ai, "model_catalog", side_effect=AssertionError("Preview must use static labels")),
+            patch.object(self.ai_setup, "ai_status", side_effect=AssertionError("Preview must use static labels")),
         ):
             operator.draw(None)
             operator.draw(None)
@@ -80,7 +79,7 @@ class AiSetupTest(BlenderTestCase):
                     path.unlink()
                 elif state == "corrupt":
                     path.write_bytes(b"damaged!")
-                context = SimpleNamespace(resource=lambda _: manager, progress=Mock())
+                context = SimpleNamespace(resource=lambda _: manager, progress=Mock(), check_cancelled=Mock())
 
                 def submit(name, parameters):
                     self.assertEqual(name, "download_required_models")
@@ -89,11 +88,11 @@ class AiSetupTest(BlenderTestCase):
                 owner = SimpleNamespace(submit=submit)
                 with (
                     patch.dict(model_catalog.DOWNLOADABLE_MODELS, specs),
-                    patch.object(manager, "_download") as download,
+                    patch("server.model_manager.download_model") as download,
                 ):
                     self.runtime.prepare_models(owner)
                 self.assertEqual(
-                    [call.args[1] for call in download.call_args_list],
+                    [call.args[0].key for call in download.call_args_list],
                     [] if state == "ready" else [affected],
                 )
 
@@ -116,42 +115,16 @@ class AiSetupTest(BlenderTestCase):
 
 
     def test_ai_status_checks_environment_and_required_model_files(self):
-        properties = self.ai
-        with (
-            patch.object(self.anyimage.runtime, "state", return_value="IDLE"),
-            patch.object(
-                properties,
-                "model_catalog",
-                return_value=(
-                    {"key": "MOGE2_VITS_NORMAL", "installed": True},
-                    {"key": "BIREFNET_LITE", "installed": False},
-                    {
-                        "key": "REALESRGAN_GENERAL_WDN_X4V3",
-                        "installed": True,
-                    },
-                ),
-            ),
-        ):
-            status = properties.ai_status()
-        self.assertTrue(status["environment_ready"])
-        self.assertEqual(status["missing_models"], ("BIREFNET_LITE",))
-        self.assertFalse(status["ready"])
-
-        with (
-            patch.object(self.anyimage.runtime, "state", return_value="UNAVAILABLE"),
-            patch.object(
-                properties,
-                "model_catalog",
-                return_value=tuple(
-                    {"key": key, "installed": True}
-                    for key in properties.shared_model_catalog.DEFAULT_MODEL_KEYS
-                ),
-            ),
-        ):
-            status = properties.ai_status()
-            self.assertFalse(status["ready"])
-            self.assertFalse(status["environment_ready"])
-
+        for state in ("IDLE", "UNAVAILABLE"):
+            with (
+                self.subTest(state=state),
+                patch.object(self.anyimage.runtime, "state", return_value=state),
+                patch.object(self.runtime, "model_files_installed", side_effect=lambda _, model: model.key != "BIREFNET_LITE"),
+            ):
+                status = self.runtime.ai_status()
+                self.assertEqual(status["environment_ready"], state == "IDLE")
+                self.assertEqual(status["missing_models"], ("BIREFNET_LITE",))
+                self.assertFalse(status["ready"])
 
     def test_setup_prepares_the_selected_location_without_changing_preferences(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -159,12 +132,12 @@ class AiSetupTest(BlenderTestCase):
             operator.location = directory
             operator.use_mirror = True
             self.fake_bpy.context.preferences.addons["anyimage"].preferences.root = str(Path(directory) / "current")
-            original = self.anyimage.ai_preferences.root()
+            original = self.anyimage.preferences.server_location()
             parameters = operator.request(None)
             self.assertEqual(Path(parameters["target"]), Path(directory).resolve() / ".anyimage")
             self.assertTrue(parameters["mirror"])
             self.assertTrue(parameters["online"])
-            self.assertEqual(self.anyimage.ai_preferences.root(), original)
+            self.assertEqual(self.anyimage.preferences.server_location(), original)
 
 
     def test_ai_environment_ui_types_are_registered(self):
@@ -203,12 +176,11 @@ class AiSetupTest(BlenderTestCase):
 
 
     def test_ui_reads_required_model_files_without_starting_server(self):
-        properties = importlib.import_module("anyimage.common.ai")
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             from dataclasses import replace
 
-            catalog = properties.shared_model_catalog
+            catalog = self.runtime.model_catalog
             specs = {
                 key: replace(catalog.get_downloadable_model(key), files=tuple(
                     (name, 1, "unused") for name, _, _ in catalog.get_downloadable_model(key).files
@@ -234,12 +206,12 @@ class AiSetupTest(BlenderTestCase):
                     side_effect=AssertionError("UI must not send Server commands"),
                 ),
             ):
-                self.assertEqual(properties.ai_status()["missing_models"], ())
-                properties.require_model(spec.key)
+                self.assertEqual(self.runtime.ai_status()["missing_models"], ())
+                self.ai.require_model(spec.key)
                 path.write_bytes(b"")
-                self.assertIn(spec.key, properties.ai_status()["missing_models"])
+                self.assertIn(spec.key, self.runtime.ai_status()["missing_models"])
                 with self.assertRaisesRegex(RuntimeError, spec.label):
-                    properties.require_model(spec.key)
+                    self.ai.require_model(spec.key)
 
     def test_setup_dispatches_environment_or_required_models(self):
         for environment_ready, expected in (

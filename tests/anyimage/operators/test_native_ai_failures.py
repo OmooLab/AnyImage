@@ -51,6 +51,7 @@ def test_geometry_job_caps_hdr_before_submission_and_cleans_failed_input(module,
         assert rgba.shape == ((2, 3, 4) if plane_type else (1, 2, 4))
         assert parameters.get("output_size") == ((4, 3) if plane_type else None)
         np.testing.assert_allclose(rgba[-1, -1], (0.9063, 0.9063, 0.9063, .5), atol=.06)
+        (path.parent / "partial.npy").touch()
         inputs.append(path)
         raise RuntimeError(reason)
 
@@ -58,7 +59,7 @@ def test_geometry_job_caps_hdr_before_submission_and_cleans_failed_input(module,
     monkeypatch.setattr(ai, "require_environment", lambda: None)
     monkeypatch.setattr(ai, "require_model", lambda model: None)
     monkeypatch.setattr(module, "configured_max_ai_input_size", lambda context: 3)
-    monkeypatch.setattr(ai, "configured_geometry_model", lambda context: "MOGE3_VITL")
+    monkeypatch.setattr(ai, "configured_model", lambda name, preferences: "MOGE3_VITL")
     monkeypatch.setattr(ai, "addon_preferences", lambda context: SimpleNamespace(geometry_resolution_level=2, geometry_refine_steps=3))
     monkeypatch.setattr(operator, "poll", classmethod(lambda cls, context: True))
     monkeypatch.setattr(module, "invoke_ai_setup_if_needed", lambda _operator: None)

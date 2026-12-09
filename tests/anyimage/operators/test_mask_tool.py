@@ -2,12 +2,19 @@ from anyimage.common import polygon as polygon_geometry
 from anyimage.common.image_gesture import append_lasso_point
 
 from types import SimpleNamespace
+
+import numpy as np
 from tests.support.blender import BlenderTestCase
 
 
-def mask_on_canvas(mask, size):
-    import numpy as np
+def triangle_area(triangles):
+    return sum(
+        abs(polygon_geometry._triangle_cross(*triangles[i:i + 3])) * 0.5
+        for i in range(0, len(triangles), 3)
+    )
 
+
+def mask_on_canvas(mask, size):
     left, top, right, bottom = mask.bounds
     canvas = np.zeros(size[::-1], dtype=np.float32)
     canvas[top:bottom, left:right] = mask.values
@@ -16,19 +23,8 @@ def mask_on_canvas(mask, size):
 
 class MaskToolTest(BlenderTestCase):
     def test_selection_mask_keeps_nonzero_winding_overlap(self):
-        path = (
-            (1, 1),
-            (7, 1),
-            (7, 7),
-            (1, 7),
-            (1, 1),
-            (4, 1),
-            (10, 1),
-            (10, 7),
-            (4, 7),
-            (4, 1),
-            (1, 1),
-        )
+        path = ((1, 1), (7, 1), (7, 7), (1, 7), (1, 1),
+                (4, 1), (10, 1), (10, 7), (4, 7), (4, 1), (1, 1))
 
         selection = self.image_selection.rasterize_selection_path(
             (12, 9),
@@ -38,20 +34,9 @@ class MaskToolTest(BlenderTestCase):
         self.assertTrue(mask_on_canvas(selection, (12, 9))[3, 5])
 
         triangles = polygon_geometry.preview_fill_geometry(path)[0]
-        preview_area = sum(
-            abs(
-                polygon_geometry._triangle_cross(
-                    triangles[index],
-                    triangles[index + 1],
-                    triangles[index + 2],
-                )
-            )
-            * 0.5
-            for index in range(0, len(triangles), 3)
-        )
+        preview_area = triangle_area(triangles)
 
         self.assertAlmostEqual(preview_area, 54.0)
-
 
     def test_mask_freezes_scene_settings_on_invoke(self):
         settings = SimpleNamespace(
@@ -68,7 +53,6 @@ class MaskToolTest(BlenderTestCase):
         self.assertEqual(operator.mode, "EXTEND")
         self.assertEqual(operator.radius, 64)
 
-
     def test_drag_modes_leave_single_click_for_object_selection(self):
         for gesture in ("BRUSH", "LASSO"):
             settings = SimpleNamespace(mask_gesture=gesture, mask_mode="SUBTRACT", mask_radius=25)
@@ -77,51 +61,20 @@ class MaskToolTest(BlenderTestCase):
             self.assertEqual(result, {"PASS_THROUGH"})
 
     def test_image_mask_fill_triangulates_a_concave_polygon_without_overlap(self):
-        polygon = (
-            (0, 0),
-            (4, 0),
-            (4, 4),
-            (3, 4),
-            (3, 1),
-            (1, 1),
-            (1, 4),
-            (0, 4),
-        )
+        polygon = ((0, 0), (4, 0), (4, 4), (3, 4), (3, 1), (1, 1), (1, 4), (0, 4))
         triangles = polygon_geometry.triangulated_polygon_vertices(polygon)
-        area = sum(
-            abs(
-                polygon_geometry._triangle_cross(
-                    triangles[index],
-                    triangles[index + 1],
-                    triangles[index + 2],
-                )
-            )
-            * 0.5
-            for index in range(0, len(triangles), 3)
-        )
+        area = triangle_area(triangles)
 
         self.assertEqual(len(triangles), 18)
         self.assertAlmostEqual(area, 10.0)
 
-
     def test_image_mask_preview_fills_a_self_intersecting_lasso(self):
         polygon = ((0, 0), (4, 4), (0, 4), (4, 0))
         triangles = polygon_geometry.preview_fill_geometry(polygon)[0]
-        area = sum(
-            abs(
-                polygon_geometry._triangle_cross(
-                    triangles[index],
-                    triangles[index + 1],
-                    triangles[index + 2],
-                )
-            )
-            * 0.5
-            for index in range(0, len(triangles), 3)
-        )
+        area = triangle_area(triangles)
 
         self.assertTrue(triangles)
         self.assertAlmostEqual(area, 8.0)
-
 
     def test_image_mask_preview_detects_only_actual_self_intersections(self):
         self.assertTrue(
@@ -135,10 +88,7 @@ class MaskToolTest(BlenderTestCase):
             )
         )
 
-
     def test_mask_alpha_modes_preserve_rgb_and_canvas(self):
-        import numpy as np
-
         source = np.zeros((2, 3, 4), dtype=np.float32)
         source[:, :, :3] = np.asarray((0.2, 0.4, 0.6), dtype=np.float32)
         source[:, :, 3] = np.asarray(((0.2, 0.5, 0.8), (1.0, 0.4, 0.0)))
@@ -155,15 +105,11 @@ class MaskToolTest(BlenderTestCase):
 
         for mode, expected in expected_alpha.items():
             with self.subTest(mode=mode):
-                pixels = self.edit_mask.apply_alpha_mask(source.copy(), mask, mode)
-                result = np.flipud(pixels.reshape(source.shape))
+                result = self.edit_mask.apply_alpha_mask(source.copy(), mask, mode)
                 np.testing.assert_allclose(result[:, :, :3], source[:, :, :3])
                 np.testing.assert_allclose(result[:, :, 3], expected)
 
-
     def test_mask_brush_stroke_is_circular_and_continuous(self):
-        import numpy as np
-
         single = self.edit_mask.rasterize_brush_path(
             (120, 50),
             ((20, 25),),
@@ -182,7 +128,6 @@ class MaskToolTest(BlenderTestCase):
         self.assertGreater(single_values[25, 20], 0.9)
         self.assertEqual(single_values[0, 0], 0.0)
         self.assertTrue(np.all(stroke_values[25, 20:101] > 0.9))
-
 
     def test_mask_brush_clips_bounds_and_projects_screen_radius(self):
         clipped = self.edit_mask.rasterize_brush_path(
@@ -203,26 +148,18 @@ class MaskToolTest(BlenderTestCase):
         projected_height = projected.bounds[3] - projected.bounds[1]
         self.assertGreater(projected_width, projected_height * 3)
 
-
     def test_mask_brush_round_turn_stays_inside_the_radius(self):
         polygons = polygon_geometry.brush_footprint_polygons(
             ((10.0, 10.0), (30.0, 10.0), (15.0, 11.0)),
             5.0,
         )
-        bands = polygon_geometry.scanline_union_bands(polygons)
-        center_band = next(
-            band for band in bands if band[0] <= 10.0 < band[1]
-        )
-
-        self.assertTrue(
-            all(len(intervals) == 1 for _bottom, _top, intervals in bands if intervals)
-        )
-        self.assertEqual(len(center_band[2]), 1)
-        sample_y = (center_band[0] + center_band[1]) / 2
+        rows = polygon_geometry.scanline_union_rows(polygons, step=2)
+        self.assertTrue(all(len(intervals) == 1 for intervals in rows.values()))
+        center = rows[5][0]
+        sample_y = 11
         half_width = (25 - (sample_y - 10) ** 2) ** 0.5
-        self.assertAlmostEqual(center_band[2][0][0], 10 - half_width, delta=0.03)
-        self.assertAlmostEqual(center_band[2][0][1], 30 + half_width, delta=0.03)
-
+        self.assertAlmostEqual(center[0], 10 - half_width, delta=0.03)
+        self.assertAlmostEqual(center[1], 30 + half_width, delta=0.03)
 
     def test_mask_brush_self_intersection_uses_non_zero_winding(self):
         selection_mask = self.edit_mask.rasterize_brush_path(
@@ -234,7 +171,6 @@ class MaskToolTest(BlenderTestCase):
 
         values = mask_on_canvas(selection_mask, (80, 80))
         self.assertGreater(values[40, 40], 0.9)
-
 
     def test_image_lasso_does_not_add_stationary_or_nearly_collinear_points(self):
         path = [(0.0, 0.0)]

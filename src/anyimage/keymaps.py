@@ -10,40 +10,6 @@ from .tools import CutoutTool
 _items = []
 _PRIMARY_MODIFIER = {"oskey": True} if sys.platform == "darwin" else {"ctrl": True}
 
-CLIPBOARD_SHORTCUTS = (
-    {
-        "idname": PasteClipboardImage.bl_idname,
-        "type": "V",
-        "value": "PRESS",
-        "shift": True,
-        **_PRIMARY_MODIFIER,
-    },
-)
-
-KEYMAPS = (
-    {
-        "name": "3D View",
-        "space_type": "VIEW_3D",
-        "shortcuts": CLIPBOARD_SHORTCUTS,
-    },
-    {
-        "name": "Node Editor",
-        "space_type": "NODE_EDITOR",
-        "shortcuts": CLIPBOARD_SHORTCUTS,
-    },
-)
-
-
-def _add(keymap, shortcut):
-    options = dict(shortcut)
-    item = keymap.keymap_items.new(
-        options.pop("idname"),
-        options.pop("type"),
-        options.pop("value"),
-        **options,
-    )
-    _items.append((keymap, item))
-
 
 def register():
     window_manager = getattr(bpy.context, "window_manager", None)
@@ -53,13 +19,11 @@ def register():
         return
 
     tool_status.register(addon_keyconfig.keymaps)
-    for definition in KEYMAPS:
-        keymap = addon_keyconfig.keymaps.new(
-            name=definition["name"],
-            space_type=definition["space_type"],
-        )
-        for shortcut in definition["shortcuts"]:
-            _add(keymap, shortcut)
+    for name, space in (("3D View", "VIEW_3D"), ("Node Editor", "NODE_EDITOR")):
+        keymap = addon_keyconfig.keymaps.new(name=name, space_type=space)
+        item = keymap.keymap_items.new(PasteClipboardImage.bl_idname, "V", "PRESS",
+                                       shift=True, **_PRIMARY_MODIFIER)
+        _items.append((keymap, item))
 
     object_keymap = addon_keyconfig.keymaps.new(name="Object Mode", space_type="EMPTY")
     item = object_keymap.keymap_items.new("wm.tool_set_by_id", "C", "PRESS", head=True)

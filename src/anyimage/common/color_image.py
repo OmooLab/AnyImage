@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import bpy
+import numpy as np
 
 from .image import (
     ImageFormat,
@@ -46,7 +47,6 @@ def _view_processor(space):
 def compensated_rgba(rgba, scene):
     """Return straight scene-linear colors, or None for plain sRGB."""
     from concurrent.futures import ThreadPoolExecutor
-    import numpy as np
     from ..preferences import addon_preferences
     from .color_space import srgb_to_linear_rgb
 
@@ -86,8 +86,6 @@ def compensated_rgba(rgba, scene):
 
 def _restore_aces_shadow_color(inverse, source, encoded):
     """Keep near-black channel differences small at the inverse luminance."""
-    import numpy as np
-
     peak = encoded.max(axis=-1)
     mask = peak < 16 / 255
     if not mask.any():
@@ -103,8 +101,6 @@ def _restore_aces_shadow_color(inverse, source, encoded):
 
 def _restore_aces_highlight_color(inverse, source, encoded):
     """Blend near-white highlights toward source chromaticity at the inverse luminance."""
-    import numpy as np
-
     # Require all three sRGB channels to approach white so saturated lights keep their color.
     minimum = encoded.min(axis=-1)
     mask = minimum > 220 / 255
@@ -121,8 +117,6 @@ def _restore_aces_highlight_color(inverse, source, encoded):
 
 def decode_color_image(image, color_space, rgba=None):
     """Evaluate RGB through Blender color management, preserving alpha."""
-    import numpy as np
-
     if rgba is None:
         rgba = image_rgba(image)
     processor = _view_processor(color_space)
@@ -139,7 +133,6 @@ def decode_color_image(image, color_space, rgba=None):
 
 def linear_color_rgba(image, rgba=None, *, material_space=None):
     """Read straight-alpha linear RGB while preserving the image alpha."""
-    import numpy as np
     from .color_space import srgb_to_linear_rgb
 
     space = material_space or image.colorspace_settings.name
@@ -158,8 +151,6 @@ def linear_color_rgba(image, rgba=None, *, material_space=None):
 
 def _luminance_split(values, percentile, *, logarithmic=False):
     """Separate dark and bright luminance by maximum between-class variance."""
-    import numpy as np
-
     values = np.minimum(values, np.quantile(values, percentile))
     if logarithmic:
         values = np.log2(np.maximum(values, 1e-6))
@@ -181,8 +172,6 @@ def estimate_highlight_threshold(image, *, panorama=False, rgba=None, material_s
 
 
 def _highlight_threshold(rgba, panorama):
-    import numpy as np
-
     if not (rgba[..., 3] > 0.1).any() or not np.isfinite(rgba).all():
         return 1.0
     # Transparent pixels retain the original surroundings; alpha is not a weight.
@@ -218,12 +207,6 @@ def _highlight_threshold(rgba, panorama):
     return float(np.exp((1 - weight) * np.log(base) + weight * np.log(target)))
 
 
-def require_static_color_image(image):
-    """Reject animated inputs before preparing material resources."""
-    if is_animated_image(image):
-        raise ValueError("Material conversion supports static images only")
-
-
 def save_color_png(rgba, path):
     """Write source byte samples without applying Blender color management."""
     from PIL import Image
@@ -234,8 +217,6 @@ def save_color_png(rgba, path):
 
 def save_float_png(rgba, path):
     """Preserve SDR float storage using raw 16-bit PNG samples."""
-    import numpy as np
-
     height, width = rgba.shape[:2]
     image = bpy.data.images.new("16-bit color", width, height, alpha=True, float_buffer=True)
     scene = None
@@ -260,10 +241,11 @@ def save_float_png(rgba, path):
         bpy.data.images.remove(image)
 
 
-def create_material_color_image(source, bounds=None, rgba=None):
+def create_material_color_image(source, bounds=None, rgba=None, *, linear=False):
     """Pack the selected source pixels as a material PNG or scene-linear EXR."""
     if rgba is None:
-        require_static_color_image(source)
+        if is_animated_image(source):
+            raise ValueError("Material conversion supports static images only")
         rgba = image_rgba(source)
     width, height = map(int, source.size)
     if rgba.shape != (height, width, 4):
@@ -272,7 +254,7 @@ def create_material_color_image(source, bounds=None, rgba=None):
     if not (0 <= left < right <= width and 0 <= top < bottom <= height):
         raise ValueError("The material color bounds are outside the image")
     cropped = rgba[top:bottom, left:right]
-    return create_crop_color_image(image_base_name(source), ImageFormat.capture(source), cropped)
+    return create_crop_color_image(image_base_name(source), ImageFormat.capture(source), cropped, linear=linear)
 
 
 def material_highlight_threshold(source, rgba, scene, *, panorama=False):
@@ -330,10 +312,11 @@ def load_material_color(path, name, fmt, *, sequence=False):
         raise
 
 
-def create_crop_color_image(name, fmt, cropped):
+def create_crop_color_image(name, fmt, cropped, *, linear=False):
     """Pack a captured material crop without accessing its source datablock."""
     with tempfile.TemporaryDirectory(prefix="anyimage-color-") as directory:
-        path = write_material_color(Path(directory) / "color", fmt, cropped)
+        filename = "color.exr" if linear else "color"
+        path = write_material_color(Path(directory) / filename, fmt, cropped)
         return load_material_color(path, name, fmt)
 
 
@@ -349,10 +332,3 @@ def material_color_image(source, *, bounds=None, rgba=None):
     else:
         if image.users == 0:
             bpy.data.images.remove(image)
-
-
-def create_plane_color(source):
-    fmt = ImageFormat.capture(source)
-    with tempfile.TemporaryDirectory(prefix="anyimage-color-") as temp:
-        path = write_material_color(Path(temp) / "color.exr", fmt, image_rgba(source))
-        return load_material_color(path, image_base_name(source), fmt)

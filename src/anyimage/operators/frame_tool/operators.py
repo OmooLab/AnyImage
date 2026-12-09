@@ -4,23 +4,24 @@ import bpy
 
 from ...common.animation import current_frame
 from ...common.image import (
-    create_image_edit_result,
+    create_linear_image_edit_result,
     image_empty_bounds,
-    image_pixels,
+    image_rgba,
     is_animated_image,
     is_image_empty,
     replace_image,
 )
 from ...common.projective_image import premultiplied_rgba
-from ...common.color_space import image_rgba_to_linear, linear_rgba_to_image
+from ...common.color_space import image_rgba_to_linear
 from ...preferences import configured_max_frame_resolution
 from ...common.tool_status import set_tool_status
 from ...common.viewport import (
     active_image_edit_source,
-    active_view3d_tool_id,
-    draw_dashed_line,
-    draw_polygon_fill,
-    drawing_in_region,
+    draw_selection_polygon,
+    mouse_position,
+    tool_cancelled,
+    finish_tool_overlay,
+    start_tool_overlay,
     image_edit_poll,
     rectangle_screen_path,
     report_image_edit_exception,
@@ -63,8 +64,6 @@ def selected_frame_sources(context):
 
 def apply_frame(context, source_objects, frame_quad):
     """Bake selected projections into the active Image Empty."""
-    import numpy as np
-
     active = context.active_object
     if active not in source_objects:
         raise ValueError("The active Image Empty is not a Frame source")
@@ -87,17 +86,13 @@ def apply_frame(context, source_objects, frame_quad):
         key = obj if is_animated_image(obj.data) else obj.data
         if key not in buffers:
             with current_frame(obj) as image:
-                width, height = image.size
-                pixels = image_rgba_to_linear(image, image_pixels(image).reshape((-1, 4)))
-            buffers[key] = {
-                "image_size": (width, height),
-                "rgba": np.flipud(pixels.reshape((height, width, 4))),
-            }
+                rgba = image_rgba_to_linear(image, image_rgba(image))
+            buffers[key] = {"rgba": rgba}
             if len(source_objects) > 1:
-                buffers[key]["pixels"] = premultiplied_rgba(pixels, (width, height))
+                buffers[key]["pixels"] = premultiplied_rgba(rgba)
         source.update(buffers[key], active=is_active, name=obj.name)
         sources.append(source)
-    pixels = composite_frame_pixels(sources, frame_quad, output_size)
+    rgba = composite_frame_pixels(sources, frame_quad, output_size)
     depth_location = frame_depth_location(active_source, active_overlap, active.matrix_world.translation)
     matrix, display_size = frame_result_transform(
         frame_quad,
@@ -106,11 +101,7 @@ def apply_frame(context, source_objects, frame_quad):
         view3d,
         output_size,
     )
-    result_image = create_image_edit_result(
-        active.data,
-        linear_rgba_to_image(active.data, pixels.reshape((-1, 4))).ravel(),
-        output_size,
-    )
+    result_image = create_linear_image_edit_result(active.data, rgba)
     old_matrix = active.matrix_world.copy()
     old_display_size = active.empty_display_size
     old_offset = tuple(active.empty_image_offset)
@@ -143,30 +134,19 @@ class FrameImages(bpy.types.Operator):
     _start = None
     _cursor = None
     _handle = None
-    _area_pointer = 0
-    _region_pointer = 0
 
     @classmethod
     def poll(cls, context):
         return image_edit_poll(context)
 
     def _draw_overlay(self):
-        if not drawing_in_region(self._area_pointer, self._region_pointer):
-            return
         frame = rectangle_screen_path(self._start, self._cursor)
-        if not frame:
-            return
-        draw_polygon_fill(frame)
-        draw_dashed_line((*frame, frame[0]))
+        if frame:
+            draw_selection_polygon(frame)
 
     def _finish(self, context):
         self._sources = ()
-        if self._handle is not None:
-            bpy.types.SpaceView3D.draw_handler_remove(self._handle, "WINDOW")
-            self._handle = None
-        context.workspace.status_text_set(None)
-        if context.area is not None:
-            context.area.tag_redraw()
+        finish_tool_overlay(self, context)
 
     def cancel(self, context):
         self._finish(context)
@@ -177,55 +157,34 @@ class FrameImages(bpy.types.Operator):
         except (TypeError, ValueError) as error:
             report_image_edit_exception(self, error)
             return {"CANCELLED"}
-        point = (float(event.mouse_region_x), float(event.mouse_region_y))
-        self._start = point
-        self._cursor = point
-        self._area_pointer = context.area.as_pointer()
-        self._region_pointer = context.region.as_pointer()
-        self._handle = bpy.types.SpaceView3D.draw_handler_add(
-            self._draw_overlay, (), "WINDOW", "POST_PIXEL"
-        )
+        self._start = self._cursor = mouse_position(event)
         set_tool_status(context, ("Draw Frame", "DRAG"))
-        context.window_manager.modal_handler_add(self)
-        context.area.tag_redraw()
-        return {"RUNNING_MODAL"}
+        return start_tool_overlay(self, context)
 
     def modal(self, context, event):
-        active_tool = active_view3d_tool_id(context)
-        if active_tool is not None and active_tool != FRAME_TOOL_ID:
-            self._finish(context)
-            return {"CANCELLED"}
-        if event.type in {"ESC", "RIGHTMOUSE"} and event.value == "PRESS":
+        if tool_cancelled(context, event, FRAME_TOOL_ID) or (event.type == "RIGHTMOUSE" and event.value == "PRESS"):
             self._finish(context)
             return {"CANCELLED"}
         if event.type == "MOUSEMOVE":
-            self._cursor = (
-                float(event.mouse_region_x),
-                float(event.mouse_region_y),
-            )
+            self._cursor = mouse_position(event)
             context.area.tag_redraw()
             return {"RUNNING_MODAL"}
-        if event.type == "LEFTMOUSE" and event.value == "RELEASE":
-            self._cursor = (
-                float(event.mouse_region_x),
-                float(event.mouse_region_y),
-            )
+        if event.type != "LEFTMOUSE" or event.value != "RELEASE":
+            return {"PASS_THROUGH"}
+        try:
+            self._cursor = mouse_position(event)
             frame = rectangle_screen_path(self._start, self._cursor)
             if not frame:
-                self._finish(context)
                 return {"CANCELLED"}
-            try:
-                current = selected_frame_sources(context)
-                if current[-1] != self._sources[-1] or set(current) != set(self._sources):
-                    raise ValueError("The selected Image Empties changed during Frame")
-                apply_frame(context, self._sources, frame)
-            except ReferenceError:
-                self.report({"ERROR"}, "The selected Image Empties changed during Frame")
-                return {"CANCELLED"}
-            except (RuntimeError, TypeError, ValueError) as error:
-                report_image_edit_exception(self, error)
-                return {"CANCELLED"}
-            finally:
-                self._finish(context)
+            current = selected_frame_sources(context)
+            if current[-1] != self._sources[-1] or set(current) != set(self._sources):
+                raise ValueError("The selected Image Empties changed during Frame")
+            apply_frame(context, self._sources, frame)
             return {"FINISHED"}
-        return {"PASS_THROUGH"}
+        except ReferenceError:
+            self.report({"ERROR"}, "The selected Image Empties changed during Frame")
+        except (RuntimeError, TypeError, ValueError) as error:
+            report_image_edit_exception(self, error)
+        finally:
+            self._finish(context)
+        return {"CANCELLED"}

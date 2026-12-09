@@ -1,271 +1,98 @@
 import sys
-import unittest
-from types import ModuleType, SimpleNamespace
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
+import pytest
 
 from server.models import onnx_runtime
 
 
+CPU = "CPUExecutionProvider"
+CUDA = "CUDAExecutionProvider"
+COREML = "CoreMLExecutionProvider"
+DML = "DmlExecutionProvider"
+
+
 class FakeSession:
     def __init__(self, providers):
-        self.providers = providers
-        self.calls = []
-
-    def get_providers(self):
-        return self.providers
-
-    def run(self, output_names, input_feed, run_options=None):
-        self.calls.append((output_names, input_feed, run_options))
-        return ["prediction"]
+        self.get_providers = Mock(return_value=providers)
+        self.run = Mock(return_value=["prediction"])
 
 
-class ProviderError(Exception):
-    pass
+@pytest.mark.parametrize("device,available,options,providers", [
+    ("cuda", [CUDA, CPU], None, [(CUDA, {"arena_extend_strategy": "kSameAsRequested"})]),
+    ("auto", [CPU, COREML], None, [COREML, CPU]),
+    ("coreml", [COREML, CPU], None, [COREML, CPU]),
+    ("coreml", [COREML, CPU], {"RequireStaticInputShapes": "1"},
+     [(COREML, {"RequireStaticInputShapes": "1"}), CPU]),
+    ("directml", [DML], None, [DML]),
+    ("auto", [CPU, DML], None, [DML, CPU]),
+])
+def test_session_configuration(monkeypatch, device, available, options, providers):
+    settings = SimpleNamespace(enable_mem_pattern=True, execution_mode="parallel")
+    runtime = SimpleNamespace(
+        get_available_providers=lambda: available,
+        InferenceSession=Mock(return_value=FakeSession(available)),
+        SessionOptions=lambda: settings,
+        ExecutionMode=SimpleNamespace(ORT_SEQUENTIAL="sequential"),
+    )
+    monkeypatch.setitem(sys.modules, "onnxruntime", runtime)
+    onnx_runtime.create_session("model.onnx", device, coreml_options=options)
+    call = runtime.InferenceSession.call_args
+    assert call.args == ("model.onnx",)
+    assert call.kwargs["providers"] == providers
+    if DML in available:
+        assert call.kwargs["sess_options"] is settings
+        assert not settings.enable_mem_pattern
+        assert settings.execution_mode == "sequential"
 
 
-class OnnxRuntimeTest(unittest.TestCase):
-    def test_directml_disables_parallel_execution_and_memory_pattern(self):
-        options = SimpleNamespace(enable_mem_pattern=True, execution_mode="parallel")
-        runtime = ModuleType("onnxruntime")
-        runtime.get_available_providers = lambda: ["DmlExecutionProvider"]
-        runtime.SessionOptions = lambda: options
-        runtime.ExecutionMode = SimpleNamespace(ORT_SEQUENTIAL="sequential")
-        calls = []
-        runtime.InferenceSession = lambda path, **kwargs: (calls.append(kwargs) or FakeSession(["DmlExecutionProvider"]))
-        with patch.dict(sys.modules, {"onnxruntime": runtime}):
-            onnx_runtime.create_session("model.onnx", "directml")
-        self.assertFalse(options.enable_mem_pattern)
-        self.assertEqual(options.execution_mode, "sequential")
-        self.assertIs(calls[0]["sess_options"], options)
-
-    def create_runtime(self, available):
-        calls = []
-        runtime = ModuleType("onnxruntime")
-        runtime.get_available_providers = lambda: available
-        runtime.InferenceSession = lambda path, providers, **kwargs: (calls.append((path, providers)) or FakeSession(available))
-        return runtime, calls
-
-    def test_cuda_session_uses_shrinkable_arena(self):
-        runtime, calls = self.create_runtime(
-            ["CUDAExecutionProvider", "CPUExecutionProvider"]
-        )
-
-        with patch.dict(sys.modules, {"onnxruntime": runtime}):
-            onnx_runtime.create_session("model.onnx", "cuda")
-
-        self.assertEqual(
-            calls[0],
-            (
-                "model.onnx",
-                [
-                    (
-                        "CUDAExecutionProvider",
-                        {"arena_extend_strategy": "kSameAsRequested"},
-                    )
-                ],
-            ),
-        )
-
-    def test_coreml_and_cpu_use_plain_session_providers(self):
-        runtime, calls = self.create_runtime(
-            ["CoreMLExecutionProvider", "CPUExecutionProvider"]
-        )
-
-        with patch.dict(sys.modules, {"onnxruntime": runtime}):
-            onnx_runtime.create_session("model.onnx", "auto")
-
-        self.assertEqual(
-            calls[0][1],
-            [
-                "CoreMLExecutionProvider",
-                "CPUExecutionProvider",
-            ],
-        )
-
-    def test_model_options_only_configure_coreml_provider(self):
-        runtime, calls = self.create_runtime(
-            ["CoreMLExecutionProvider", "CPUExecutionProvider"]
-        )
-
-        with patch.dict(sys.modules, {"onnxruntime": runtime}):
-            onnx_runtime.create_session(
-                "model.onnx",
-                "coreml",
-                coreml_options={"RequireStaticInputShapes": "1"},
-            )
-
-        self.assertEqual(
-            calls[0][1],
-            [
-                (
-                    "CoreMLExecutionProvider",
-                    {"RequireStaticInputShapes": "1"},
-                ),
-                "CPUExecutionProvider",
-            ],
-        )
-
-    def test_coreml_device_selects_coreml_provider(self):
-        available = [
-            "CoreMLExecutionProvider",
-            "CPUExecutionProvider",
-        ]
-
-        self.assertEqual(
-            onnx_runtime.select_providers("coreml", available),
-            ["CoreMLExecutionProvider", "CPUExecutionProvider"],
-        )
-        with self.assertRaisesRegex(RuntimeError, "CoreMLExecutionProvider.*not available"):
-            onnx_runtime.select_providers(
-                "coreml",
-                ["CPUExecutionProvider"],
-            )
+@pytest.mark.parametrize("device,provider", [("cuda", CUDA), ("coreml", COREML)])
+def test_explicit_unavailable_provider_fails(device, provider):
+    with pytest.raises(RuntimeError, match=f"{provider}.*not available"):
+        onnx_runtime.select_providers(device, [CPU, DML])
 
 
-    def test_completing_cuda_run_shrinks_memory_arena(self):
-        configs = []
+@pytest.mark.parametrize("provider,release", [(CUDA, True), (CUDA, False), (DML, True)])
+def test_shrink_memory_arena_only_on_final_cuda_run(monkeypatch, provider, release):
+    options = Mock()
+    monkeypatch.setitem(sys.modules, "onnxruntime", SimpleNamespace(RunOptions=lambda: options))
+    session = FakeSession([provider, CPU])
+    result = onnx_runtime.run_session(session, ["output"], {"input": 1}, release_memory=release)
+    assert result == ["prediction"]
+    if provider == CUDA and release:
+        assert session.run.call_args.kwargs["run_options"] is options
+        options.add_run_config_entry.assert_called_once_with("memory.enable_memory_arena_shrinkage", "gpu:0")
+    else:
+        assert session.run.call_args.kwargs.get("run_options") is None
 
-        class FakeRunOptions:
-            def add_run_config_entry(self, key, value):
-                configs.append((key, value))
 
-        runtime = ModuleType("onnxruntime")
-        runtime.RunOptions = FakeRunOptions
-        session = FakeSession(["CUDAExecutionProvider", "CPUExecutionProvider"])
-
-        with patch.dict(sys.modules, {"onnxruntime": runtime}):
-            result = onnx_runtime.run_session(session, ["output"], {"input": 1})
-
-        self.assertEqual(result, ["prediction"])
-        self.assertIsInstance(session.calls[0][2], FakeRunOptions)
-        self.assertEqual(
-            configs,
-            [("memory.enable_memory_arena_shrinkage", "gpu:0")],
-        )
-
-    def test_intermediate_and_non_cuda_runs_use_plain_session_run(self):
-        cuda = FakeSession(["CUDAExecutionProvider"])
-        directml = FakeSession(["DmlExecutionProvider"])
-
-        onnx_runtime.run_session(
-            cuda,
-            ["output"],
-            {"input": 1},
-            release_memory=False,
-        )
-        result = onnx_runtime.run_session(
-            directml,
-            ["output"],
-            {"input": 2},
-        )
-
-        self.assertIsNone(cuda.calls[0][2])
-        self.assertIsNone(directml.calls[0][2])
-        self.assertEqual(result, ["prediction"])
-
-    def test_session_creation_reports_resource_failure(self):
-        runtime, _calls = self.create_runtime(["CPUExecutionProvider"])
-        runtime.InferenceSession = lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            ProviderError("failed to allocate memory")
-        )
-
-        with (
-            patch.dict(sys.modules, {"onnxruntime": runtime}),
-            self.assertRaisesRegex(
-                RuntimeError,
-                "load ONNX model because GPU or system memory was exhausted",
-            ) as raised,
-        ):
+@pytest.mark.parametrize("action,stage", [("load", "loading"), ("run", "execution")])
+@pytest.mark.parametrize("error", [
+    RuntimeError("failed to allocate memory"), RuntimeError("out of memory"),
+    UnicodeDecodeError("utf-8", bytes([201]), 0, 1, "invalid"), RuntimeError("invalid graph"),
+])
+def test_provider_failures_preserve_cause(monkeypatch, action, stage, error):
+    runtime = SimpleNamespace(get_available_providers=lambda: [CPU], InferenceSession=Mock(side_effect=error))
+    monkeypatch.setitem(sys.modules, "onnxruntime", runtime)
+    session = FakeSession([CPU])
+    session.run.side_effect = error
+    if isinstance(error, UnicodeDecodeError):
+        message = f"could not report why model {stage} failed.*may be exhausted"
+    elif "memory" in str(error):
+        message = f"{action} ONNX model because GPU or system memory was exhausted"
+    else:
+        message = f"Unable to {action} ONNX model: {error}"
+    with pytest.raises(RuntimeError, match=message) as raised:
+        if action == "load":
             onnx_runtime.create_session("model.onnx", "cpu")
-
-        self.assertIsInstance(raised.exception.__cause__, ProviderError)
-
-    def test_session_creation_reports_undecodable_provider_failure(self):
-        runtime, _calls = self.create_runtime(["CPUExecutionProvider"])
-        runtime.InferenceSession = lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            UnicodeDecodeError("utf-8", b"\xc9", 0, 1, "invalid")
-        )
-
-        with (
-            patch.dict(sys.modules, {"onnxruntime": runtime}),
-            self.assertRaisesRegex(
-                RuntimeError,
-                "could not report why model loading failed.*may be exhausted",
-            ),
-        ):
-            onnx_runtime.create_session("model.onnx", "cpu")
-
-    def test_session_creation_preserves_other_provider_error(self):
-        runtime, _calls = self.create_runtime(["CPUExecutionProvider"])
-        runtime.InferenceSession = lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            ProviderError("invalid graph")
-        )
-
-        with (
-            patch.dict(sys.modules, {"onnxruntime": runtime}),
-            self.assertRaisesRegex(RuntimeError, "Unable to load ONNX model: invalid graph"),
-        ):
-            onnx_runtime.create_session("model.onnx", "cpu")
-
-    def test_model_execution_reports_provider_failures(self):
-        class InvalidSession(FakeSession):
-            def __init__(self, error):
-                super().__init__(["CPUExecutionProvider"])
-                self.error = error
-
-            def run(self, *_args, **_kwargs):
-                raise self.error
-
-        failures = (
-            (
-                ProviderError("out of memory"),
-                "run ONNX model because GPU or system memory was exhausted",
-            ),
-            (
-                UnicodeDecodeError("utf-8", b"\xc9", 0, 1, "invalid"),
-                "could not report why model execution failed.*may be exhausted",
-            ),
-            (ProviderError("invalid input"), "Unable to run ONNX model: invalid input"),
-        )
-        for error, message in failures:
-            with self.subTest(error=type(error).__name__):
-                with self.assertRaisesRegex(RuntimeError, message) as raised:
-                    onnx_runtime.run_session(
-                        InvalidSession(error),
-                        ["output"],
-                        {"input": 1},
-                    )
-                self.assertIs(raised.exception.__cause__, error)
-
-
-    def test_auto_provider_prefers_accelerated_runtime(self):
-        providers = onnx_runtime.select_providers(
-            "auto",
-            ["CPUExecutionProvider", "DmlExecutionProvider"],
-        )
-
-        self.assertEqual(
-            providers,
-            ["DmlExecutionProvider", "CPUExecutionProvider"],
-        )
-
-
-    def test_explicit_unavailable_provider_fails(self):
-        with self.assertRaisesRegex(RuntimeError, "CUDAExecutionProvider.*not available"):
-            onnx_runtime.select_providers(
-                "cuda",
-                ["CPUExecutionProvider", "DmlExecutionProvider"],
-            )
-
-
-if __name__ == "__main__":
-    unittest.main()
+        else:
+            onnx_runtime.run_session(session, ["output"], {"input": 1})
+    assert raised.value.__cause__ is error
 
 
 def test_explicit_device_disables_installed_runtime_creation_and_execution_fallback():
     import onnxruntime
-    import pytest
 
     calls = []
 
@@ -289,7 +116,6 @@ def test_explicit_device_disables_installed_runtime_creation_and_execution_fallb
 
 def test_explicit_device_rejects_session_without_requested_provider():
     import onnxruntime
-    import pytest
 
     with patch.object(onnxruntime, "get_available_providers", return_value=["CUDAExecutionProvider", "CPUExecutionProvider"]), patch.object(onnxruntime, "InferenceSession", return_value=FakeSession(["CPUExecutionProvider"])):
         with pytest.raises(RuntimeError, match="CUDAExecutionProvider could not be initialized"):

@@ -3,21 +3,19 @@
 import math
 import time
 
-import bpy
-
 from . import polygon as polygon_geometry
-from .animation import image_size
-from .image import image_empty_bounds, is_image_empty
+from .image import image_empty_bounds, image_size, is_image_empty
 from .selection import ImageEditWarning, SelectionPath
 from .tool_status import set_tool_status
 from .viewport import (
     active_image_edit_source,
-    active_view3d_tool_id,
     clicked_image_source,
-    draw_dashed_line,
-    draw_polygon_fill,
+    draw_overlay_geometry,
     draw_polygon_outline,
-    drawing_in_region,
+    mouse_position,
+    tool_cancelled,
+    finish_tool_overlay,
+    start_tool_overlay,
     image_edit_poll,
     report_image_edit_exception,
     screen_path_to_image_pixels,
@@ -31,43 +29,14 @@ POLYLINE_DOUBLE_CLICK_DISTANCE = 5.0
 POLYLINE_DOUBLE_CLICK_INTERVAL = 0.35
 
 
-def polyline_close_radius(ui_scale=1.0):
-    """Return the screen-space radius that completes a Polyline."""
-    return POLYLINE_CLOSE_RADIUS * float(ui_scale)
-
-
-def polyline_close_indicator_radius(distance, ui_scale=1.0):
+def polyline_close_indicator_radius(distance, ui_scale):
     """Return Blender's progressive Polyline start-circle radius."""
-    scale = float(ui_scale)
-    close_radius = polyline_close_radius(scale)
-    hint_distance = close_radius * close_radius
-    distance = float(distance)
-    if distance >= hint_distance:
+    radius = POLYLINE_CLOSE_RADIUS * ui_scale
+    if distance >= radius * radius:
         return None
-    factor = max(0.0, distance / hint_distance)
+    factor = distance / (radius * radius)
     smooth = factor * factor * (3.0 - 2.0 * factor)
-    minimum_radius = POLYLINE_CLOSE_MIN_RADIUS * scale
-    return close_radius + (minimum_radius - close_radius) * smooth
-
-
-def is_polyline_double_click(
-    previous_point,
-    previous_time,
-    point,
-    current_time,
-    *,
-    ui_scale=1.0,
-    interval=POLYLINE_DOUBLE_CLICK_INTERVAL,
-):
-    """Return whether two raw presses form a Polyline double-click."""
-    if previous_point is None or previous_time is None:
-        return False
-    elapsed = float(current_time) - float(previous_time)
-    return (
-        0.0 <= elapsed <= float(interval)
-        and math.dist(point, previous_point)
-        <= POLYLINE_DOUBLE_CLICK_DISTANCE * float(ui_scale)
-    )
+    return radius + (POLYLINE_CLOSE_MIN_RADIUS * ui_scale - radius) * smooth
 
 
 def append_lasso_point(path, point, samples):
@@ -120,14 +89,14 @@ def gesture_source(operator):
 
 class ImageGesture:
     active_tool_id = None
+    confirm_on_release = False
+    _polyline_confirm_type = None
     _path = None
     _cursor = None
     _handle = None
     _preview_polygon = None
     _fill_triangles = ()
     _outline_segments = ()
-    _area_pointer = 0
-    _region_pointer = 0
     _path_samples = None
     _ui_scale = 1.0
 
@@ -135,50 +104,31 @@ class ImageGesture:
     def poll(cls, context):
         return image_edit_poll(context)
 
-    def _draw_selection(self):
-        if not self._path or not drawing_in_region(
-            self._area_pointer, self._region_pointer
-        ):
+    def _draw_overlay(self):
+        if not self._path:
             return
         color = ((1.0, 0.25, 0.2, 0.16) if getattr(self, "mode", "SET") == "SUBTRACT"
                  else (1.0, 1.0, 1.0, 0.16))
         self._draw_preview(color)
 
     def _draw_preview(self, color):
-        polygon = self._screen_path()
+        polygon = tuple(self._path)
+        if self.gesture == "POLYLINE" and self._cursor is not None and self._cursor != polygon[-1]:
+            polygon += (self._cursor,)
         if polygon != self._preview_polygon:
             self._preview_polygon = polygon
             self._fill_triangles, self._outline_segments = polygon_geometry.preview_fill_geometry(polygon)
         if self._fill_triangles:
             self._draw_selection_fill(color)
         if self._outline_segments:
-            draw_dashed_line((), segments=self._outline_segments)
-        if (
-            self.gesture == "POLYLINE"
-            and len(self._path) >= 3
-            and self._cursor is not None
-        ):
-            ui_scale = getattr(self, "_ui_scale", 1.0)
-            radius = polyline_close_indicator_radius(
-                math.dist(self._cursor, self._path[0]),
-                ui_scale,
-            )
+            draw_overlay_geometry("LINES", self._outline_segments, (1.0, 1.0, 1.0, 0.9))
+        if self.gesture == "POLYLINE" and len(self._path) >= 3 and self._cursor is not None:
+            radius = polyline_close_indicator_radius(math.dist(self._cursor, self._path[0]), self._ui_scale)
             if radius is not None:
-                draw_polyline_close_indicator(
-                    self._path[0],
-                    radius,
-                    ui_scale,
-                )
+                draw_polyline_close_indicator(self._path[0], radius, self._ui_scale)
 
     def _draw_selection_fill(self, color):
-        draw_polygon_fill(self._preview_polygon, self._fill_triangles, color)
-
-    def _screen_path(self):
-        if self.gesture != "POLYLINE" or self._cursor is None:
-            return tuple(self._path)
-        if self._cursor == self._path[-1]:
-            return tuple(self._path)
-        return (*self._path, self._cursor)
+        draw_overlay_geometry("TRIS", self._fill_triangles, color)
 
     def _set_gesture_status(self, context):
         if self.gesture == "POLYLINE":
@@ -193,26 +143,13 @@ class ImageGesture:
             set_tool_status(context, (self.finish_label, "DRAG"))
 
     def _finish(self, context):
-        if self._handle is not None:
-            bpy.types.SpaceView3D.draw_handler_remove(self._handle, "WINDOW")
-            self._handle = None
-        self._source_object = self._source_image = None
-        self._source_matrix = None
-        self._path = None
-        self._path_samples = None
-        self._cursor = None
-        self._preview_polygon = None
-        self._fill_triangles = ()
-        self._outline_segments = ()
-        context.workspace.status_text_set(None)
-        if context.area is not None:
-            context.area.tag_redraw()
+        finish_tool_overlay(self, context)
+        self._source_object = self._source_image = self._source_matrix = None
+        self._path = self._path_samples = self._cursor = self._preview_polygon = None
+        self._fill_triangles = self._outline_segments = ()
 
     def cancel(self, context):
         self._finish(context)
-
-    def _submit_selection_path(self, _context, _source_object, _selection_path):
-        raise NotImplementedError
 
     def invoke(self, context, event):
         self._read_gesture_settings(context)
@@ -231,7 +168,7 @@ class ImageGesture:
             source_object = clicked_image_source(context, event)
             if source_object is None:
                 return {"PASS_THROUGH"}
-            point = (event.mouse_region_x, event.mouse_region_y)
+            point = mouse_position(event)
         self._source_object = source_object
         self._source_image = source_object.data
         self._source_matrix = source_object.matrix_world.copy()
@@ -240,138 +177,101 @@ class ImageGesture:
         self._preview_polygon = None
         self._fill_triangles = ()
         self._outline_segments = ()
-        self._area_pointer = context.area.as_pointer()
-        self._region_pointer = context.region.as_pointer()
         self._path_samples = [point]
-        preferences = getattr(context, "preferences", None)
-        system = getattr(preferences, "system", None)
-        self._ui_scale = float(getattr(system, "ui_scale", 1.0) or 1.0)
-        inputs = getattr(preferences, "inputs", None)
-        double_click_time = float(
-            getattr(inputs, "double_click_time", POLYLINE_DOUBLE_CLICK_INTERVAL * 1000)
-            or POLYLINE_DOUBLE_CLICK_INTERVAL * 1000
-        )
-        self._polyline_double_click_interval = double_click_time / 1000.0
-        self._last_polyline_click_point = point
-        self._last_polyline_click_time = time.monotonic()
-        self._handle = bpy.types.SpaceView3D.draw_handler_add(
-            self._draw_selection, (), "WINDOW", "POST_PIXEL"
-        )
+        if self.gesture == "POLYLINE":
+            preferences = getattr(context, "preferences", None)
+            system = getattr(preferences, "system", None)
+            self._ui_scale = float(getattr(system, "ui_scale", 1.0) or 1.0)
+            inputs = getattr(preferences, "inputs", None)
+            interval_ms = getattr(inputs, "double_click_time", None)
+            self._double_click_interval = interval_ms / 1000 if interval_ms else POLYLINE_DOUBLE_CLICK_INTERVAL
+            self._last_click = (point, time.monotonic())
+            self._polyline_confirm_type = None
         self._set_gesture_status(context)
-        context.window_manager.modal_handler_add(self)
+        return start_tool_overlay(self, context)
+
+    def _complete(self, context, event):
+        source = gesture_source(self)
+        if len(self._path) < 3:
+            self._finish(context)
+            return {"CANCELLED"}
+        pixels = screen_path_to_image_pixels(
+            self._path, context.region, context.region_data, self._source_matrix,
+            image_empty_bounds(source), image_size(source.data),
+        )
+        selection = SelectionPath(points=pixels)
+        self._finish(context)
+        return self._submit_selection_path(context, event, source, selection)
+
+    def _confirm_polyline(self, context, event):
+        if len(self._path) < 3:
+            return {"RUNNING_MODAL"}
+        if self.confirm_on_release:
+            # The shape pie must open on release so it cannot consume the initiating press.
+            self._polyline_confirm_type = event.type
+            return {"RUNNING_MODAL"}
+        return self._complete(context, event)
+
+    def _modal_polyline(self, context, event):
+        if self._polyline_confirm_type is not None:
+            if event.type == self._polyline_confirm_type and event.value == "RELEASE":
+                self._polyline_confirm_type = None
+                return self._complete(context, event)
+            return {"RUNNING_MODAL"}
+        if event.type == "RIGHTMOUSE" and event.value == "PRESS":
+            if len(self._path) == 1:
+                self._finish(context)
+                return {"CANCELLED"}
+            self._path.pop()
+            self._cursor = self._path[-1]
+            self._last_click = None
+        elif (event.type in {"RET", "NUMPAD_ENTER"} and event.value == "PRESS") or (
+            event.type == "LEFTMOUSE" and event.value == "DOUBLE_CLICK"
+        ):
+            return self._confirm_polyline(context, event)
+        elif event.type == "MOUSEMOVE":
+            self._cursor = mouse_position(event)
+        elif event.type == "LEFTMOUSE" and event.value == "PRESS":
+            point = mouse_position(event)
+            now = time.monotonic()
+            if len(self._path) >= 3:
+                if math.dist(point, self._path[0]) <= POLYLINE_CLOSE_RADIUS * self._ui_scale:
+                    return self._confirm_polyline(context, event)
+                if self._last_click is not None:
+                    previous, timestamp = self._last_click
+                    if (0 <= now - timestamp <= self._double_click_interval
+                            and math.dist(point, previous) <= POLYLINE_DOUBLE_CLICK_DISTANCE * self._ui_scale):
+                        return self._confirm_polyline(context, event)
+            if math.dist(point, self._path[-1]) >= LASSO_POINT_DISTANCE:
+                self._path.append(point)
+            self._last_click = (point, now)
+            self._cursor = point
+        else:
+            return {"PASS_THROUGH"}
         context.area.tag_redraw()
         return {"RUNNING_MODAL"}
 
-    def _complete(self, context):
-        source_object = gesture_source(self)
-        path = tuple(self._path)
-        if len(path) < 3:
+    def modal(self, context, event):
+        if tool_cancelled(context, event, self.active_tool_id):
             self._finish(context)
             return {"CANCELLED"}
-        selection_path = screen_path_to_image_pixels(
-            path,
-            context.region,
-            context.region_data,
-            self._source_matrix,
-            image_empty_bounds(source_object),
-            image_size(source_object.data),
-        )
-        selection_path = SelectionPath(
-            points=selection_path,
-        )
-        self._finish(context)
-        return self._submit_selection_path(context, source_object, selection_path)
-
-    def _cancel_and_finish(self, context):
-        self._finish(context)
-        return {"CANCELLED"}
-
-    def _confirm_polyline(self, context):
-        if len(self._path) < 3:
-            return {"RUNNING_MODAL"}
         try:
-            return self._complete(context)
+            if self.gesture == "POLYLINE":
+                return self._modal_polyline(context, event)
+            if event.type == "RIGHTMOUSE" and event.value == "PRESS":
+                self._finish(context)
+                return {"CANCELLED"}
+            released = event.type == "LEFTMOUSE" and event.value == "RELEASE"
+            if event.type != "MOUSEMOVE" and not released:
+                return {"PASS_THROUGH"}
+            self._cursor = mouse_position(event)
+            changed = append_lasso_point(self._path, self._cursor, self._path_samples)
+            if released:
+                return self._complete(context, event)
+            if changed:
+                context.area.tag_redraw()
+            return {"RUNNING_MODAL"}
         except (RuntimeError, TypeError, ValueError) as error:
             report_image_edit_exception(self, error)
-            return self._cancel_and_finish(context)
-
-    def _modal_polyline(self, context, event):
-        if event.type == "RIGHTMOUSE" and event.value == "PRESS":
-            if len(self._path) == 1:
-                return self._cancel_and_finish(context)
-            self._path.pop()
-            self._cursor = self._path[-1]
-            self._last_polyline_click_point = None
-            self._last_polyline_click_time = None
-            context.area.tag_redraw()
-            return {"RUNNING_MODAL"}
-        if event.type in {"RET", "NUMPAD_ENTER"} and event.value == "PRESS":
-            return self._confirm_polyline(context)
-        if event.type == "LEFTMOUSE" and event.value == "DOUBLE_CLICK":
-            return self._confirm_polyline(context)
-        if event.type == "MOUSEMOVE":
-            self._cursor = (
-                float(event.mouse_region_x),
-                float(event.mouse_region_y),
-            )
-            context.area.tag_redraw()
-            return {"RUNNING_MODAL"}
-        if event.type == "LEFTMOUSE" and event.value == "PRESS":
-            point = (float(event.mouse_region_x), float(event.mouse_region_y))
-            if (
-                len(self._path) >= 3
-                and math.dist(point, self._path[0])
-                <= polyline_close_radius(getattr(self, "_ui_scale", 1.0))
-            ):
-                return self._confirm_polyline(context)
-            current_time = time.monotonic()
-            if len(self._path) >= 3 and is_polyline_double_click(
-                getattr(self, "_last_polyline_click_point", None),
-                getattr(self, "_last_polyline_click_time", None),
-                point,
-                current_time,
-                ui_scale=getattr(self, "_ui_scale", 1.0),
-                interval=getattr(
-                    self,
-                    "_polyline_double_click_interval",
-                    POLYLINE_DOUBLE_CLICK_INTERVAL,
-                ),
-            ):
-                return self._confirm_polyline(context)
-            if math.dist(point, self._path[-1]) >= LASSO_POINT_DISTANCE:
-                self._path.append(point)
-            self._last_polyline_click_point = point
-            self._last_polyline_click_time = current_time
-            self._cursor = point
-            context.area.tag_redraw()
-            return {"RUNNING_MODAL"}
-        return {"PASS_THROUGH"}
-
-    def modal(self, context, event):
-        active_tool = active_view3d_tool_id(context)
-        expected_tool = self.active_tool_id
-        if active_tool is not None and active_tool != expected_tool:
-            return self._cancel_and_finish(context)
-        if event.type == "ESC" and event.value == "PRESS":
-            return self._cancel_and_finish(context)
-        if self.gesture == "POLYLINE":
-            return self._modal_polyline(context, event)
-        if event.type == "RIGHTMOUSE" and event.value == "PRESS":
-            return self._cancel_and_finish(context)
-        if event.type == "MOUSEMOVE":
-            point = (float(event.mouse_region_x), float(event.mouse_region_y))
-            if not append_lasso_point(self._path, point, self._path_samples):
-                return {"RUNNING_MODAL"}
-            self._cursor = point
-            context.area.tag_redraw()
-            return {"RUNNING_MODAL"}
-        if event.type == "LEFTMOUSE" and event.value == "RELEASE":
-            point = (float(event.mouse_region_x), float(event.mouse_region_y))
-            append_lasso_point(self._path, point, self._path_samples)
-            self._cursor = point
-            try:
-                return self._complete(context)
-            except (RuntimeError, TypeError, ValueError) as error:
-                report_image_edit_exception(self, error)
-                return self._cancel_and_finish(context)
-        return {"PASS_THROUGH"}
+            self._finish(context)
+            return {"CANCELLED"}

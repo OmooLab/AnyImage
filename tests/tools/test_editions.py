@@ -126,7 +126,7 @@ mesh = SimpleNamespace(vertices=np.array([[-1, 0, -1], [1, 0, -1], [1, 0, 1], [-
                        faces=[(0, 1, 2, 3)], uv=np.array([[0, 0], [1, 0], [1, 1], [0, 1]]), balloon=np.zeros(4))
 cutout = shape_object.CutoutSource.capture(bpy.context, source, (0, 0, 4, 4), np.ones((4, 4, 4), np.float32))
 for shape in ('FLAT', 'SOLID'):
-    result = shape_object.create_shape_object(bpy.context, cutout, shape, (-1, 1, -1, 1), mesh, color_image=image)
+    result = shape_object.create_shape_object(bpy.context, cutout, shape, mesh, color_image=image)
     assert len(result.data.vertices) == 4
     assert result.modifiers[0].node_group.name == 'O Cutout'
 bpy.context.view_layer.objects.active = result

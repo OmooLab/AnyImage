@@ -1,6 +1,6 @@
 # 局部显隐 Alpha 编辑
 
-`operators/mask_tool.py` 定义 `EditImageAlpha`，使用 `common/viewport.py` 的 `ImageGesture` 管理**套索**、**画笔**与**折线**；`tools.py` 定义对应的 `MaskTool`。
+`operators/mask_tool.py` 定义 `EditImageAlpha`，使用 `common/image_gesture.py` 的 `ImageGesture` 管理**套索**、**画笔**与**折线**；`tools.py` 定义对应的 `MaskTool`。
 
 ```mermaid
 flowchart TD

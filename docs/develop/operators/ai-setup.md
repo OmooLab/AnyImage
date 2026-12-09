@@ -31,4 +31,4 @@ Job 在 `server/__init__.py` 注册；`server/model_catalog.py` 保存模型名�
 
 `OpenAIEnvironmentSettings` 打开扩展首选项。`UnloadModels` 在 Server 空闲时调用 `runtime.clear_resource("model_manager")`，释放已加载的模型 Session；下次推理从模型目录重新加载。
 
-环境未安装时，操作入口调用 `SetupAIServer`；环境可用而默认模型未齐时，调用 `DownloadRequiredModels`。三个默认模型全部就绪后开放 AI 功能。模型选择项由 `ai_preferences.py` 读取静态目录，安装与校验状态由 `common/ai.py` 查询。
+环境未安装时，操作入口调用 `SetupAIServer`；环境可用而默认模型未齐时，调用 `DownloadRequiredModels`。三个默认模型全部就绪后开放 AI 功能。模型选择项由 `ai_preferences.py` 读取静态目录，安装与校验状态由 `runtime.py` 的 `ai_status()` 查询。

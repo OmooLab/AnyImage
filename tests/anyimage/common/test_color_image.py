@@ -8,8 +8,8 @@ import pytest
 from PIL import Image
 
 from anyimage.common import color_image as colors, image as images, material
-from anyimage.common.image_input import cleanup_image_input, prepare_ai_input
-from anyimage.server.media.input import load_ai_input
+from anyimage.common.image_input import prepare_ai_input
+from anyimage.server.media import load_ai_input
 
 
 @pytest.fixture
@@ -39,7 +39,7 @@ def test_color_artifact_preserves_bounds_and_library_reload(source, tmp_path, fl
     assert color.packed_file
     expected = before if bounds is None else before[bounds[1]:bounds[3], bounds[0]:bounds[2]]
     np.testing.assert_allclose(images.image_rgba(color), expected, atol=1e-6 if floating else 1/255)
-    result = material.create_image_material(source, color, panorama=True)
+    result = material.create_image_material(color, panorama=True)
     assert next(n.image for n in result.node_tree.nodes if n.type == "TEX_IMAGE") == color
     library = tmp_path / "colors.blend"
     bpy.data.libraries.write(str(library), {color})
@@ -79,7 +79,7 @@ def test_original_path_never_matches_material_color(tmp_path):
     Image.new("RGBA", (2, 2), (100, 150, 200, 128)).save(path)
     source = bpy.data.images.load(str(path), check_existing=False)
     with colors.material_color_image(source) as color:
-        result = material.create_image_material(source, color)
+        result = material.create_image_material(color)
         color.pixels[0] = 1
         bpy.data.images.remove(source)
         imported = bpy.data.images.load(str(path), check_existing=True)
@@ -93,7 +93,7 @@ def test_original_path_never_matches_material_color(tmp_path):
 @pytest.mark.parametrize("kind", ["MOVIE", "SEQUENCE"])
 def test_static_input_rejects_single_frame_animation(kind):
     with pytest.raises(ValueError, match="static images"):
-        colors.require_static_color_image(SimpleNamespace(source=kind, frame_duration=1))
+        colors.create_material_color_image(SimpleNamespace(source=kind, frame_duration=1))
 
 
 @pytest.mark.parametrize("stage", ["export", "material", "object"])
@@ -111,7 +111,7 @@ def test_failed_color_preparation_releases_owned_resources(source, tmp_path, mon
     try:
         with pytest.raises(RuntimeError, match="Color failure"):
             with colors.material_color_image(source) as color:
-                result = material.create_image_material(source, color)
+                result = material.create_image_material(color)
                 fail()
     finally:
         if result is not None:
@@ -145,25 +145,22 @@ def test_float_straight_uses_exr_interpretation_without_rejecting_hidden_rgb(sou
     (False, "Linear Rec.709", .5, 128),
     (True, "Linear Rec.709", 2.0, 231),
 ])
-def test_recognition_crop_preserves_source_color_and_opacity(source, floating, space, gray, expected):
+def test_recognition_crop_preserves_source_color_and_opacity(source, floating, space, gray, expected, tmp_path):
     image = bpy.data.images.new("Cutout", width=3, height=1, alpha=True, float_buffer=floating)
     image.colorspace_settings.name = space
     image.alpha_mode = "PREMUL" if floating else "STRAIGHT"
     image.pixels.foreach_set(np.array([1, 0, 0, 1, gray, gray, gray, .5, 0, 0, 0, 0], np.float32))
     crop = images.image_rgba(image)[:, 1:]
     before = crop.copy()
-    path = prepare_ai_input(image, crop)
-    try:
-        assert list(path.parent.iterdir()) == [path]
-        pixels = np.load(path)
-        assert pixels.shape == crop.shape
-        assert pixels.dtype == (np.float32 if floating else np.uint8)
-        model_rgba = load_ai_input(path)
-        np.testing.assert_allclose(model_rgba[0, 0, :3], expected / 255, atol=.5 / 255)
-        np.testing.assert_allclose(model_rgba[..., 3], crop[..., 3], atol=1e-7)
-        np.testing.assert_array_equal(crop, before)
-    finally:
-        cleanup_image_input(path)
+    path = prepare_ai_input(image, crop, path=tmp_path / "input.npy")
+    assert list(path.parent.iterdir()) == [path]
+    pixels = np.load(path)
+    assert pixels.shape == crop.shape
+    assert pixels.dtype == (np.float32 if floating else np.uint8)
+    model_rgba = load_ai_input(path)
+    np.testing.assert_allclose(model_rgba[0, 0, :3], expected / 255, atol=.5 / 255)
+    np.testing.assert_allclose(model_rgba[..., 3], crop[..., 3], atol=1e-7)
+    np.testing.assert_array_equal(crop, before)
 
 
 @pytest.mark.parametrize("dtype,white", [(np.uint8, 255), (np.uint16, 65535)])
@@ -175,45 +172,35 @@ def test_srgb_png_bit_depth_preserves_ai_brightness(tmp_path, dtype, white):
     try:
         assert image.colorspace_settings.name == "sRGB"
         assert image.is_float == (dtype == np.uint16)
-        snapshot = prepare_ai_input(image, images.image_rgba(image))
-        try:
-            np.testing.assert_allclose(load_ai_input(snapshot)[0, :, 0], [0, 128 / 255, 1], atol=1e-4)
-        finally:
-            cleanup_image_input(snapshot)
+        snapshot = prepare_ai_input(image, images.image_rgba(image), path=tmp_path / "input.npy")
+        np.testing.assert_allclose(load_ai_input(snapshot)[0, :, 0], [0, 128 / 255, 1], atol=1e-4)
     finally:
         bpy.data.images.remove(image)
 
 
-def test_resized_byte_image_keeps_interpolated_rgba(source):
+def test_resized_byte_image_keeps_interpolated_rgba(source, tmp_path):
     rgba = images.image_rgba(source)
-    path = prepare_ai_input(source, rgba, max_input_size=2, panorama=True)
-    try:
-        pixels = np.load(path)
-        assert pixels.dtype == np.float32 and pixels.shape == (1, 2, 4)
-        expected_alpha = Image.fromarray(rgba[..., 3]).resize((2, 1), Image.Resampling.BOX)
-        np.testing.assert_array_equal(pixels[..., 3], np.asarray(expected_alpha))
-    finally:
-        cleanup_image_input(path)
+    path = prepare_ai_input(source, rgba, max_input_size=2, panorama=True, path=tmp_path / "input.npy")
+    pixels = np.load(path)
+    assert pixels.dtype == np.float32 and pixels.shape == (1, 2, 4)
+    expected_alpha = Image.fromarray(rgba[..., 3]).resize((2, 1), Image.Resampling.BOX)
+    np.testing.assert_array_equal(pixels[..., 3], np.asarray(expected_alpha))
 
 
 def test_hdr_crop_uses_the_same_mapping_as_the_full_image(tmp_path):
     path = tmp_path / "edited.png"
     Image.fromarray(np.full((1, 3), 32768, np.uint16)).save(path)
     image = bpy.data.images.load(str(path))
-    paths = []
     try:
         image.pixels[0:4] = (2, 2, 2, 1)
         image.update()
         rgba = images.image_rgba(image)
-        paths.append(prepare_ai_input(image, rgba))
-        paths.append(prepare_ai_input(image, rgba, bounds=(1, 0, 3, 1)))
-        full, crop = (np.load(p) for p in paths)
+        full = np.load(prepare_ai_input(image, rgba, path=tmp_path / "input.npy"))
+        crop = np.load(prepare_ai_input(image, rgba, bounds=(1, 0, 3, 1), path=tmp_path / "crop.npy"))
         np.testing.assert_array_equal(crop, full[:, 1:])
         assert 0.60 < crop[0, 0, 0] < 0.62
         assert rgba[0, 0, 0] == 2
     finally:
-        for snapshot in paths:
-            cleanup_image_input(snapshot)
         bpy.data.images.remove(image)
 
 
@@ -234,15 +221,13 @@ def test_wide_gamut_16bit_tiff_keeps_sdr_midtone_brightness(tmp_path):
         bpy.data.images.remove(source)
         bpy.data.scenes.remove(scene)
     image = bpy.data.images.load(str(path))
-    snapshot = None
     try:
         image.colorspace_settings.name = "Display P3"
         rgba = images.image_rgba(image)
         assert rgba[0, 0, 0] > 1 and not is_hdr_source(image, rgba)
-        snapshot = prepare_ai_input(image, rgba, as_bytes=True)
+        snapshot = prepare_ai_input(image, rgba, as_bytes=True, path=tmp_path / "input.npy")
         np.testing.assert_array_equal(np.load(snapshot)[0, 1], (128, 128, 128, 255))
     finally:
-        cleanup_image_input(snapshot)
         bpy.data.images.remove(image)
 
 
@@ -252,9 +237,6 @@ def test_byte_snapshot_matches_blender_for_a_transparent_crop(source, tmp_path):
     rgba[1, 2] = (.5 / 255, .5, 1.5, .5)
     expected = tmp_path / "blender.png"
     Image.fromarray(np.floor(np.clip(rgba, 0, 1) * 255 + .5).astype(np.uint8)).save(expected)
-    path = prepare_ai_input(source, rgba)
-    try:
-        with Image.open(expected) as reference:
-            np.testing.assert_array_equal(np.load(path), np.asarray(reference))
-    finally:
-        cleanup_image_input(path)
+    path = prepare_ai_input(source, rgba, path=tmp_path / "input.npy")
+    with Image.open(expected) as reference:
+        np.testing.assert_array_equal(np.load(path), np.asarray(reference))

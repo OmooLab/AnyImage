@@ -1,8 +1,8 @@
-from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import bpy
+from anyimage.common.image import crop_plane_bounds, image_empty_bounds
 import numpy as np
 import pytest
 from mathutils import Matrix
@@ -28,7 +28,7 @@ def test_relative_floor_uses_visible_world_bounds(monkeypatch):
     visible[25:75, 25:75] = True
     source = source_plane(display_size=2)
     def resolve(length):
-        bounds = g.crop_plane_bounds(source, (0, 0, 100, 100), source.data.size)
+        bounds = crop_plane_bounds(image_empty_bounds(source), (0, 0, 100, 100), source.data.size)
         metric, _ = g.world_plane_metric(source.matrix_world)
         return g.effective_cutout_edge_length(None, bounds, length, visible, metric)
     assert resolve(0.001) == 0.01
@@ -46,7 +46,7 @@ def test_mesh_density_survives_resolution_and_canvas_changes(fine_outline):
         source = source_plane((size, size), display_size)
         alpha = np.zeros((size, size))
         alpha[inset:size-inset, inset:size-inset] = 1
-        bounds = g.crop_plane_bounds(source, (0, 0, size, size), source.data.size)
+        bounds = crop_plane_bounds(image_empty_bounds(source), (0, 0, size, size), source.data.size)
         meshes.append(g.build_cutout_shape(bpy.context, source, 0.1, alpha, bounds, fine_outline=fine_outline))
     counts = [len(mesh.vertices) for mesh in meshes]
     assert max(counts) / min(counts) < 1.05
@@ -131,9 +131,8 @@ def test_effective_length_report_and_geometry_build_share_value():
     source.image_name = "source"
     source.rgba = np.ones((10, 10, 4))
     selection = SelectionMask(np.ones((10, 10)), (0, 0, 10, 10))
-    from anyimage.operators.cutout_tool import geometry
-    with patch.object(geometry, "effective_cutout_edge_length", return_value=20), \
-         patch.object(geometry, "build_mesh", wraps=geometry.build_mesh) as build, \
+    with patch.object(g, "effective_cutout_edge_length", return_value=20), \
+         patch.object(g, "build_mesh", wraps=g.build_mesh) as build, \
          patch.object(operators, "create_crop_color_image", return_value=Mock(users=1)), \
          patch.object(operators, "create_shape_object") as create, \
          patch.object(operators.bpy.ops.ed, "undo_push", return_value={"FINISHED"}):

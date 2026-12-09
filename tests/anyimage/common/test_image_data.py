@@ -1,22 +1,12 @@
 import unittest
 from types import SimpleNamespace
-from tests.anyimage.common.support import load_common_modules
+from anyimage.common import image
+
 
 class ImageDataTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.modules = load_common_modules()
-
     def test_is_animated_image_accepts_movie_and_sequence(self):
-        self.assertTrue(
-            self.modules.image.is_animated_image(SimpleNamespace(source="MOVIE"))
-        )
-        self.assertTrue(
-            self.modules.image.is_animated_image(SimpleNamespace(source="SEQUENCE"))
-        )
-        self.assertFalse(
-            self.modules.image.is_animated_image(SimpleNamespace(source="FILE"))
-        )
+        for source in ("MOVIE", "SEQUENCE", "FILE"):
+            self.assertEqual(image.is_animated_image(SimpleNamespace(source=source)), source != "FILE")
 
     def test_image_user_settings_reads_empty_values(self):
         source_object = SimpleNamespace(
@@ -28,17 +18,9 @@ class ImageDataTest(unittest.TestCase):
             )
         )
 
-        self.assertEqual(
-            self.modules.image.image_user_settings(source_object),
-            (4, 70, 12, False),
-        )
-
+        self.assertEqual(image.image_user_settings(source_object), (4, 70, 12, False))
         source_object.image_user.use_cyclic = True
-        self.assertEqual(
-            self.modules.image.image_user_settings(source_object),
-            (4, 70, 12, True),
-        )
-
+        self.assertEqual(image.image_user_settings(source_object), (4, 70, 12, True))
 
     def test_image_empty_bounds_keep_image_aspect_and_empty_offset(self):
         source = SimpleNamespace(
@@ -47,6 +29,6 @@ class ImageDataTest(unittest.TestCase):
             empty_image_offset=(-0.5, -0.5),
         )
 
-        bounds = self.modules.image.image_empty_bounds(source)
+        bounds = image.image_empty_bounds(source)
 
         self.assertEqual(bounds, (-1.0, 1.0, -0.5, 0.5))

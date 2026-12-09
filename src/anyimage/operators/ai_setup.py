@@ -1,10 +1,42 @@
+from pathlib import Path
+
 import bpy
 
-from ..preferences import ADDON_PACKAGE
-from ..ai_preferences import root
-from ..runtime import JobOperator, runtime
+from ..preferences import ADDON_PACKAGE, server_location
+from ..runtime import JobOperator, ai_status, model_files_installed, require_environment, runtime
 from ..server.model_catalog import DEFAULT_MODEL_KEYS, get_downloadable_model
-from ..common.ai import inspect_installation, require_environment, server_root
+
+
+def server_root(location):
+    if not str(location).strip():
+        raise ValueError("Choose a Server Location")
+    selected = Path(location).expanduser().resolve()
+    root = next(
+        (path for path in (selected, *selected.parents) if path.name.lower() == ".anyimage"),
+        selected / ".anyimage",
+    )
+    if root.resolve() != root:
+        raise ValueError("Choose a location with a regular .anyimage directory")
+    return root
+
+
+def inspect_installation(root):
+    status = runtime.inspect_installation(root)
+    missing = []
+    for key in DEFAULT_MODEL_KEYS:
+        model = get_downloadable_model(key)
+        if not model_files_installed(root, model):
+            missing.append(key)
+    return {**status, "missing_models": tuple(missing)}
+
+
+def draw_ai_setup(layout, status=None):
+    if status is None:
+        status = ai_status()
+    if not status["ready"]:
+        operator = DownloadRequiredModels if status["environment_ready"] else SetupAIServer
+        layout.operator(operator.bl_idname, icon="IMPORT")
+    return status
 
 
 def format_download_size(size):
@@ -47,7 +79,7 @@ class SetupAIServer(bpy.types.Operator):
 
     def invoke(self, context, _event):
         self._location_preview = None
-        self.location = str(root().parent)
+        self.location = str(server_location().parent)
         return context.window_manager.invoke_props_dialog(
             self, width=520, confirm_text="Continue"
         )
@@ -121,6 +153,7 @@ class SetupAIServer(bpy.types.Operator):
             ),
             translate=False,
         )
+
 
 class OpenAIEnvironmentSettings(bpy.types.Operator):
     bl_idname = "anyimage.open_ai_environment_settings"

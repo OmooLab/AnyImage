@@ -1,5 +1,8 @@
 """Convert one image Selection into a Cutout Shape."""
 
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
 import bpy
 
 from ...ai_preferences import configured_max_ai_input_size
@@ -15,25 +18,16 @@ from ...properties import (
     cutout_edge_length_property,
 )
 from ...runtime import JobOperator
-from ...common.image_input import cleanup_image_input, prepare_ai_input
-from ...common.ai import (
-    ai_ready,
-    invoke_ai_setup_if_needed,
-    geometry_job_parameters,
-)
-from ...common.animation import current_frame
-from ...common.image import image_rgba, require_image_empty
-from ...common.geometry_image import (
-    load_depth_result_image,
-    load_normal_result_image,
-)
-from ...common.viewport import (
-    report_image_edit_exception,
-)
-from ...common.selection import ImageEditWarning, SelectionPath
-from .geometry import cutout_selection_mask
+from ...common.image_input import prepare_ai_input
+from ...common.ai import ai_ready, invoke_ai_setup_if_needed, geometry_job_parameters
+from ...common.depth_geometry import load_geometry_image
+from ...common.viewport import report_image_edit_exception
+from ...common.selection import ImageEditWarning
 from .object import CutoutSource, create_cutout_shape
-from .operators import CreateCutoutShape, SelectCutoutSelection as SharedSelection, flat_and_solid_buttons, open_shape_pie
+from .operators import (
+    CreateCutoutShape, SelectCutoutSelection as SharedSelection,
+    flat_and_solid_buttons, open_shape_pie, read_cutout_selection,
+)
 from .shape import CUTOUT_NODE_GROUP_NAMES, DEPTH_CUTOUT_SHAPES
 
 _HIDDEN = {"HIDDEN", "SKIP_SAVE"}
@@ -47,7 +41,7 @@ class CutoutSelectionToShape(JobOperator, bpy.types.Operator):
     job_type = "generate_cutout_artifacts"
     starting_message = "Generating Cutout artifacts"
 
-    _input_path = None
+    _temporary = None
     source_object_name: bpy.props.StringProperty(options=_HIDDEN)
     selection_path_json: bpy.props.StringProperty(options=_HIDDEN)
     shape: bpy.props.StringProperty(default="SOLID", options=_HIDDEN)
@@ -64,27 +58,13 @@ class CutoutSelectionToShape(JobOperator, bpy.types.Operator):
 
     def execute(self, context):
         try:
-            source_object = require_image_empty(self.source_object_name)
-            self._source_object = source_object
-            if self.shape not in CUTOUT_NODE_GROUP_NAMES:
-                raise ValueError(f"Unsupported Cutout shape: {self.shape}")
-            with current_frame(source_object) as frame:
-                source_rgba = image_rgba(frame)
-            self._selection = cutout_selection_mask(
-                source_rgba, SelectionPath.from_json(self.selection_path_json), alpha_threshold=self.alpha_threshold,
-            )
+            source, rgba, selection = read_cutout_selection(self, CUTOUT_NODE_GROUP_NAMES)
             setup_result = invoke_ai_setup_if_needed(self)
             if setup_result is not None:
                 return setup_result
             self.boundary_padding = configured_cutout_boundary_padding(context)
-            self._input_rgba = source_rgba
-        except (
-            ImageEditWarning,
-            OSError,
-            RuntimeError,
-            TypeError,
-            ValueError,
-        ) as error:
+            self._source_object, self._input_rgba, self._selection = source, rgba, selection
+        except (ImageEditWarning, OSError, RuntimeError, TypeError, ValueError) as error:
             report_image_edit_exception(self, error)
             return {"CANCELLED"}
         return super().execute(context)
@@ -93,14 +73,15 @@ class CutoutSelectionToShape(JobOperator, bpy.types.Operator):
         parameters = geometry_job_parameters(context)
         self._cutout = CutoutSource.capture(context, self._source_object, self._selection.bounds, self._input_rgba)
         left, top, right, bottom = self._selection.bounds
-        self._input_path = prepare_ai_input(
+        self._temporary = TemporaryDirectory(prefix="anyimage-input-", ignore_cleanup_errors=True)
+        input_path = prepare_ai_input(
             self._source_object.data, self._input_rgba, bounds=self._selection.bounds,
-            max_input_size=configured_max_ai_input_size(context),
+            path=Path(self._temporary.name) / "input.npy", max_input_size=configured_max_ai_input_size(context),
         )
         self._input_rgba = self._source_object = None
         return {
             **parameters,
-            "input": str(self._input_path),
+            "input": str(input_path),
             "output_size": (right - left, bottom - top),
             "generate_depth": self.shape in DEPTH_CUTOUT_SHAPES,
         }
@@ -112,14 +93,16 @@ class CutoutSelectionToShape(JobOperator, bpy.types.Operator):
         normal_image = None
         depth_image = None
         try:
-            normal_image = load_normal_result_image(result.file("object_normal"), f"{source.image_name}_normal.png")
+            normal_image = load_geometry_image(result.file("object_normal"), f"{source.image_name}_normal.png")
         except (FileNotFoundError, RuntimeError):
             pass
         try:
             intrinsics = None
             if self.shape in DEPTH_CUTOUT_SHAPES:
                 intrinsics = result.value["intrinsics"]
-                depth_image = load_depth_result_image(result.file("depth"), f"{source.image_name}_depth.exr")
+                depth_image = load_geometry_image(
+                    result.file("depth"), f"{source.image_name}_depth.exr", packed_alpha=True, pack=False,
+                )
             create_cutout_shape(
                 context, source, self.shape, self.edge_length, self._selection,
                 depth_image=depth_image, intrinsics=intrinsics,
@@ -130,19 +113,17 @@ class CutoutSelectionToShape(JobOperator, bpy.types.Operator):
             if normal_image is None:
                 self.report({"WARNING"}, "The normal texture is missing; the shape was created without it")
         except Exception:
-            if normal_image is not None and normal_image.users == 0:
-                bpy.data.images.remove(normal_image, do_unlink=True)
-            if depth_image is not None and depth_image.users == 0:
-                bpy.data.images.remove(depth_image, do_unlink=True)
+            for image in (normal_image, depth_image):
+                if image is not None and image.users == 0:
+                    bpy.data.images.remove(image, do_unlink=True)
             raise
         return f"{self.shape.replace('_', ' ').title()} is ready"
 
     def cleanup(self):
-        self._input_rgba = None
-        cleanup_image_input(self._input_path)
-        self._selection = None
-        self._source_object = None
-        self._cutout = None
+        if self._temporary is not None:
+            self._temporary.cleanup()
+            self._temporary = None
+        self._input_rgba = self._selection = self._source_object = self._cutout = None
 
 
 class SelectCutoutSelection(SharedSelection):

@@ -29,6 +29,33 @@ def apply_material_preview(context, *, use_scene_world=False):
             shading.use_scene_world = True
 
 
+def start_tool_overlay(operator, context):
+    """Bind the tool overlay to the viewport where the gesture started."""
+    operator._area_pointer = context.area.as_pointer()
+    operator._region_pointer = context.region.as_pointer()
+
+    def draw():
+        if drawing_in_region(operator._area_pointer, operator._region_pointer):
+            operator._draw_overlay()
+
+    try:
+        operator._handle = bpy.types.SpaceView3D.draw_handler_add(draw, (), "WINDOW", "POST_PIXEL")
+        context.window_manager.modal_handler_add(operator)
+        context.area.tag_redraw()
+    except Exception:
+        operator._finish(context)
+        raise
+    return {"RUNNING_MODAL"}
+
+
+def finish_tool_overlay(operator, context):
+    if operator._handle is not None:
+        bpy.types.SpaceView3D.draw_handler_remove(operator._handle, "WINDOW")
+        operator._handle = None
+    context.workspace.status_text_set(None)
+    redraw_area(context)
+
+
 def redraw_area(context):
     area = getattr(context, "area", None)
     tag_redraw = getattr(area, "tag_redraw", None)
@@ -66,16 +93,8 @@ def screen_path_to_image_pixels(
     pixels = []
     screen_points = simplify_screen_path(path) if simplify else path
     for point in screen_points:
-        ray_origin = inverse @ view3d_utils.region_2d_to_origin_3d(
-            view_region,
-            view3d,
-            point,
-        )
-        ray_direction = inverse_direction @ view3d_utils.region_2d_to_vector_3d(
-            view_region,
-            view3d,
-            point,
-        )
+        ray_origin = inverse @ view3d_utils.region_2d_to_origin_3d(view_region, view3d, point)
+        ray_direction = inverse_direction @ view3d_utils.region_2d_to_vector_3d(view_region, view3d, point)
         if abs(ray_direction.z) <= 1e-10:
             raise ValueError("The Image Empty is edge-on to the current view")
         distance = -ray_origin.z / ray_direction.z
@@ -111,13 +130,10 @@ def image_edit_poll(context):
 
 def clicked_image_source(context, event):
     """Hit-test the selected image rectangle without changing object selection."""
-    source = context.active_object
-    if not is_image_empty(source) or source not in context.selected_objects:
-        return None
-    point = (event.mouse_region_x, event.mouse_region_y)
     try:
+        source = active_image_edit_source(context)
         (x, y), = screen_path_to_image_pixels(
-            [point], context.region, context.region_data, source.matrix_world,
+            [mouse_position(event)], context.region, context.region_data, source.matrix_world,
             image_empty_bounds(source), (1, 1),
         )
     except ValueError:
@@ -128,13 +144,8 @@ def clicked_image_source(context, event):
 def active_image_edit_source(context):
     """Return the selected active Image Empty used by image edit tools."""
     source_object = context.active_object
-    if (
-        not is_image_empty(source_object)
-        or source_object not in context.selected_objects
-    ):
-        raise ImageEditWarning(
-            "Select an active Image Empty to use an Image tool"
-        )
+    if not is_image_empty(source_object) or source_object not in context.selected_objects:
+        raise ImageEditWarning("Select an active Image Empty to use an Image tool")
     return source_object
 
 
@@ -150,47 +161,43 @@ def active_view3d_tool_id(context):
     return getattr(tool, "idname", None)
 
 
-def draw_dashed_line(
-    vertices,
-    color=(1.0, 1.0, 1.0, 0.9),
-    segments=None,
-):
+def tool_cancelled(context, event, tool_id):
+    """Cancel on Escape or when a different workspace tool takes over."""
+    active = active_view3d_tool_id(context)
+    return (active is not None and active != tool_id) or (event.type == "ESC" and event.value == "PRESS")
+
+
+def mouse_position(event):
+    return float(event.mouse_region_x), float(event.mouse_region_y)
+
+
+def draw_overlay_geometry(kind, vertices, color):
     import gpu
     from gpu_extras.batch import batch_for_shader
 
-    if segments is None:
-        segments = polygon_geometry.dashed_line_segments(vertices)
-    if not segments:
+    if not len(vertices):
         return
     shader = gpu.shader.from_builtin("UNIFORM_COLOR")
-    batch = batch_for_shader(shader, "LINES", {"pos": segments})
+    batch = batch_for_shader(shader, kind, {"pos": vertices})
     gpu.state.blend_set("ALPHA")
-    gpu.state.line_width_set(1.0)
-    shader.bind()
-    shader.uniform_float("color", color)
-    batch.draw(shader)
-    gpu.state.blend_set("NONE")
+    try:
+        if kind != "TRIS":
+            gpu.state.line_width_set(1.0)
+        shader.bind()
+        shader.uniform_float("color", color)
+        batch.draw(shader)
+    finally:
+        gpu.state.blend_set("NONE")
 
 
-def draw_polygon_fill(
-    vertices,
-    triangles=None,
-    color=(1.0, 1.0, 1.0, 0.16),
-):
-    import gpu
-    from gpu_extras.batch import batch_for_shader
-
-    if triangles is None:
+def draw_selection_polygon(vertices):
+    """Draw a simple selection with translucent fill and a dashed perimeter."""
+    if len(vertices) > 2:
         triangles = polygon_geometry.triangulated_polygon_vertices(vertices)
-    if not triangles:
-        return
-    shader = gpu.shader.from_builtin("UNIFORM_COLOR")
-    batch = batch_for_shader(shader, "TRIS", {"pos": triangles})
-    gpu.state.blend_set("ALPHA")
-    shader.bind()
-    shader.uniform_float("color", color)
-    batch.draw(shader)
-    gpu.state.blend_set("NONE")
+        draw_overlay_geometry("TRIS", triangles, (1.0, 1.0, 1.0, 0.16))
+        vertices = (*vertices, vertices[0])
+    lines = polygon_geometry.dashed_line_segments(vertices)
+    draw_overlay_geometry("LINES", lines, (1.0, 1.0, 1.0, 0.9))
 
 
 def rectangle_screen_path(start, end):
@@ -204,18 +211,4 @@ def rectangle_screen_path(start, end):
 
 
 def draw_polygon_outline(vertices, color):
-    import gpu
-    from gpu_extras.batch import batch_for_shader
-
-    shader = gpu.shader.from_builtin("UNIFORM_COLOR")
-    batch = batch_for_shader(
-        shader,
-        "LINE_STRIP",
-        {"pos": (*vertices, vertices[0])},
-    )
-    gpu.state.blend_set("ALPHA")
-    gpu.state.line_width_set(1.0)
-    shader.bind()
-    shader.uniform_float("color", color)
-    batch.draw(shader)
-    gpu.state.blend_set("NONE")
+    draw_overlay_geometry("LINE_STRIP", (*vertices, vertices[0]), color)

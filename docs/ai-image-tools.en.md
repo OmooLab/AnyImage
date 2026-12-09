@@ -6,7 +6,13 @@ On first use, follow the **Set Up AI Server** prompts to download the required e
 
 ## Select an image
 
-In the 3D View, select a reference image or image model and open the **Any Image** context menu. For a material texture, select an **Image Texture** node with an image in the Shader Editor, then open the context menu. Both workflows use still images.
+In the 3D View, select a reference image or image model and open the **Any Image** context menu. For a material texture, select an **Image Texture** node with an image in the Shader Editor, then open the context menu. Both workflows support still images, videos and numbered image sequences.
+
+## Process a video or image sequence
+
+Save the Blender project first. Set the clip length with **Frames**, the timeline position with **Start**, and the source offset with **Offset**. For example, Start 76, Offset 20 and Frames 2 place source frames 21 and 22 at timeline frames 76 and 77.
+
+Any Image saves PNG or EXR frames in the `AnyImage/` folder next to the project. Repeating the same operation on media with the same name replaces the previous sequence once processing succeeds. Copy the sequences with the project when moving it.
 
 ## Remove Background
 

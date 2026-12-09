@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from anyimage.common import color_image, image as images
-from anyimage.operators.clipboard_image import actions, cache
+from anyimage.operators.clipboard_image import actions
 from anyimage.operators.clipboard_image import brush as brush_tools
 
 
@@ -23,7 +23,7 @@ def source():
 
 
 @pytest.fixture
-def context(monkeypatch):
+def context():
     brush = SimpleNamespace(
         texture=None, texture_slot=SimpleNamespace(texture=None, map_mode="VIEW_PLANE"),
         stencil_dimension=(256, 256), update_tag=lambda: None,
@@ -62,9 +62,9 @@ def test_brush_cache_and_saved_texture_preserve_compensated_content(source, cont
     source.update()
     source.pack()
     source[actions.CLIPBOARD_HASH_PROPERTY] = "original"
-    source[cache.CLIPBOARD_CONTENT_PROPERTY] = cache._clipboard_content_hash(source)
+    source[actions.CLIPBOARD_CONTENT_PROPERTY] = actions._clipboard_content_hash(source)
     texture = brush_tools.set_tool_texture(context, source)
-    assert cache._find_packed_clipboard_image("original") == source
+    assert actions._find_packed_clipboard_image("original") == source
     before = images.image_pixels(texture.image)
     assert brush_tools.set_tool_texture(context, texture.image) == texture
     library = tmp_path / "brush-color.blend"

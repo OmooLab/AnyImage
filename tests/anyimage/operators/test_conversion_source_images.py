@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from anyimage.common import image as images, material
+from anyimage.common import conversion as planes, image as images, material
 from anyimage.common.color_space import srgb_to_linear_rgb
 from anyimage.operators import convert_to_plane as operators
 from anyimage.operators import depth_plane as conversion
@@ -41,15 +41,13 @@ def run_conversion(source, entry, monkeypatch):
     if entry == "PLANE":
         operators.ConvertToPlane.execute(SimpleNamespace(), bpy.context)
     else:
-        def load_depth(*_):
+        def load_depth(*_, **kwargs):
             image = bpy.data.images.new("Depth", width=2, height=1, float_buffer=True)
             image.colorspace_settings.name = "Non-Color"
             image.pixels.foreach_set(np.ones(8, dtype=np.float32))
             return image
-        monkeypatch.setattr(conversion, "load_depth_result_image", load_depth)
-        monkeypatch.setattr(conversion, "load_normal_result_image", load_depth)
-        monkeypatch.setattr(conversion, "bpy", SimpleNamespace(data=bpy.data,
-            ops=SimpleNamespace(ed=SimpleNamespace(undo_push=lambda **_: {"FINISHED"}))))
+        monkeypatch.setattr(conversion, "load_geometry_image", load_depth)
+        monkeypatch.setattr(conversion, "push_edit_undo", lambda label: None)
         operator = SimpleNamespace(_scene=bpy.context.scene, _source_object=source, _source_image=source.data,
                                    plane_type=entry, bl_label="Convert to Depth Plane", ready_message="Depth Plane is ready")
         monkeypatch.setattr(conversion, "geometry_job_parameters", lambda _: {})
@@ -136,9 +134,9 @@ def test_conversion_failure_restores_image_and_releases_resources(source, monkey
     if failure == "material":
         monkeypatch.setattr(material, "load_node_group", fail)
     elif failure == "finalize":
-        monkeypatch.setattr(operators, "finalize_object_result", fail)
+        monkeypatch.setattr(planes, "finalize_object_result", fail)
     else:
-        monkeypatch.setattr(conversion, "set_modifier_input", fail)
+        monkeypatch.setattr(planes, "set_modifier_input", fail)
     with pytest.raises(RuntimeError, match="Conversion failed"):
         run_conversion(source, entry, monkeypatch)
     for name, values in before.items():
@@ -205,7 +203,7 @@ def test_plane_undo_redo_restores_image_configuration(source, monkeypatch, share
 
 
 def test_conversion_source_survives_object_and_image_renaming(source):
-    from anyimage.common.object import conversion_source
+    from anyimage.common.conversion import conversion_source
 
     operator = SimpleNamespace(_scene=bpy.context.scene, _source_object=source, _source_image=source.data)
     source.name = "Renamed source"
@@ -215,7 +213,7 @@ def test_conversion_source_survives_object_and_image_renaming(source):
 
 @pytest.mark.parametrize("change", ["pixels", "size", "color_space"])
 def test_conversion_accepts_in_place_source_edits(source, change):
-    from anyimage.common.object import conversion_source
+    from anyimage.common.conversion import conversion_source
 
     operator = SimpleNamespace(
         _source_object=source, _source_image=source.data,

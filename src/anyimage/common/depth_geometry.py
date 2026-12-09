@@ -1,4 +1,11 @@
-"""Calibrate depth scales, clipping distances, and fitted plane directions."""
+"""Load geometry textures and calibrate depth, clipping, and plane directions."""
+
+import bpy
+import numpy as np
+
+from .image import image_base_name
+
+DEPTH_ALPHA_THRESHOLD = 0.95
 
 PLANE_VARIANCE_FLOOR_RATIO = 0.025
 REFERENCE_DEPTH_PERCENTILE = 95.0
@@ -6,6 +13,37 @@ REFERENCE_DEPTH_RANGE_FACTOR = 1.1
 REFERENCE_DEPTH_BASELINE = 8.0
 DEPTH_LIMIT_MEDIAN_FACTOR = 1.5
 FLAT_DEPTH_DIRECTION = (0.0, 1.0, 0.0)
+
+
+def depth_data_name(source_object):
+    return f"{image_base_name(source_object.data)}_depth.exr"
+
+
+def normal_data_name(source_object):
+    return f"{image_base_name(source_object.data)}_normal.png"
+
+
+def load_geometry_image(path, name, *, packed_alpha=False, pack=True):
+    """Load a data texture and optionally keep its alpha channel independent."""
+    image = bpy.data.images.load(str(path), check_existing=False)
+    try:
+        image.name = name
+        image.colorspace_settings.is_data = True
+        if packed_alpha:
+            image.alpha_mode = "CHANNEL_PACKED"
+        if pack:
+            image.pack()
+        return image
+    except Exception:
+        bpy.data.images.remove(image, do_unlink=True)
+        raise
+
+
+def camera_depth_values(pixels):
+    """Return top-down camera Z and validity from a loaded Depth texture."""
+    depth = pixels[..., 2]
+    valid = (pixels[..., 3] > DEPTH_ALPHA_THRESHOLD) & np.isfinite(depth) & (depth > 0.0)
+    return depth, valid
 
 
 def depth_node_direction(direction):
@@ -16,8 +54,6 @@ def depth_node_direction(direction):
 
 def reference_and_median_depth(values):
     """Return the near-field 95th percentile and median of the selected depths."""
-    import numpy as np
-
     if not values.size:
         return REFERENCE_DEPTH_BASELINE, REFERENCE_DEPTH_BASELINE
     median = float(np.median(values))
@@ -32,8 +68,6 @@ def depth_limit_preset(model_median, model_reference, uniform_scale):
 
 def depth_plane_limit_preset(values, model_median, model_reference, uniform_scale):
     """Keep the far scene while trimming the most distant depth outliers."""
-    import numpy as np
-
     limit = depth_limit_preset(model_median, model_reference, uniform_scale)
     if not values.size:
         return limit
@@ -42,8 +76,6 @@ def depth_plane_limit_preset(values, model_median, model_reference, uniform_scal
 
 
 def _weighted_depth_plane(coordinates, values, weights):
-    import numpy as np
-
     total = float(np.sum(weights))
     if total <= 1e-12:
         return np.zeros(3, dtype=np.float32)
@@ -69,8 +101,6 @@ def fit_depth_direction(coordinates, depth, valid, uniform_scale):
     The direction is canonical `(slope_x, 1, slope_z)`. A selection without
     usable samples returns `FLAT_DEPTH_DIRECTION`.
     """
-    import numpy as np
-
     coordinates = np.asarray(coordinates, dtype=np.float64)
     depth = np.asarray(depth, dtype=np.float64)
     valid = np.asarray(valid, dtype=bool)
@@ -99,8 +129,6 @@ def fit_depth_direction(coordinates, depth, valid, uniform_scale):
 
 
 def _sample_valid_bilinear(values, valid, x, y):
-    import numpy as np
-
     height, width = values.shape
     x = np.clip(x, 0.0, max(width - 1, 0))
     y = np.clip(y, 0.0, max(height - 1, 0))
@@ -110,33 +138,11 @@ def _sample_valid_bilinear(values, valid, x, y):
     y1 = np.minimum(y0 + 1, height - 1)
     fx = x - x0
     fy = y - y0
-    samples = np.stack(
-        (
-            values[y0, x0],
-            values[y0, x1],
-            values[y1, x0],
-            values[y1, x1],
-        ),
-        axis=1,
-    )
-    weights = np.stack(
-        (
-            (1.0 - fx) * (1.0 - fy),
-            fx * (1.0 - fy),
-            (1.0 - fx) * fy,
-            fx * fy,
-        ),
-        axis=1,
-    )
-    sample_valid = np.stack(
-        (
-            valid[y0, x0],
-            valid[y0, x1],
-            valid[y1, x0],
-            valid[y1, x1],
-        ),
-        axis=1,
-    )
+    rows = np.column_stack((y0, y0, y1, y1))
+    cols = np.column_stack((x0, x1, x0, x1))
+    samples = values[rows, cols]
+    sample_valid = valid[rows, cols]
+    weights = np.column_stack(((1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy))
     samples[~sample_valid] = 0.0
     weights *= sample_valid
     totals = weights.sum(axis=1)
@@ -148,8 +154,6 @@ def _sample_valid_bilinear(values, valid, x, y):
 
 def fit_symmetry_depth_direction(depth, valid, vertices, vertex_uv, uniform_scale):
     """Fit the Depth Symmetry base plane direction from base shape UV samples."""
-    import numpy as np
-
     vertices = np.asarray(vertices, dtype=np.float32)
     uv = np.asarray(vertex_uv, dtype=np.float32)
     if vertices.ndim != 2 or vertices.shape[1] != 3:
@@ -173,8 +177,6 @@ def fit_symmetry_depth_direction(depth, valid, vertices, vertex_uv, uniform_scal
 
 def fit_image_depth_direction(depth, valid, bounds, uniform_scale):
     """Fit the depth direction across a complete XZ image plane."""
-    import numpy as np
-
     height, width = depth.shape
     x_min, x_max, y_min, y_max = bounds
     x = x_min + (np.arange(width) + 0.5) / width * (x_max - x_min)
@@ -191,8 +193,6 @@ def fit_image_depth_direction(depth, valid, bounds, uniform_scale):
 
 def depth_uniform_scale(bounds, image_size, intrinsics, model_reference):
     """Convert model camera units uniformly into Image Empty local distance."""
-    import numpy as np
-
     width, height = image_size
     x_min, x_max, y_min, y_max = bounds
     plane_width = x_max - x_min

@@ -1,4 +1,4 @@
-import importlib
+from itertools import product
 import struct
 import sys
 from types import SimpleNamespace
@@ -11,16 +11,10 @@ from tests.support.blender import BlenderTestCase
 class ClipboardImageTest(BlenderTestCase):
     def setUp(self):
         super().setUp()
-        self.clipboard_image = importlib.import_module(
-            "anyimage.operators.clipboard_image.operators"
-        )
-        self.actions = importlib.import_module(
-            "anyimage.operators.clipboard_image.actions"
-        )
-        self.brush = importlib.import_module("anyimage.operators.clipboard_image.brush")
-        self.clipboard = importlib.import_module(
-            "anyimage.operators.clipboard_image.clipboard"
-        )
+        from anyimage.operators.clipboard_image import actions, brush, clipboard, operators
+
+        self.actions, self.brush = actions, brush
+        self.clipboard, self.clipboard_image = clipboard, operators
 
     def test_local_movie_uri(self):
         parse = self.clipboard._single_file_uri
@@ -43,6 +37,17 @@ class ClipboardImageTest(BlenderTestCase):
                 self.assertEqual(run.call_args.args[0][0], tool)
                 self.assertIn("x-special/gnome-copied-files", run.call_args.args[0])
 
+    def test_linux_clipboard_limits_output_before_reading(self):
+        def run(command, *, stdout, **kwargs):
+            stdout.write(b"png")
+            return SimpleNamespace(returncode=0)
+
+        with patch.object(self.clipboard.subprocess, "run", run):
+            self.assertEqual(self.clipboard._run_image_command(["wl-paste"]), b"png")
+            with patch.object(self.clipboard, "MAX_CLIPBOARD_IMAGE_SIZE", 2):
+                with self.assertRaises(self.clipboard.ClipboardImageError):
+                    self.clipboard._run_image_command(["wl-paste"])
+
     def test_registers_and_removes_shortcuts(self):
 
         keymaps = bpy.context.window_manager.keyconfigs.addon.keymaps
@@ -62,124 +67,42 @@ class ClipboardImageTest(BlenderTestCase):
         self.assertNotIn(self.keymaps.tool_status.KEYMAP_NAME, keymaps)
 
     def test_routes_supported_contexts(self):
-        contexts = (
-            (self.make_context("VIEW_3D"), "IMAGE_EMPTY"),
-            (
-                self.make_context("VIEW_3D", mode="SCULPT"),
-                "TOOL_TEXTURE",
-            ),
-            (
-                self.make_context("VIEW_3D", mode="PAINT_VERTEX"),
-                "TOOL_TEXTURE",
-            ),
-            (
-                self.make_context("VIEW_3D", mode="PAINT_TEXTURE"),
-                "TOOL_TEXTURE",
-            ),
-            (
-                self.make_context(
-                    "NODE_EDITOR",
-                    tree_type="ShaderNodeTree",
-                ),
-                "NODE",
-            ),
-            (
-                self.make_context(
-                    "NODE_EDITOR",
-                    tree_type="CompositorNodeTree",
-                ),
-                "NODE",
-            ),
-            (
-                self.make_context(
-                    "NODE_EDITOR",
-                    tree_type="GeometryNodeTree",
-                ),
-                "NODE",
-            ),
-        )
-
-        for context, expected_target in contexts:
-            with self.subTest(expected_target=expected_target):
-                self.assertEqual(
-                    self.actions.target_for_context(context),
-                    expected_target,
-                )
+        target = self.actions.target_for_context
+        self.assertEqual(target(self.make_context("VIEW_3D")), "IMAGE_EMPTY")
+        for mode in ("SCULPT", "PAINT_VERTEX", "PAINT_TEXTURE"):
+            self.assertEqual(target(self.make_context("VIEW_3D", mode)), "TOOL_TEXTURE")
+        for tree in ("ShaderNodeTree", "CompositorNodeTree", "GeometryNodeTree"):
+            self.assertEqual(target(self.make_context("NODE_EDITOR", tree_type=tree)), "NODE")
 
     def test_rejects_unsupported_node_tree(self):
-        context = self.make_context(
-            "NODE_EDITOR",
-            tree_type="TextureNodeTree",
-        )
-
-        self.assertIsNone(self.actions.target_for_context(context))
+        self.assertIsNone(self.actions.target_for_context(self.make_context("NODE_EDITOR", tree_type="TextureNodeTree")))
 
     def test_rejects_unsupported_view_modes(self):
-        for mode in (
-            "EDIT_MESH",
-            "POSE",
-            "EDIT_GREASE_PENCIL",
-            "PAINT_GREASE_PENCIL",
-        ):
-            with self.subTest(mode=mode):
-                context = self.make_context("VIEW_3D", mode=mode)
-                self.assertIsNone(self.actions.target_for_context(context))
-                self.assertFalse(
-                    self.clipboard_image.PasteClipboardImage.poll(context)
-                )
+        for mode in ("EDIT_MESH", "POSE", "EDIT_GREASE_PENCIL", "PAINT_GREASE_PENCIL"):
+            context = self.make_context("VIEW_3D", mode)
+            self.assertIsNone(self.actions.target_for_context(context))
+            self.assertFalse(self.clipboard_image.PasteClipboardImage.poll(context))
 
     def test_node_type_follows_the_world_space(self):
-        self.assertEqual(
-            self.actions._node_type_for_space(
-                SimpleNamespace(tree_type="ShaderNodeTree", shader_type="WORLD")
-            ),
-            "ShaderNodeTexEnvironment",
-        )
-        self.assertEqual(
-            self.actions._node_type_for_space(
-                SimpleNamespace(tree_type="ShaderNodeTree", shader_type="OBJECT")
-            ),
-            "ShaderNodeTexImage",
-        )
-        self.assertEqual(
-            self.actions._node_type_for_space(
-                SimpleNamespace(
-                    tree_type="ShaderNodeTree",
-                    shader_type="OBJECT",
-                    id=SimpleNamespace(
-                        bl_rna=SimpleNamespace(identifier="World"),
-                    ),
-                )
-            ),
-            "ShaderNodeTexEnvironment",
-        )
+        node_type = self.actions._node_type_for_space
+        space = SimpleNamespace(tree_type="ShaderNodeTree", shader_type="WORLD")
+        self.assertEqual(node_type(space), "ShaderNodeTexEnvironment")
+        space.shader_type = "OBJECT"
+        self.assertEqual(node_type(space), "ShaderNodeTexImage")
+        space.id = SimpleNamespace(bl_rna=SimpleNamespace(identifier="World"))
+        self.assertEqual(node_type(space), "ShaderNodeTexEnvironment")
 
     def test_node_location_matches_native_ui_scale_and_anchor_offset(self):
-        view2d = SimpleNamespace(
-            region_to_view=Mock(return_value=(200.0, 100.0)),
-        )
+        view = SimpleNamespace(region_to_view=Mock(return_value=(200.0, 100.0)))
         context = SimpleNamespace(
-            region=SimpleNamespace(view2d=view2d),
-            preferences=SimpleNamespace(
-                system=SimpleNamespace(ui_scale=2.0),
-            ),
-            space_data=SimpleNamespace(cursor_location=(1.0, 2.0)),
-        )
-        event = SimpleNamespace(mouse_region_x=80, mouse_region_y=60)
-
-        location = self.actions._node_location(context, event)
-
-        self.assertEqual(location, (85.0, 55.0))
-        view2d.region_to_view.assert_called_once_with(80, 60)
-        cursor_context = SimpleNamespace(
+            region=SimpleNamespace(view2d=view),
+            preferences=SimpleNamespace(system=SimpleNamespace(ui_scale=2.0)),
             space_data=SimpleNamespace(cursor_location=(12.0, -8.0)),
         )
-
-        self.assertEqual(
-            self.actions._node_location(cursor_context, None),
-            (12.0, -8.0),
-        )
-
+        event = SimpleNamespace(mouse_region_x=80, mouse_region_y=60)
+        self.assertEqual(self.actions._node_location(context, event), (85.0, 55.0))
+        view.region_to_view.assert_called_once_with(80, 60)
+        self.assertEqual(self.actions._node_location(context, None), (12.0, -8.0))
 
     def test_reference_image_uses_drag_and_drop_size(self):
         reference = SimpleNamespace(select_set=Mock())
@@ -231,115 +154,57 @@ class ClipboardImageTest(BlenderTestCase):
         self.assertEqual(self.anyimage.CLASSES.count(operator), 1)
         self.assertIn("UNDO", operator.bl_options)
 
-
     def test_stencil_dimensions_preserve_scale_and_image_aspect(self):
-        self.assertEqual(
-            self.brush._stencil_dimensions(
-                (1920, 1080),
-                (400.0, 200.0),
-            ),
-            (400.0, 225.0),
-        )
-        self.assertEqual(
-            self.brush._stencil_dimensions(
-                (800, 1200),
-                (128.0, 256.0),
-            ),
-            (256.0 * 2 / 3, 256.0),
-        )
+        dimensions = self.brush._stencil_dimensions
+        self.assertEqual(dimensions((1920, 1080), (400, 200)), (400, 225))
+        self.assertEqual(dimensions((800, 1200), (128, 256)), (256 * 2 / 3, 256))
 
     def test_vertex_and_texture_paint_use_unbiased_white(self):
         for mode in ("PAINT_VERTEX", "PAINT_TEXTURE"):
-            with self.subTest(mode=mode):
-                brush = SimpleNamespace(color=(0.2, 0.4, 0.8))
-                unified_settings = SimpleNamespace(color=(0.8, 0.4, 0.2))
-                context = SimpleNamespace(
-                    mode=mode,
-                    tool_settings=SimpleNamespace(
-                        **{
-                            self.brush.PAINT_SETTINGS_BY_MODE[mode]:
-                                SimpleNamespace(
-                                    unified_paint_settings=unified_settings,
-                                )
-                        },
-                    ),
-                )
-
-                self.brush._set_unbiased_paint_color(context, brush)
-
-                self.assertEqual(brush.color, (1.0, 1.0, 1.0))
-                self.assertEqual(
-                    unified_settings.color,
-                    (1.0, 1.0, 1.0),
-                )
+            brush = SimpleNamespace(color=(0.2, 0.4, 0.8))
+            unified = SimpleNamespace(color=(0.8, 0.4, 0.2))
+            paint = SimpleNamespace(unified_paint_settings=unified)
+            settings = SimpleNamespace(**{self.brush.PAINT_SETTINGS_BY_MODE[mode]: paint})
+            self.brush._set_unbiased_paint_color(SimpleNamespace(mode=mode, tool_settings=settings), brush)
+            self.assertEqual(brush.color, (1, 1, 1))
+            self.assertEqual(unified.color, (1, 1, 1))
 
     def test_sculpt_keeps_brush_color(self):
         brush = SimpleNamespace(color=(0.2, 0.4, 0.8))
-
-        self.brush._set_unbiased_paint_color(
-            SimpleNamespace(mode="SCULPT"),
-            brush,
-        )
-
+        self.brush._set_unbiased_paint_color(SimpleNamespace(mode="SCULPT"), brush)
         self.assertEqual(brush.color, (0.2, 0.4, 0.8))
 
     def test_wraps_info_dib_as_bmp(self):
-        dib_header = struct.pack(
-            "<IiiHHIIiiII",
-            40,
-            1,
-            1,
-            1,
-            24,
-            0,
-            4,
-            0,
-            0,
-            0,
-            0,
-        )
-        dib_data = dib_header + b"\x00\x00\xff\x00"
+        dib = build_dib_header(40, width=1, height=1, bit_count=24, compression=0) + bytes(4)
+        bmp = self.clipboard.dib_to_bmp(dib)
+        self.assertEqual(struct.unpack_from("<2sIHHI", bmp), (b"BM", len(bmp), 0, 0, 54))
+        self.assertEqual(bmp[14:], dib)
 
-        bmp_data = self.clipboard.dib_to_bmp(dib_data)
-
-        signature, file_size, _, _, pixel_offset = struct.unpack_from(
-            "<2sIHHI",
-            bmp_data,
-        )
-        self.assertEqual(signature, b"BM")
-        self.assertEqual(file_size, len(bmp_data))
-        self.assertEqual(pixel_offset, 54)
-        self.assertEqual(bmp_data[14:], dib_data)
+    def test_core_dib_accounts_for_three_byte_palette(self):
+        header = struct.pack("<IHHHH", 12, 1, 1, 1, 1)
+        bmp = self.clipboard.dib_to_bmp(header + bytes(6 + 4))
+        self.assertEqual(struct.unpack_from("<I", bmp, 10)[0], 32)
+        with self.assertRaises(self.clipboard.ClipboardImageError):
+            self.clipboard.dib_to_bmp(header + bytes(5))
 
     def test_rejects_truncated_dib(self):
         with self.assertRaises(self.clipboard.ClipboardImageError):
             self.clipboard.dib_to_bmp(b"\x28\x00\x00\x00")
 
     def test_bitfields_preserve_pixels_with_external_or_embedded_masks(self):
-        for header_size in (40, 108, 124):
-            for compression, mask_size in ((3, 12), (6, 16)):
-                for bit_count in (16, 32):
-                    for height in (-2, 2):
-                        for duplicate in ((True,) if header_size == 40 else (False, True)):
-                            with self.subTest(
-                                header_size=header_size, compression=compression,
-                                bit_count=bit_count, height=height, duplicate=duplicate,
-                            ):
-                                header = build_dib_header(
-                                    header_size, width=3, height=height,
-                                    bit_count=bit_count, compression=compression,
-                                )
-                                stride = ((3 * bit_count + 31) // 32) * 4
-                                pixels = bytes(range(stride * abs(height)))
-                                masks = build_dib_header(bit_count=bit_count)[40:40 + mask_size]
-                                table = masks if header_size == 40 or duplicate else b""
-                                dib = header + table + pixels
-
-                                bmp = self.clipboard.dib_to_bmp(dib)
-
-                                offset = struct.unpack_from("<I", bmp, 10)[0]
-                                self.assertEqual(offset, 14 + header_size + len(table))
-                                self.assertEqual(bmp[offset:], pixels)
+        headers = [(40, True), (108, False), (108, True), (124, False), (124, True)]
+        for (size, external), (compression, length), bits, height in product(
+            headers, [(3, 12), (6, 16)], [16, 32], [-2, 2],
+        ):
+            with self.subTest(size=size, external=external, compression=compression, bits=bits, height=height):
+                header = build_dib_header(size, width=3, height=height, bit_count=bits, compression=compression)
+                stride = ((3 * bits + 31) // 32) * 4
+                pixels = bytes(range(stride * abs(height)))
+                table = build_dib_header(bit_count=bits)[40:40 + length] if external else b""
+                bmp = self.clipboard.dib_to_bmp(header + table + pixels)
+                offset = struct.unpack_from("<I", bmp, 10)[0]
+                self.assertEqual(offset, 14 + size + len(table))
+                self.assertEqual(bmp[offset:], pixels)
 
     def test_preserves_pixels_that_match_embedded_masks(self):
         for header_size in (108, 124):
@@ -398,16 +263,11 @@ class ClipboardImageTest(BlenderTestCase):
                     self.assertEqual(bmp[offset:offset + 64], pixels)
 
     def test_rejects_incomplete_bitfields_pixels_and_masks(self):
-        for header_size in (40, 108, 124):
-            for compression, mask_size in ((3, 12), (6, 16)):
-                for payload_size in (0, mask_size - 1, 63):
-                    with self.subTest(
-                        header_size=header_size, compression=compression,
-                        payload_size=payload_size,
-                    ):
-                        header = build_dib_header(header_size, compression=compression)
-                        with self.assertRaises(self.clipboard.ClipboardImageError):
-                            self.clipboard.dib_to_bmp(header + bytes(payload_size))
+        for size, (compression, mask_size) in product((40, 108, 124), ((3, 12), (6, 16))):
+            header = build_dib_header(size, compression=compression)
+            for length in (0, mask_size - 1, 63):
+                with self.assertRaises(self.clipboard.ClipboardImageError):
+                    self.clipboard.dib_to_bmp(header + bytes(length))
 
     def test_rejects_invalid_bitfields_dimensions_and_depth(self):
         for options in ({"width": 0}, {"width": -1}, {"height": 0}, {"bit_count": 24}):

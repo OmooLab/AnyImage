@@ -12,4 +12,4 @@ flowchart TD
     F --> H[提交结果与 Undo]
 ```
 
-`server/jobs/remove_background.py` 调用 BiRefNet 或 BEN2 生成前景遮罩。静态图和动图共用单帧推理，模型输入会清除全透明区域的 RGB。`operators/remove_background.py` 的 `BackgroundInput` 保留静态图的 RGBA 和颜色解释，HDR 结果保留浮点 RGB。动图逐帧读取原始颜色和遮罩，与静态图共用 `masked_rgba()`。结果启用透明度，Image Empty 同时开启 Alpha 显示。两者都通过 `ImageEditTarget.commit()` 提交，成功后记录一次 Undo。
+`server/jobs.py` 调用 BiRefNet 或 BEN2 生成前景遮罩。静态图和动图共用单帧推理，模型输入会清除全透明区域的 RGB。`operators/remove_background.py` 的 `BackgroundInput` 保留静态图的 RGBA 和颜色解释，HDR 结果保留浮点 RGB。动图逐帧读取原始颜色和遮罩，与静态图共用 `masked_rgba()`。结果启用透明度，Image Empty 同时开启 Alpha 显示。两者都通过 `ImageEditTarget.commit()` 提交，成功后记录一次 Undo。

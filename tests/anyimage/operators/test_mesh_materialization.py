@@ -3,6 +3,8 @@
 import bpy
 import numpy as np
 import pytest
+from PIL import Image
+from scipy.ndimage import binary_erosion
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -10,13 +12,38 @@ from anyimage.common.image import image_content_state, image_pixels
 from anyimage.common.material import create_image_material
 from anyimage.common.node import set_modifier_input
 from anyimage.operators.bake_mesh.geometry import PROTOCOL_ATTRIBUTES, TARGET_UV, build_layout, mesh_bake_modifiers
-from anyimage.operators.bake_mesh.materialization import materialize_mesh_and_textures
-from anyimage.operators.bake_mesh import BakeMesh
+from anyimage.operators.bake_mesh.materials import build_color_tiles, materialize_mesh_and_textures
+from anyimage.operators.bake_mesh import BakeMesh, materials
 from nodes.O_AnyImage.O_AnyImage.geometry.o_cutout import OCutout
 from nodes.O_AnyImage.O_AnyImage.shader.o_texture_to_layer import OTextureToLayer
 from tests.support.depth_symmetry import symmetry
 from tests.support.materials import render_engine
 from tests.support.mesh_bake import add_post_bake_modifiers, mesh_geometry, modifier_inputs, render_material
+
+
+def texture_images(material):
+    return [n.image for n in material.node_tree.nodes if n.type == "TEX_IMAGE"]
+
+
+def texture_layer(obj):
+    return next(n for n in obj.active_material.node_tree.nodes if n.type == "GROUP")
+
+
+def resource_counts():
+    data = bpy.data
+    return tuple(map(len, (data.meshes, data.materials, data.images, data.scenes, data.node_groups)))
+
+
+def baked_mesh(obj):
+    return materialize_mesh_and_textures(bpy.context, obj, mesh_bake_modifiers(obj))
+
+
+def reload_object(obj, library):
+    bpy.data.libraries.write(str(library), {obj})
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    with bpy.data.libraries.load(str(library)) as (available, loaded):
+        loaded.objects = available.objects
+    return loaded.objects[0]
 
 
 @pytest.fixture
@@ -38,7 +65,7 @@ def cutout():
     normal = bpy.data.images.new("Normal", width=64, height=64, float_buffer=True)
     normal.colorspace_settings.name = "Non-Color"
     normal.pixels.foreach_set(np.tile(np.array([.7, .6, .95, 1], dtype=np.float32), 64 * 64))
-    material = create_image_material(color, color, normal_image=normal)
+    material = create_image_material(color, normal_image=normal)
     mesh.materials.append(material)
     obj = bpy.data.objects.new("Cutout", mesh)
     obj["o_image_object"] = True
@@ -67,12 +94,11 @@ def test_materialization_reuses_material_and_preserves_source_geometry(cutout):
     viewport.region_3d.view_perspective = "CAMERA"
     source_selection = list(bpy.context.selected_objects)
     source_material.node_tree.nodes.new("ShaderNodeGroup")
-    source_textures = [n.image for n in source_material.node_tree.nodes if n.type == "TEX_IMAGE"]
+    source_textures = texture_images(source_material)
     for image in source_textures:
         image.filepath_raw = "//" + image.name + ".exr"
     source_images = {image.name: image.as_pointer() for image in bpy.data.images}
-    result = materialize_mesh_and_textures(bpy.context, cutout, mesh_bake_modifiers(cutout))
-    assert result is not None
+    result = baked_mesh(cutout)
     assert cutout.data == source_mesh and len(cutout.modifiers) == 1
     assert result.materials[0] == source_material
     assert not (set(result.attributes.keys()) & PROTOCOL_ATTRIBUTES)
@@ -80,14 +106,14 @@ def test_materialization_reuses_material_and_preserves_source_geometry(cutout):
     assert list(result.uv_layers.keys()) == ["UVMap"]
     assert any(n.type == "GROUP" and n.node_tree.name == "O Texture to Layer"
                for n in result.materials[0].node_tree.nodes)
-    images = [n.image for n in result.materials[0].node_tree.nodes if n.type == "TEX_IMAGE"]
+    images = texture_images(result.materials[0])
     assert all(i.packed_file is not None for i in images)
     assert all(tuple(i.size) == (64, 128) for i in images)
     assert max(images[0].pixels[:]) == 2
     assert images[0].colorspace_settings.name == "Non-Color" and images[0].is_float
     assert all(bpy.data.images[name].as_pointer() == pointer for name, pointer in source_images.items())
     assert images == source_textures
-    assert all(image.filepath_raw == "//" + image.name + ".exr" for image in source_textures), [(image.name, image.filepath_raw) for image in source_textures]
+    assert all(image.filepath_raw == "//" + image.name + ".exr" for image in source_textures)
     assert len(bpy.data.scenes) == 1
     assert bpy.context.window.scene == source_scene
     assert viewport.camera == camera and viewport.region_3d.view_perspective == "CAMERA"
@@ -105,19 +131,19 @@ def test_bake_isolates_other_object_textures(cutout, sharing):
         other.data.materials[0] = cutout.active_material.copy()
     bpy.context.collection.objects.link(other)
     source_material = cutout.active_material
-    source_images = [n.image for n in other.active_material.node_tree.nodes if n.type == "TEX_IMAGE"]
-    contents = [(tuple(image.size), image_pixels(image).copy()) for image in source_images]
-    source_layer = next(n for n in source_material.node_tree.nodes if n.type == "GROUP")
+    source_images = texture_images(other.active_material)
+    contents = [(tuple(image.size), image_pixels(image)) for image in source_images]
+    source_layer = texture_layer(cutout)
     source_layer.inputs["Object Space"].default_value = True
     assert BakeMesh.execute(SimpleNamespace(report=Mock()), bpy.context) == {"FINISHED"}
     assert other["o_image_object"] is True and len(other.modifiers) == 1
-    other_layer = next(n for n in other.active_material.node_tree.nodes if n.type == "GROUP")
+    other_layer = texture_layer(other)
     assert other_layer.node_tree.name == "O Texture to Layer"
     if sharing != "images":
         assert source_layer.inputs["Object Space"].default_value is True
     assert (cutout.active_material == source_material) is (sharing == "images")
     assert cutout.active_material.name == ("cat" if sharing == "images" else "cat.001")
-    results = [n.image for n in cutout.active_material.node_tree.nodes if n.type == "TEX_IMAGE"]
+    results = texture_images(cutout.active_material)
     assert all(result != source for result, source in zip(results, source_images))
     assert all(tuple(result.size) == (64, 128) and result.packed_file for result in results)
     for image, (size, pixels) in zip(source_images, contents):
@@ -133,13 +159,13 @@ def test_tangent_normal_matches_original_shader(cutout, tmp_path, object_space, 
         cutout.rotation_euler = (.1, .2, .15)
         cutout.scale = (.8, 1.2, .9)
         bpy.context.view_layer.update()
-    layer = next(n for n in cutout.active_material.node_tree.nodes if n.type == "GROUP")
+    layer = texture_layer(cutout)
     layer.inputs["Object Space"].default_value = object_space
     layer.inputs["Normal Scale"].default_value = 1 if object_space else .6
     layer.inputs["Bump Scale"].default_value = bump
     directions = ((0, -1, 0), (0, 1, 0), (1, -.2, 0))
     before = [render_material(cutout, tmp_path / f"before-{i}.exr", d, with_uv_coverage=True) for i, d in enumerate(directions)]
-    cutout.data = materialize_mesh_and_textures(bpy.context, cutout, mesh_bake_modifiers(cutout))
+    cutout.data = baked_mesh(cutout)
     cutout.modifiers.clear()
     after = [render_material(cutout, tmp_path / f"after-{i}.exr", d, with_uv_coverage=True) for i, d in enumerate(directions)]
     for direction, (original, source_coverage), (static, target_coverage) in zip(directions, before, after):
@@ -148,7 +174,6 @@ def test_tangent_normal_matches_original_shader(cutout, tmp_path, object_space, 
         if direction == directions[-1]:
             assert np.count_nonzero(source_coverage == 0) > 0
         visible = source_coverage == 1
-        from scipy.ndimage import binary_erosion
         visible = binary_erosion(visible, iterations=2)
         differences = np.linalg.norm(original[visible, :3] - static[visible, :3], axis=-1)
         assert len(differences) > 20
@@ -175,7 +200,7 @@ def test_depth_symmetry_materializes_regions_and_normals(symmetry, tmp_path, thi
                         .5 + .1 * np.sin((x + y) * .2)), axis=-1)
     normals /= np.linalg.norm(normals, axis=-1, keepdims=True)
     normal.pixels.foreach_set(np.dstack((normals * .5 + .5, np.ones((128, 128)))).astype(np.float32).ravel())
-    obj.data.materials.append(create_image_material(color, color, normal_image=normal, normal_space="OBJECT"))
+    obj.data.materials.append(create_image_material(color, normal_image=normal, normal_space="OBJECT"))
     obj.select_set(True)
     bpy.context.view_layer.objects.active = obj
     prefix_geometry = mesh_geometry(obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).data)
@@ -183,7 +208,7 @@ def test_depth_symmetry_materializes_regions_and_normals(symmetry, tmp_path, thi
     final_geometry = mesh_geometry(obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).data)
     directions = ((1, 0, 0), (-1, 0, 0))
     before = [render_material(obj, tmp_path / f"s-before-{i}.exr", d) for i, d in enumerate(directions)]
-    result = materialize_mesh_and_textures(bpy.context, obj, mesh_bake_modifiers(obj))
+    result = baked_mesh(obj)
     np.testing.assert_allclose(mesh_geometry(result)[0], prefix_geometry[0], atol=1e-6)
     assert mesh_geometry(result)[1] == prefix_geometry[1]
     assert not set(result.attributes.keys()) & PROTOCOL_ATTRIBUTES
@@ -199,7 +224,6 @@ def test_depth_symmetry_materializes_regions_and_normals(symmetry, tmp_path, thi
     assert actual_geometry[1] == final_geometry[1]
     for i, (direction, original) in enumerate(zip(directions, before)):
         static = render_material(obj, tmp_path / f"s-after-{i}.exr", direction)
-        from scipy.ndimage import binary_erosion
         visible = binary_erosion(original[..., :3].max(axis=-1) > .01, iterations=2)
         differences = np.linalg.norm(original[visible, :3] - static[visible, :3], axis=-1)
         assert len(differences)
@@ -214,7 +238,7 @@ def test_depth_cutout_conversion_removes_unused_depth(symmetry, mirrored, retain
     obj["o_image_object"] = True
     OTextureToLayer.create_group()
     color = bpy.data.images.new("Color", width=16, height=16, float_buffer=True)
-    obj.data.materials.append(create_image_material(color, color))
+    obj.data.materials.append(create_image_material(color))
     obj.select_set(True)
     bpy.context.view_layer.objects.active = obj
     depth_name = "Depth"
@@ -233,8 +257,8 @@ def test_conversion_operator_undo_redo(cutout, execution):
     bpy.context.collection.objects.link(other)
     other_name = other.name
     material_name = cutout.active_material.name
-    source_color_name = next(n.image.name for n in cutout.active_material.node_tree.nodes if n.type == "TEX_IMAGE")
-    original_pixels = image_pixels(bpy.data.images[source_color_name]).copy()
+    source_color_name = texture_images(cutout.active_material)[0].name
+    original_pixels = image_pixels(bpy.data.images[source_color_name])
     trailing = add_post_bake_modifiers(cutout)
     names = [m.name for m in trailing]
     group_name = trailing[1].node_group.name
@@ -248,12 +272,12 @@ def test_conversion_operator_undo_redo(cutout, execution):
         assert bpy.data.objects[other_name].data.name == mesh_name
         assert bpy.data.objects[other_name].active_material.name == material_name
         assert bpy.data.objects[name].active_material != bpy.data.objects[other_name].active_material
-        converted_color_name = next(n.image.name for n in bpy.data.objects[name].active_material.node_tree.nodes if n.type == "TEX_IMAGE")
+        converted_color_name = texture_images(bpy.data.objects[name].active_material)[0].name
         assert converted_color_name != source_color_name
         assert tuple(bpy.data.images[converted_color_name].size) == (64, 128)
         assert tuple(bpy.data.images[source_color_name].size) == (64, 64)
         np.testing.assert_array_equal(image_pixels(bpy.data.images[source_color_name]), original_pixels)
-        converted_pixels = image_pixels(bpy.data.images[converted_color_name]).copy()
+        converted_pixels = image_pixels(bpy.data.images[converted_color_name])
         assert not BakeMesh.poll(bpy.context)
         assert bpy.ops.ed.undo() == {"FINISHED"}
         assert len(bpy.data.objects[name].modifiers) == len(names) + 1
@@ -261,7 +285,7 @@ def test_conversion_operator_undo_redo(cutout, execution):
         assert bpy.data.objects[name].data.name == mesh_name
         assert tuple(bpy.data.images[source_color_name].size) == (64, 64)
         np.testing.assert_array_equal(image_pixels(bpy.data.images[source_color_name]), original_pixels)
-        assert next(n.image.name for n in bpy.data.objects[name].active_material.node_tree.nodes if n.type == "TEX_IMAGE") == source_color_name
+        assert texture_images(bpy.data.objects[name].active_material)[0].name == source_color_name
         assert bpy.ops.ed.redo() == {"FINISHED"}
         assert [m.name for m in bpy.data.objects[name].modifiers] == names
         assert bpy.data.objects[name].modifiers[1].node_group.name == group_name
@@ -277,8 +301,6 @@ def test_conversion_operator_undo_redo(cutout, execution):
 
 @pytest.mark.parametrize("float_color", [False, True])
 def test_packed_static_images_survive_library_reload(cutout, tmp_path, float_color):
-    from anyimage.common.image import image_pixels
-
     if not float_color:
         color = bpy.data.images.new("Byte Color", width=13, height=9, alpha=True)
         color.colorspace_settings.name = "sRGB"
@@ -290,14 +312,9 @@ def test_packed_static_images_survive_library_reload(cutout, tmp_path, float_col
     node_inputs = modifier_inputs(trailing[1])
     assert BakeMesh.execute(SimpleNamespace(report=Mock()), bpy.context) == {"FINISHED"}
     positions, faces = mesh_geometry(cutout.data)
-    images = [n.image for n in cutout.active_material.node_tree.nodes if n.type == "TEX_IMAGE"]
+    images = texture_images(cutout.active_material)
     expected = {i.name: (image_pixels(i), i.colorspace_settings.name, i.alpha_mode, i.is_float) for i in images}
-    library = tmp_path / "static.blend"
-    bpy.data.libraries.write(str(library), {cutout})
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    with bpy.data.libraries.load(str(library)) as (available, loaded):
-        loaded.objects = available.objects
-    obj = loaded.objects[0]
+    obj = reload_object(cutout, tmp_path / "static.blend")
     assert [m.name for m in obj.modifiers] == modifier_names
     assert [(m.show_viewport, m.show_render) for m in obj.modifiers] == modifier_states
     assert modifier_inputs(obj.modifiers[1]) == node_inputs
@@ -320,9 +337,7 @@ def test_packed_static_images_survive_library_reload(cutout, tmp_path, float_col
 
 @pytest.mark.parametrize("packed,file_format,extension", [(False, "PNG", "png"), (True, "OPEN_EXR", "exr")])
 def test_disk_normal_is_replaced_and_packed_in_place(cutout, tmp_path, monkeypatch, packed, file_format, extension):
-    from anyimage.operators.bake_mesh import materialization
-
-    layer = next(n for n in cutout.active_material.node_tree.nodes if n.type == "GROUP")
+    layer = texture_layer(cutout)
     node = layer.inputs["Normal Texture"].links[0].from_node
     path = tmp_path / f"normal.{extension}"
     node.image.file_format = file_format
@@ -335,28 +350,24 @@ def test_disk_normal_is_replaced_and_packed_in_place(cutout, tmp_path, monkeypat
         image.pack()
     identity, name = image.as_pointer(), image.name
     disk_content = path.read_bytes()
-    bake = materialization.bake_tangent_normal
+    bake = materials.bake_tangent_normal
     expected = None
 
     def capture_bake(*args):
         nonlocal expected
         result = bake(*args)
-        expected = image_pixels(result).copy()
+        expected = image_pixels(result)
         return result
 
-    monkeypatch.setattr(materialization, "bake_tangent_normal", capture_bake)
-    cutout.data = materialize_mesh_and_textures(bpy.context, cutout, mesh_bake_modifiers(cutout))
+    monkeypatch.setattr(materials, "bake_tangent_normal", capture_bake)
+    cutout.data = baked_mesh(cutout)
     cutout.modifiers.clear()
     assert node.image.as_pointer() == identity and image.name == name
     assert image.filepath_raw == str(path) and path.read_bytes() == disk_content
     assert tuple(image.size) == (64, 128) and image.packed_file and image.is_float
     np.testing.assert_allclose(image_pixels(image), expected, atol=1 / 255)
-    pixels = image_pixels(image).copy()
-    library = tmp_path / "converted.blend"
-    bpy.data.libraries.write(str(library), {cutout})
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    with bpy.data.libraries.load(str(library)) as (available, loaded):
-        loaded.objects = available.objects
+    pixels = image_pixels(image)
+    reload_object(cutout, tmp_path / "converted.blend")
     image = bpy.data.images[name]
     assert tuple(image.size) == (64, 128) and image.packed_file and image.is_float
     np.testing.assert_array_equal(image_pixels(image), pixels)
@@ -369,47 +380,45 @@ def test_single_region_without_normal_or_bump_preserves_user_attributes(cutout):
     extra = cutout.data.uv_layers.new(name="UserUV")
     extra.data.foreach_set("uv", np.full(len(cutout.data.loops) * 2, .25, dtype=np.float32))
     nodes = cutout.active_material.node_tree.nodes
-    layer = next(n for n in nodes if n.type == "GROUP")
+    layer = texture_layer(cutout)
     layer.inputs["Normal Scale"].default_value = .37
     layer.inputs["Bump Scale"].default_value = 0
     nodes.remove(layer.inputs["Normal Texture"].links[0].from_node)
     cutout.update_tag(refresh={"DATA"})
     bpy.context.view_layer.update()
-    result = materialize_mesh_and_textures(bpy.context, cutout, mesh_bake_modifiers(cutout))
+    result = baked_mesh(cutout)
     assert "o_user_data" in result.attributes
     assert "UserUV" in result.uv_layers
     assert all(tuple(item.uv) == (.25, .25) for item in result.uv_layers["UserUV"].data)
-    images = [n.image for n in result.materials[0].node_tree.nodes if n.type == "TEX_IMAGE"]
+    images = texture_images(result.materials[0])
     assert len(images) == 1 and tuple(images[0].size) == (64, 64)
     assert layer.inputs["Normal Scale"].default_value == pytest.approx(.37)
 
 
 @pytest.mark.parametrize("failure", ["cycles", "create_image_edit_result"])
 def test_bake_failure_keeps_source_and_cleans_resources(cutout, monkeypatch, failure):
-    from anyimage.operators.bake_mesh import materialization
-
     trailing = add_post_bake_modifiers(cutout)
     states = [(m.show_viewport, m.show_render) for m in trailing]
-    counts = tuple(len(items) for items in (bpy.data.meshes, bpy.data.materials, bpy.data.images, bpy.data.scenes, bpy.data.node_groups))
+    counts = resource_counts()
     source = cutout.data
     material = cutout.active_material
-    images = [n.image for n in material.node_tree.nodes if n.type == "TEX_IMAGE"]
+    images = texture_images(material)
     def fail(*args, **kwargs):
         raise RuntimeError("Injected bake failure")
     if failure == "cycles":
-        monkeypatch.setattr(materialization, "bpy", SimpleNamespace(
+        monkeypatch.setattr(materials, "bpy", SimpleNamespace(
             data=bpy.data, context=bpy.context, ops=SimpleNamespace(object=SimpleNamespace(bake=fail)),
         ))
     else:
-        monkeypatch.setattr(materialization, failure, fail)
+        monkeypatch.setattr(materials, failure, fail)
     with pytest.raises(RuntimeError, match="Injected"):
-        materialize_mesh_and_textures(bpy.context, cutout, mesh_bake_modifiers(cutout))
+        baked_mesh(cutout)
     assert cutout.data == source and tuple(cutout.modifiers)[1:] == trailing
     assert [(m.show_viewport, m.show_render) for m in trailing] == states
     assert cutout["o_image_object"] is True
     assert cutout.active_material == material
-    assert images == [n.image for n in material.node_tree.nodes if n.type == "TEX_IMAGE"]
-    assert counts == tuple(len(items) for items in (bpy.data.meshes, bpy.data.materials, bpy.data.images, bpy.data.scenes, bpy.data.node_groups))
+    assert images == texture_images(material)
+    assert counts == resource_counts()
 
 
 def test_mesh_evaluation_failure_restores_subsequent_modifiers(cutout):
@@ -418,7 +427,7 @@ def test_mesh_evaluation_failure_restores_subsequent_modifiers(cutout):
     visibility.driver.expression = "True"
     states = [(m.show_viewport, m.show_render) for m in trailing]
     source = cutout.data
-    counts = tuple(len(items) for items in (bpy.data.meshes, bpy.data.materials, bpy.data.images, bpy.data.scenes))
+    counts = resource_counts()
 
     def fail():
         assert all(not m.show_viewport for m in trailing)
@@ -432,25 +441,23 @@ def test_mesh_evaluation_failure_restores_subsequent_modifiers(cutout):
     assert [(m.show_viewport, m.show_render) for m in trailing] == states
     assert not visibility.mute
     assert cutout["o_image_object"] is True
-    assert counts == tuple(len(items) for items in (bpy.data.meshes, bpy.data.materials, bpy.data.images, bpy.data.scenes))
+    assert counts == resource_counts()
 
 
 @pytest.mark.parametrize("packed,shared_color", [(False, False), (True, False), (True, True)])
 @pytest.mark.parametrize("byte_normal", [False, True])
 def test_image_write_failure_restores_both_images(cutout, monkeypatch, packed, shared_color, byte_normal):
-    from anyimage.operators.bake_mesh import materialization
-
     trailing = add_post_bake_modifiers(cutout)
     states = [(m.show_viewport, m.show_render) for m in trailing]
     source = cutout.data
     if byte_normal:
-        layer = next(n for n in cutout.active_material.node_tree.nodes if n.type == "GROUP")
+        layer = texture_layer(cutout)
         texture = layer.inputs["Normal Texture"].links[0].from_node
         image = bpy.data.images.new("Byte normal", width=64, height=64)
         image.colorspace_settings.name = "Non-Color"
         image.pixels.foreach_set(image_pixels(texture.image))
         texture.image = image
-    images = [n.image for n in cutout.active_material.node_tree.nodes if n.type == "TEX_IMAGE"]
+    images = texture_images(cutout.active_material)
     if shared_color:
         other_material = bpy.data.materials.new("Other Color user")
         other_material.use_nodes = True
@@ -465,25 +472,25 @@ def test_image_write_failure_restores_both_images(cutout, monkeypatch, packed, s
             if not image.packed_file:
                 image.pack()
     precision = [image.is_float for image in images]
-    pixels = [image_pixels(image).copy() for image in images]
+    pixels = [image_pixels(image) for image in images]
     contents = [image_content_state(image) for image in images]
     identities = {image.name: image.as_pointer() for image in bpy.data.images}
-    counts = tuple(len(items) for items in (bpy.data.meshes, bpy.data.materials, bpy.data.scenes))
-    layer = next(n for n in cutout.active_material.node_tree.nodes if n.type == "GROUP")
+    counts = resource_counts()
+    layer = texture_layer(cutout)
     layer.inputs["Object Space"].default_value = True
     tree = cutout.active_material.node_tree
     node_ids = {n.as_pointer() for n in tree.nodes}
     connections = {(link.from_socket.as_pointer(), link.to_socket.as_pointer()) for link in tree.links}
-    pack = materialization.pack_image_result
+    pack = materials.pack_image_result
 
     def fail_second_write(result, image, *, filepath):
         pack(result, image, filepath=filepath)
         if image == images[-1]:
             raise RuntimeError("Injected image write failure")
 
-    monkeypatch.setattr(materialization, "pack_image_result", fail_second_write)
+    monkeypatch.setattr(materials, "pack_image_result", fail_second_write)
     with pytest.raises(RuntimeError, match="Injected image write"):
-        materialize_mesh_and_textures(bpy.context, cutout, mesh_bake_modifiers(cutout))
+        baked_mesh(cutout)
     assert node_ids == {n.as_pointer() for n in tree.nodes}
     assert connections == {(link.from_socket.as_pointer(), link.to_socket.as_pointer()) for link in tree.links}
     assert layer.inputs["Object Space"].default_value is True
@@ -491,10 +498,9 @@ def test_image_write_failure_restores_both_images(cutout, monkeypatch, packed, s
     assert [(m.show_viewport, m.show_render) for m in trailing] == states
     assert cutout["o_image_object"] is True
     assert {image.name: image.as_pointer() for image in bpy.data.images} == identities
-    assert counts == tuple(len(items) for items in (bpy.data.meshes, bpy.data.materials, bpy.data.scenes))
+    assert counts == resource_counts()
     assert [image.is_float for image in images] == precision
     for image, original, expected in zip(images, contents, pixels):
-        assert tuple(image.size) == original["size"], (image.name, image.source, image.filepath_raw, original["source"], original["filepath"], image.packed_file is not None)
         np.testing.assert_array_equal(image_pixels(image), expected)
         actual = image_content_state(image)
         for field in ("size", "packed", "source", "filepath", "colorspace", "alpha_mode"):
@@ -503,14 +509,13 @@ def test_image_write_failure_restores_both_images(cutout, monkeypatch, packed, s
 
 @pytest.mark.parametrize("bump", [0, -10])
 def test_conversion_preserves_fixed_light_appearance(cutout, tmp_path, bump):
-    layer = next(n for n in cutout.active_material.node_tree.nodes if n.type == "GROUP")
+    layer = texture_layer(cutout)
     layer.inputs["Bump Scale"].default_value = bump
     layer.inputs["Normal Scale"].default_value = .6
     before = render_material(cutout, tmp_path / "lit-before.exr", (0, -1, 0), lighting=True)
-    cutout.data = materialize_mesh_and_textures(bpy.context, cutout, mesh_bake_modifiers(cutout))
+    cutout.data = baked_mesh(cutout)
     cutout.modifiers.clear()
     after = render_material(cutout, tmp_path / "lit-after.exr", (0, -1, 0), lighting=True)
-    from scipy.ndimage import binary_erosion
     visible = binary_erosion(before[..., :3].max(axis=-1) > .01, iterations=4)
     differences = np.linalg.norm(before[visible, :3] - after[visible, :3], axis=-1)
     assert len(differences)
@@ -523,12 +528,12 @@ def test_compensated_color_keeps_original_alpha_in_atlas(cutout):
     source = bpy.data.images.new("Source", width=64, height=64, alpha=True)
     source.pixels.foreach_set(np.tile(np.array([1, .4, .8, .6], np.float32), 64 * 64))
     image = create_material_color_image(source)
-    layer = next(n for n in cutout.active_material.node_tree.nodes if n.type == "GROUP")
+    layer = texture_layer(cutout)
     layer.inputs["Color Texture"].links[0].from_node.image = image
     layer.inputs["Alpha Scale"].default_value = .5
     expected = linear_color_rgba(image)[32, 32, :3]
     assert expected.max() > 1
-    cutout.data = materialize_mesh_and_textures(bpy.context, cutout, mesh_bake_modifiers(cutout))
+    cutout.data = baked_mesh(cutout)
     assert image.alpha_mode == "STRAIGHT" and image.colorspace_settings.name == "Linear Rec.709"
     assert layer.inputs["Alpha Scale"].default_value == .5
     for _ in range(2):
@@ -539,16 +544,13 @@ def test_compensated_color_keeps_original_alpha_in_atlas(cutout):
 
 
 def test_color_tiles_preserve_hdr_alpha_and_transparent_rgb(cutout):
-    from anyimage.operators.bake_mesh.materialization import build_color_tiles
-    from anyimage.common.image import image_pixels
-
-    image = next(n.image for n in cutout.active_material.node_tree.nodes if n.type == "TEX_IMAGE")
+    image = texture_images(cutout.active_material)[0]
     pixels = image_pixels(image).reshape(64, 64, 4)
     pixels[:, :32, 3] = 0
     pixels[:, 32:, 3] = .25
     pixels[..., 2] = -.5
     image.pixels.foreach_set(pixels.ravel())
-    result = build_color_tiles(image, ((1, 3), (0, 2)))
+    result = build_color_tiles(image, ((1, 3), (0, 2)))[::-1]
     np.testing.assert_array_equal(result[:64, :64], pixels[:, ::-1])
     np.testing.assert_array_equal(result[:64, 64:], pixels)
     np.testing.assert_array_equal(result[64:, :64], pixels)
@@ -589,7 +591,7 @@ def test_layout_preserves_surface_axes_and_composes_uv_flips(regions, expected_t
 @pytest.mark.parametrize("strength", [0, .3, 2])
 def test_conversion_keeps_normal_and_bump_controls(cutout, object_space, strength):
     material = cutout.active_material
-    layer = next(n for n in material.node_tree.nodes if n.type == "GROUP")
+    layer = texture_layer(cutout)
     layer.inputs["Object Space"].default_value = object_space
     layer.inputs["Normal Scale"].default_value = strength
     layer.inputs["Bump Scale"].default_value = -.12
@@ -597,7 +599,7 @@ def test_conversion_keeps_normal_and_bump_controls(cutout, object_space, strengt
     shader.inputs["IOR"].default_value = 1.7
     shader.id_data.links.new(layer.outputs["Color"], shader.inputs["Emission Color"])
     shader.inputs["Emission Strength"].default_value = .3
-    cutout.data = materialize_mesh_and_textures(bpy.context, cutout, mesh_bake_modifiers(cutout))
+    cutout.data = baked_mesh(cutout)
     assert cutout.active_material == material
     assert shader.inputs["Normal"].links[0].from_node == layer
     assert not layer.inputs["Object Space"].default_value
@@ -609,19 +611,17 @@ def test_conversion_keeps_normal_and_bump_controls(cutout, object_space, strengt
 
 @pytest.mark.parametrize("invalid_input", ["modifier", "linked_space", "reserved_uv", "missing_uv", "shared_image"])
 def test_unsupported_input_preserves_source_and_releases_resources(cutout, monkeypatch, invalid_input):
-    from anyimage.operators.bake_mesh import materialization
-
     if invalid_input == "modifier":
         cutout.modifiers.new("User bevel", "BEVEL")
         cutout.modifiers.move(1, 0)
     elif invalid_input == "linked_space":
         tree = cutout.active_material.node_tree
-        layer = next(n for n in tree.nodes if n.type == "GROUP")
+        layer = texture_layer(cutout)
         tree.links.new(tree.nodes.new("ShaderNodeValue").outputs[0], layer.inputs["Object Space"])
     elif invalid_input == "reserved_uv":
         cutout.data.uv_layers.new(name=TARGET_UV)
     elif invalid_input == "shared_image":
-        layer = next(n for n in cutout.active_material.node_tree.nodes if n.type == "GROUP")
+        layer = texture_layer(cutout)
         normal = layer.inputs["Normal Texture"].links[0].from_node
         normal.image = layer.inputs["Color Texture"].links[0].from_node.image
     else:
@@ -631,29 +631,39 @@ def test_unsupported_input_preserves_source_and_releases_resources(cutout, monke
     source = cutout.data
     material = cutout.active_material
     modifiers = list(cutout.modifiers)
-    counts = tuple(len(items) for items in (bpy.data.meshes, bpy.data.materials, bpy.data.images, bpy.data.scenes))
+    counts = resource_counts()
     bake = Mock(side_effect=AssertionError("Unsupported input must not reach baking"))
-    monkeypatch.setattr(materialization, "bake_tangent_normal", bake)
+    monkeypatch.setattr(materials, "bake_tangent_normal", bake)
     with pytest.raises(ValueError):
-        materialize_mesh_and_textures(bpy.context, cutout, mesh_bake_modifiers(cutout))
+        baked_mesh(cutout)
     bake.assert_not_called()
     assert cutout.data == source and cutout.active_material == material
     assert list(cutout.modifiers) == modifiers
-    assert counts == tuple(len(items) for items in (bpy.data.meshes, bpy.data.materials, bpy.data.images, bpy.data.scenes))
+    assert counts == resource_counts()
 
 
 @pytest.mark.parametrize("bump", [-10, 10])
-def test_bump_without_source_normal_stays_live(cutout, tmp_path, bump):
+@pytest.mark.parametrize("vertical", [False, True])
+def test_bump_without_source_normal_stays_live(cutout, tmp_path, bump, render_engine, vertical):
     tree = cutout.active_material.node_tree
-    layer = next(n for n in tree.nodes if n.type == "GROUP")
+    layer = texture_layer(cutout)
     tree.nodes.remove(layer.inputs["Normal Texture"].links[0].from_node)
+    # Check both directions across the front/back atlas.
+    if vertical:
+        color = layer.inputs["Color Texture"].links[0].from_node.image
+        pixels = np.ones((64, 64, 4), np.float32)
+        pixels[..., :3] = np.linspace(0, 1, 64)[:, None, None]
+        color.pixels.foreach_set(pixels.ravel())
+        color.update()
     layer.inputs["Bump Scale"].default_value = bump
-    before = render_material(cutout, tmp_path / "bump-before.exr", (0, -1, 0), with_uv_coverage=True)
-    cutout.data = materialize_mesh_and_textures(bpy.context, cutout, mesh_bake_modifiers(cutout))
+    before = render_material(cutout, tmp_path / "bump-before.exr", (0, -1, 0), with_uv_coverage=True, engine=render_engine)
+    cutout.data = baked_mesh(cutout)
     cutout.modifiers.clear()
-    after = render_material(cutout, tmp_path / "bump-after.exr", (0, -1, 0), with_uv_coverage=True)
-    from scipy.ndimage import binary_erosion
+    after = render_material(cutout, tmp_path / "bump-after.exr", (0, -1, 0), with_uv_coverage=True, engine=render_engine)
     visible = binary_erosion(before[1] == 1, iterations=3)
+    if vertical:
+        assert abs(np.median(before[0][visible, 2]) - .5) > .01
+        np.testing.assert_allclose(np.median(after[0][visible, 2]), np.median(before[0][visible, 2]), atol=.003)
     errors = np.linalg.norm(before[0][visible, :3] - after[0][visible, :3], axis=-1)
     assert len(errors) and np.quantile(errors, .95) < .04
     assert layer.inputs["Bump Scale"].default_value == bump
@@ -664,17 +674,17 @@ def test_bump_without_source_normal_stays_live(cutout, tmp_path, bump):
 @pytest.mark.parametrize("strength,bump", [(0, 10), (.3, -5), (2, 1)])
 def test_bake_preserves_material_graph_and_unscaled_normal(cutout, strength, bump):
     tree = cutout.active_material.node_tree
-    layer = next(n for n in tree.nodes if n.type == "GROUP")
+    layer = texture_layer(cutout)
     normal = layer.inputs["Normal Texture"].links[0].from_node.image
     layer.inputs["Object Space"].default_value = True
     reference = cutout.copy()
     reference.data = cutout.data.copy()
     reference.data.materials[0] = cutout.active_material.copy()
     bpy.context.collection.objects.link(reference)
-    reference_layer = next(n for n in reference.active_material.node_tree.nodes if n.type == "GROUP")
+    reference_layer = texture_layer(reference)
     reference_layer.inputs["Normal Scale"].default_value = 1
     reference_layer.inputs["Bump Scale"].default_value = 0
-    reference.data = materialize_mesh_and_textures(bpy.context, reference, mesh_bake_modifiers(reference))
+    reference.data = baked_mesh(reference)
     expected = image_pixels(reference_layer.inputs["Normal Texture"].links[0].from_node.image)
     shader = next(n for n in tree.nodes if n.type == "BSDF_PRINCIPLED")
     mix = tree.nodes.new("ShaderNodeMixRGB")
@@ -687,18 +697,17 @@ def test_bake_preserves_material_graph_and_unscaled_normal(cutout, strength, bum
     tree.nodes.new("ShaderNodeMath")
     nodes = {n.name: tuple(n.location) for n in tree.nodes}
     links = {(link.from_socket, link.to_socket) for link in tree.links}
-    cutout.data = materialize_mesh_and_textures(bpy.context, cutout, mesh_bake_modifiers(cutout))
+    cutout.data = baked_mesh(cutout)
     assert nodes == {n.name: tuple(n.location) for n in tree.nodes}
     assert links == {(link.from_socket, link.to_socket) for link in tree.links}
-    assert "o_normal_reduction" in cutout.data.attributes
+    assert "o_normal_reduction" not in cutout.data.attributes
     np.testing.assert_allclose(image_pixels(normal), expected, atol=1e-6)
 
 
 @pytest.mark.parametrize("scale,contrast", [(.5, -1), (1, .6)])
 def test_layer_controls_survive_bake_in_both_engines(cutout, tmp_path, render_engine, scale, contrast):
     tree = cutout.active_material.node_tree
-    layer = next(n for n in tree.nodes if n.type == "GROUP")
-    from PIL import Image
+    layer = texture_layer(cutout)
 
     path = tmp_path / "source.png"
     Image.new("RGBA", (32, 32), (26, 102, 230, 255)).save(path)
@@ -711,7 +720,7 @@ def test_layer_controls_survive_bake_in_both_engines(cutout, tmp_path, render_en
     channels = ("Roughness", "Alpha")
     before = {channel: render_material(cutout, tmp_path / f"{channel}-before.exr", (0, -1, 0),
                                         channel=channel, engine=render_engine) for channel in channels}
-    cutout.data = materialize_mesh_and_textures(bpy.context, cutout, mesh_bake_modifiers(cutout))
+    cutout.data = baked_mesh(cutout)
     cutout.modifiers.clear()
     for channel in channels:
         after = render_material(cutout, tmp_path / f"{channel}-after.exr", (0, -1, 0),
@@ -722,7 +731,6 @@ def test_layer_controls_survive_bake_in_both_engines(cutout, tmp_path, render_en
 @pytest.mark.parametrize("render_engine", ["EEVEE"], indirect=True)
 @pytest.mark.parametrize("alpha_mode", ["PNG", "AgX", "STRAIGHT", "PREMUL"])
 def test_eevee_transparent_surface_preserves_layer_alpha(cutout, tmp_path, alpha_mode, render_engine):
-    from PIL import Image
     from anyimage.common.color_space import srgb_to_linear_rgb
 
     path = tmp_path / "transparent.png"
@@ -741,7 +749,7 @@ def test_eevee_transparent_surface_preserves_layer_alpha(cutout, tmp_path, alpha
         image.pixels.foreach_set(rgba.ravel())
     image.pack()
     tree = cutout.active_material.node_tree
-    layer = next(n for n in tree.nodes if n.type == "GROUP")
+    layer = texture_layer(cutout)
     layer.inputs["Color Texture"].links[0].from_node.image = image
     layer.inputs["Alpha Scale"].default_value = .7
     if alpha_mode != "AgX":
@@ -750,7 +758,7 @@ def test_eevee_transparent_surface_preserves_layer_alpha(cutout, tmp_path, alpha
         shader.inputs["Emission Strength"].default_value = .7
     before = render_material(cutout, tmp_path / "lit-before.exr", (0, -1, 0),
                              channel="Alpha", engine=render_engine)
-    cutout.data = materialize_mesh_and_textures(bpy.context, cutout, mesh_bake_modifiers(cutout))
+    cutout.data = baked_mesh(cutout)
     cutout.modifiers.clear()
     after = render_material(cutout, tmp_path / "lit-after.exr", (0, -1, 0),
                             channel="Alpha", engine=render_engine)

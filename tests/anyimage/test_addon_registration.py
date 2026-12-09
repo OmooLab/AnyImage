@@ -5,17 +5,30 @@ from unittest.mock import patch
 from tests.support.blender import BlenderTestCase
 
 
+def test_existing_ai_environment_is_recognized_offline(tmp_path):
+    import json
+    from blendjob.environment import environment_python
+    from anyimage.runtime import runtime
+
+    python = environment_python(tmp_path)
+    python.parent.mkdir(parents=True, exist_ok=True)
+    python.touch()
+    previous = "25eb04de6629d3e9ed59f5519899117e615b63d4d8c060a4f10cd2d44d51369f"
+    (tmp_path / "manifest.json").write_text(json.dumps({"environment_hash": previous}))
+    assert runtime.inspect_installation(tmp_path)["environment_ready"]
+
+
 class AddonRegistrationTest(BlenderTestCase):
     def test_runtime_defaults_preserve_lightweight_backend_boundary(self):
         runtime = self.anyimage.runtime
         entrypoint = Path(self.anyimage.__file__).parent / "server" / "__init__.py"
         self.assertEqual(runtime._config.server_entrypoint, f"{entrypoint.resolve()}:server")
-        self.assertIs(runtime.root_setting, self.runtime.root)
+        self.assertIs(runtime.root_setting, self.anyimage.preferences.server_location)
         self.assertEqual(runtime.config["progress_width"], 15)
         self.assertIs(runtime.post_setup, self.runtime.prepare_models)
         self.assertIn("anyimage.server.model_catalog", sys.modules)
         self.assertNotIn("anyimage.server.model_manager", sys.modules)
-        self.assertFalse(any(name.startswith("anyimage.server.jobs.") for name in sys.modules))
+        self.assertNotIn("anyimage.server.jobs", sys.modules)
 
     def test_import_does_not_add_addon_directories_to_sys_path(self):
         self.assertEqual(self.paths_after_import, self.paths_before_import)

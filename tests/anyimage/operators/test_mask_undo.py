@@ -35,7 +35,7 @@ def test_mask_commit_is_one_undo_transaction(gesture, alpha_mode):
         operator._source_matrix = owner.matrix_world.copy()
         operator._path = [(2, 2), (6, 2), (6, 6), (2, 6)]
         operator._path_samples = list(operator._path)
-        return operator._complete(context)
+        return operator._complete(context, None)
 
     bpy.context.preferences.edit.use_global_undo = True
     with patch.object(mask.EditImageAlpha, "execute", execute, create=True), patch.object(

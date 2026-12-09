@@ -1,5 +1,3 @@
-from anyimage.common.image import ImageFormat
-from anyimage.operators.remove_background import BackgroundInput
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -8,18 +6,22 @@ import numpy as np
 import pytest
 
 import anyimage
-from anyimage import ai_menus as menu
+from anyimage import ai_ui as menu
 from anyimage.common import material as material_data
 from anyimage.common.image_target import (
     ImageEditTarget,
     image_edit_owner,
     object_image_texture,
 )
-from anyimage.operators import upscale
-from anyimage.operators import remove_background
+from anyimage.operators import remove_background, upscale
 from anyimage.runtime import runtime
-from tests.support.image_texture import write_result
+from tests.support.image_texture import assert_image_actions, commit_upscale, image_edit_undo
 from tests.support.materials import shadeless_material
+
+
+@pytest.fixture(autouse=True)
+def clean_scene():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
 def _image_object(material, name="Image object"):
@@ -41,26 +43,23 @@ def _context(obj):
     )
 
 
-def _material(kind="PLAIN", image=None):
-    color = image or bpy.data.images.new(f"{kind} Color", width=4, height=3, alpha=True)
+def _material(kind="PLAIN"):
+    color = bpy.data.images.new(f"{kind} Color", width=4, height=3, alpha=True)
     if kind == "SHADELESS":
         return shadeless_material(color), color
     if kind == "PANORAMA":
-        return material_data.create_image_material(color, color, emission_strength=1.0), color
-    return material_data.create_image_material(color, color), color
+        return material_data.create_image_material(color, emission_strength=1.0), color
+    return material_data.create_image_material(color), color
 
 
 def test_pending_edits_follow_shared_material_replacement(tmp_path):
-    from anyimage.operators.upscale import load_upscale_result
-    bpy.ops.wm.read_factory_settings(use_empty=True)
     material, image = _material()
     first_owner = _image_object(material, "First")
     second_owner = _image_object(material, "Second")
     first, _ = ImageEditTarget.capture(_context(first_owner))
     second, _ = ImageEditTarget.capture(_context(first_owner))
-    write_result(tmp_path)
-    first.commit(load_upscale_result(first.image, tmp_path / "upscale.npy", tmp_path, output_size=(8, 6)), prepare_undo=True)
-    second.commit(load_upscale_result(second.image, tmp_path / "upscale.npy", tmp_path, output_size=(8, 6)), prepare_undo=True)
+    commit_upscale(first, tmp_path)
+    commit_upscale(second, tmp_path)
     assert first_owner.active_material != material
     assert second_owner.active_material == material
     assert object_image_texture(second_owner).image == image
@@ -69,7 +68,6 @@ def test_pending_edits_follow_shared_material_replacement(tmp_path):
 
 @pytest.mark.parametrize("kind", ["PLAIN", "PANORAMA", "SHADELESS"])
 def test_marked_object_resolves_material_color(kind):
-    bpy.ops.wm.read_factory_settings(use_empty=True)
     material, color = _material(kind)
     obj = _image_object(material)
 
@@ -84,7 +82,6 @@ def test_marked_object_resolves_material_color(kind):
 
 
 def test_ordinary_object_uses_first_texture_of_current_material():
-    bpy.ops.wm.read_factory_settings(use_empty=True)
     material = bpy.data.materials.new("Unknown")
     material.use_nodes = True
     tree = material.node_tree
@@ -122,7 +119,6 @@ def test_ordinary_object_uses_first_texture_of_current_material():
 
 @pytest.mark.parametrize("edit", ["reroute", "disconnect", "remove_shader"])
 def test_object_color_target_survives_shader_edits(edit):
-    bpy.ops.wm.read_factory_settings(use_empty=True)
     material, color = _material()
     obj = _image_object(material)
     target, _ = ImageEditTarget.capture(_context(obj))
@@ -147,7 +143,6 @@ def test_object_color_target_survives_shader_edits(edit):
 
 
 def test_object_target_rejects_changed_material_slot():
-    bpy.ops.wm.read_factory_settings(use_empty=True)
     material, _color = _material()
     obj = _image_object(material)
     target, _ = ImageEditTarget.capture(_context(obj))
@@ -158,125 +153,60 @@ def test_object_target_rejects_changed_material_slot():
         target.validate_binding()
 
 
-def test_object_commit_isolates_shared_material():
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    material, source = _material()
-    first = _image_object(material, "First")
-    second = first.copy()
-    bpy.context.collection.objects.link(second)
-    target, _ = ImageEditTarget.capture(_context(first))
-    result = bpy.data.images.new("Result", width=8, height=6, alpha=True)
-    result.pixels.foreach_set(
-        np.tile((0.8, 0.4, 0.2, 0.5), 48).astype(np.float32)
-    )
-
-    committed = target.commit(result)
-
-    assert first.active_material != material
-    assert second.active_material == material
-    assert object_image_texture(first).image == committed
-    assert object_image_texture(second).image == source
-    assert tuple(committed.size) == (8, 6)
-    assert tuple(source.size) == (4, 3)
-
-
-def test_object_commit_isolates_shared_image():
-    bpy.ops.wm.read_factory_settings(use_empty=True)
+@pytest.mark.parametrize("sharing", ["material", "image"])
+def test_object_commit_isolates_shared_data(sharing):
     material, source = _material()
     obj = _image_object(material)
-    other = bpy.data.objects.new("Other", None)
-    other.empty_display_type = "IMAGE"
-    other.data = source
+    if sharing == "material":
+        other = obj.copy()
+    else:
+        other = bpy.data.objects.new("Other", None)
+        other.empty_display_type = "IMAGE"
+        other.data = source
     bpy.context.collection.objects.link(other)
     target, _ = ImageEditTarget.capture(_context(obj))
     result = bpy.data.images.new("Result", width=8, height=6, alpha=True)
-
+    result.pixels.foreach_set(np.tile((0.8, 0.4, 0.2, 0.5), 48).astype(np.float32))
     committed = target.commit(result)
-
-    assert object_image_texture(obj).image == committed
-    assert committed != source
-    assert other.data == source
+    assert object_image_texture(obj).image == committed != source
+    assert tuple(committed.size) == (8, 6)
     assert tuple(source.size) == (4, 3)
+    if sharing == "material":
+        assert obj.active_material != material == other.active_material
+        assert object_image_texture(other).image == source
+    else:
+        assert other.data == source
 
 
-@pytest.mark.parametrize(
-    "operation,filename",
-    [
-        (upscale.UpscaleImage, "upscale.npy"),
-        (remove_background.RemoveImageBackground, "alpha.npy"),
-    ],
-)
-def test_object_action_undo_redo_restores_shared_material(
-    tmp_path,
-    operation,
-    filename,
-):
-    bpy.ops.wm.read_factory_settings(use_empty=True)
+@pytest.mark.parametrize("operation", [upscale.UpscaleImage, remove_background.RemoveImageBackground])
+def test_object_action_undo_redo_restores_shared_material(tmp_path, operation):
     material, source = _material()
     first = _image_object(material, "First")
-    second = _image_object(material, "Second")
-    source_pixels = np.asarray(source.pixels[:], dtype=np.float32)
-    write_result(tmp_path, filename)
+    _image_object(material, "Second")
+    source_pixels = source.pixels[:]
 
-    def execute(operator, context):
-        current = bpy.data.objects["First"]
-        operator._image_target, rgba = ImageEditTarget.capture(_context(current))
-        if operation == upscale.UpscaleImage:
-            operator._model = "HAT_GAN_X4_SHARPER"
-            operator._output_size = (8, 6)
-            operator._ranges = [None]
-            operator._temporary = SimpleNamespace(name=tmp_path)
-        else:
-            operator._background_input = BackgroundInput(rgba, ImageFormat.capture(operator._image_target.image), tmp_path / "input.npy")
-        list(operator.response(
-            context,
-            SimpleNamespace(file=lambda key: tmp_path / filename),
-        ))
-        return {"FINISHED"}
+    def assert_isolated(size):
+        edited = bpy.data.objects["First"]
+        other = bpy.data.objects["Second"]
+        assert edited.active_material != other.active_material
+        assert tuple(object_image_texture(edited).image.size) == size
+        assert tuple(object_image_texture(other).image.size) == (4, 3)
 
-    bpy.context.preferences.edit.use_global_undo = True
-    with patch.object(operation, "execute", execute), patch.object(
-        operation,
-        "poll",
-        classmethod(lambda cls, context: True),
-        create=True,
-    ):
-        bpy.utils.register_class(operation)
-        try:
-            bpy.ops.ed.undo_push(message="Before object processing")
-            call = getattr(bpy.ops.anyimage, operation.bl_idname.split(".")[1])
-            assert call("EXEC_DEFAULT", True) == {"FINISHED"}
-            first = bpy.data.objects["First"]
-            second = bpy.data.objects["Second"]
-            assert first.active_material != second.active_material
-            assert tuple(object_image_texture(first).image.size) == ((8, 6) if operation == upscale.UpscaleImage else (4, 3))
-            assert tuple(object_image_texture(second).image.size) == (4, 3)
-
-            assert bpy.ops.ed.undo() == {"FINISHED"}
-            first = bpy.data.objects["First"]
-            second = bpy.data.objects["Second"]
-            assert first.active_material == second.active_material
-            np.testing.assert_array_equal(
-                np.asarray(object_image_texture(first).image.pixels[:]),
-                source_pixels,
-            )
-
-            assert bpy.ops.ed.redo() == {"FINISHED"}
-            first = bpy.data.objects["First"]
-            second = bpy.data.objects["Second"]
-            assert first.active_material != second.active_material
-            assert tuple(object_image_texture(first).image.size) == ((8, 6) if operation == upscale.UpscaleImage else (4, 3))
-            assert tuple(object_image_texture(second).image.size) == (4, 3)
-        finally:
-            bpy.utils.unregister_class(operation)
+    with image_edit_undo(operation, _context(first), tmp_path) as size:
+        assert_isolated(size)
+        assert bpy.ops.ed.undo() == {"FINISHED"}
+        restored = bpy.data.objects["First"]
+        assert restored.active_material == bpy.data.objects["Second"].active_material
+        np.testing.assert_array_equal(object_image_texture(restored).image.pixels[:], source_pixels)
+        assert bpy.ops.ed.redo() == {"FINISHED"}
+        assert_isolated(size)
 
 
 def test_object_menu_and_operator_polls_use_marked_object():
-    bpy.ops.wm.read_factory_settings(use_empty=True)
     material, _color = _material()
     obj = _image_object(material)
     context = _context(obj)
-    layout = SimpleNamespace(operator=Mock(), separator=Mock(), menu=Mock())
+    layout = Mock()
 
     anyimage.draw_image_object_context_menu(SimpleNamespace(layout=layout), context)
     layout.menu.assert_called_once_with(menu.ObjectMenu.bl_idname, icon="OUTLINER_OB_IMAGE")
@@ -286,23 +216,7 @@ def test_object_menu_and_operator_polls_use_marked_object():
     layout.menu.assert_called_once_with(menu.TextureNodeMenu.bl_idname, icon="OUTLINER_OB_IMAGE")
     obj["o_image_object"] = True
 
-    layout = SimpleNamespace(operator=Mock(), separator=Mock(), menu=Mock())
-    with patch(
-        "anyimage.common.ai.ai_status",
-        return_value={"environment_ready": True, "ready": True},
-    ):
-        menu.ObjectMenu.draw(SimpleNamespace(layout=layout), context)
-    identifiers = [call.args[0] for call in layout.operator.call_args_list]
-    assert identifiers == [
-        "anyimage.bake_mesh",
-        "anyimage.remove_image_background",
-        "anyimage.upscale_image",
-        "anyimage.set_color_reference",
-        "anyimage.match_color_reference",
-        "anyimage.open_ai_environment_settings",
-    ], identifiers
-    assert layout.operator.call_args_list[2].kwargs["text"] == "Upscale (8 × 6)"
-
+    assert_image_actions(menu.ObjectMenu, context, bake=True)
     with patch.object(runtime, "state", return_value="IDLE"), patch.object(
         upscale,
         "configured_max_ai_input_size",

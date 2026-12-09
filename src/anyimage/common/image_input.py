@@ -1,4 +1,4 @@
-"""Prepare independent image input files and release their temporary directories."""
+"""Prepare model inputs in the job directory."""
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -10,7 +10,7 @@ from .animation import frame_path
 from .image import byte_pixels
 from .color_space import linear_rgb_to_srgb
 from .hdr_image import is_hdr_source, source_encoded_rgba
-from ..server.media.input import limited_image_size
+from ..ai_preferences import limited_image_size
 
 
 def build_hdr_recognition_rgba(rgba, alpha_mode):
@@ -37,7 +37,9 @@ def build_hdr_recognition_rgba(rgba, alpha_mode):
     return preview
 
 
-def prepare_ai_input(image, rgba, *, bounds=None, max_input_size=None, panorama=False, source_rgba=None, as_bytes=False, path=None):
+def prepare_ai_input(
+    image, rgba, *, path, bounds=None, max_input_size=None, panorama=False, source_rgba=None, as_bytes=False,
+):
     """Write the current pixel buffer, mapping HDR only for model recognition."""
     from PIL import Image
 
@@ -71,35 +73,10 @@ def prepare_ai_input(image, rgba, *, bounds=None, max_input_size=None, panorama=
     return save_ai_input(rgba, path)
 
 
-def save_ai_input(rgba, path=None):
-    """Store a prepared RGBA snapshot for a model job."""
-    owned = path is None
-    path = Path(tempfile.mkdtemp(prefix="anyimage-input-")) / "input.npy" if owned else Path(path)
-    try:
-        np.save(path, np.ascontiguousarray(rgba), allow_pickle=False)
-    except BaseException:
-        if owned:
-            cleanup_image_input(path)
-        raise
-    return path
-
-
-def cleanup_image_input(path):
-    """Remove a prepared input and its temporary container."""
-    if not path:
-        return
-    path = Path(path)
-    directory = path.parent.resolve()
-    if (directory.parent != Path(tempfile.gettempdir()).resolve()
-            or not directory.name.startswith("anyimage-input-")):
-        return
-    try:
-        path.unlink(missing_ok=True)
-        (directory / "color.png").unlink(missing_ok=True)
-        (directory / "color.exr").unlink(missing_ok=True)
-        directory.rmdir()
-    except OSError:
-        pass
+def save_ai_input(rgba, path):
+    """Write an RGBA snapshot without taking ownership of its directory."""
+    np.save(path, np.ascontiguousarray(rgba), allow_pickle=False)
+    return Path(path)
 
 
 def prepare_edit_inputs(parameters, source):

@@ -18,7 +18,7 @@ from tests.support.panorama import panorama
 @pytest.fixture
 def image_object():
     obj, _ = panorama(depth=np.linspace(.8, 1.3, 128)[None, :], subdivide=2)
-    obj.data.from_pydata([(0, 0, 0)], [], [])
+    obj.data.from_pydata([(0, 0, 0)], [], [], shade_flat=False)
     OTextureToLayer.create_group()
     image = bpy.data.images.new("Panorama color", width=128, height=64, alpha=True)
     image.colorspace_settings.name = "sRGB"
@@ -26,10 +26,7 @@ def image_object():
     pixels[..., 1] = .5 + .3 * np.sin(2 * np.pi * (np.arange(128) + .5) / 128)
     pixels[..., 2] = (.2 + .3 * (np.arange(64) + .5) / 64)[:, None]
     image.pixels.foreach_set(pixels.ravel())
-    material = create_image_material(
-        image, image, texture_extension="REPEAT", emission_strength=1,
-        scene=SimpleNamespace(view_settings=SimpleNamespace(view_transform="Standard")),
-    )
+    material = create_image_material(image, texture_extension="REPEAT", emission_strength=1)
     # Keep the user-authored strength graph connected to the original material.
     nodes, links = material.node_tree.nodes, material.node_tree.links
     shader = next(n for n in nodes if n.type == "BSDF_PRINCIPLED")
@@ -86,32 +83,17 @@ def test_panorama_preserves_emission_graph(image_object, shared, tmp_path):
     np.testing.assert_allclose(after[visible, :3], before[visible, :3], atol=.02)
 
 
-def test_panorama_emission_attribute_survives_baking(image_object, tmp_path):
-    from anyimage.common.node import set_modifier_input
-    from scipy.ndimage import binary_erosion
-
+def test_panorama_discards_mask_emission_and_keeps_smooth_faces(image_object):
     obj = image_object
-    modifier = obj.modifiers[0]
-    set_modifier_input(modifier, "Depth Mask", False)
     depth = bpy.data.images["Radial Depth"]
     pixels = image_pixels(depth).reshape(64, 128, 4)
-    pixels[..., 3] = np.linspace(0, 1, 128)[None, :]
+    pixels[..., 3] = .95
     depth.pixels.foreach_set(pixels.ravel())
-    tree = obj.active_material.node_tree
-    layer = next(n for n in tree.nodes if n.type == "GROUP")
-    layer.inputs["Highlight Threshold"].default_value = .1
-    shader = next(n for n in tree.nodes if n.type == "BSDF_PRINCIPLED")
-    for link in tuple(shader.inputs["Emission Strength"].links):
-        tree.links.remove(link)
-    shader.inputs["Emission Strength"].default_value = 1
-    tree.links.new(layer.outputs["Emission"], shader.inputs["Emission Color"])
     obj.update_tag(refresh={"DATA"})
     bpy.context.view_layer.update()
-    before = render_material(obj, tmp_path / "mask-before.exr", (0, -1, 0), channel="Emission")
-    assert np.ptp(before[..., 0]) > .1
+    mesh = obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+    assert mesh.attributes["o_emission"].data[0].value == pytest.approx(.05, abs=.001)
     assert BakeMesh.execute(SimpleNamespace(report=Mock()), bpy.context) == {"FINISHED"}
-    assert "o_emission" in obj.data.attributes
-    after = render_material(obj, tmp_path / "mask-after.exr", (0, -1, 0), channel="Emission")
-    visible = binary_erosion(before[..., 0] > .05, iterations=3)
-    assert visible.any()
-    np.testing.assert_allclose(after[visible, :3], before[visible, :3], atol=.025, rtol=.001)
+    assert "o_emission" not in obj.data.attributes
+    assert "sharp_face" not in obj.data.attributes
+    assert all(face.use_smooth for face in obj.data.polygons)

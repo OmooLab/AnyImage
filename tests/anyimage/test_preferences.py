@@ -70,15 +70,16 @@ class PreferencesTest(BlenderTestCase):
 
     def test_model_preferences_keep_valid_choices_and_reset_unknown_keys(self):
         stored = self.fake_bpy.context.preferences.addons["anyimage"].preferences
-        for attribute, reader, valid, default in (
-            ("geometry_model", self.anyimage.ai_preferences.configured_geometry_model, "MOGE3_VITL", "MOGE2_VITS_NORMAL"),
-            ("background_model", self.anyimage.ai_preferences.configured_background_model, "BEN2_BASE", "BIREFNET_LITE"),
-            ("upscale_model", self.anyimage.ai_preferences.configured_upscale_model, "REALESRGAN_X4PLUS", "REALESRGAN_GENERAL_WDN_X4V3"),
+        reader = self.anyimage.ai_preferences.configured_model
+        for attribute, valid, default in (
+            ("geometry_model", "MOGE3_VITL", "MOGE2_VITS_NORMAL"),
+            ("background_model", "BEN2_BASE", "BIREFNET_LITE"),
+            ("upscale_model", "REALESRGAN_X4PLUS", "REALESRGAN_GENERAL_WDN_X4V3"),
         ):
             setattr(stored, attribute, valid)
-            self.assertEqual(reader(), valid)
+            self.assertEqual(reader(attribute, stored), valid)
             setattr(stored, attribute, "UNKNOWN")
-            self.assertEqual(reader(), default)
+            self.assertEqual(reader(attribute, stored), default)
             self.assertEqual(getattr(stored, attribute), default)
 
 
@@ -104,26 +105,16 @@ class PreferencesTest(BlenderTestCase):
 
 
     def test_preferences_draw_follows_ai_status(self):
-        catalog = tuple(
-            {
-                "key": key,
-                "label": key,
-                "family": family,
-                "enabled": True,
-                "installed": False,
-            }
-            for key, family in (
-                ("MOGE2_VITS_NORMAL", "moge"),
-                ("BEN2_BASE", "ben2"),
-                ("HAT_GAN_X4_SHARPER", "upscale"),
-            )
-        )
+        catalog = {
+            key: {"key": key, "installed": False}
+            for key in ("MOGE2_VITS_NORMAL", "BEN2_BASE", "HAT_GAN_X4_SHARPER")
+        }
         missing_environment = {
             "environment_ready": False,
             "missing_models": (),
             "ready": False,
         }
-        operators = self.draw_preferences(missing_environment, ())
+        operators = self.draw_preferences(missing_environment, {})
         self.assertEqual(
             [identifier for identifier, _options in operators],
             ["anyimage.setup_ai_server"],
@@ -149,8 +140,8 @@ class PreferencesTest(BlenderTestCase):
         from dataclasses import replace
         from unittest.mock import Mock
 
-        properties = self.ai
-        spec = replace(properties.shared_model_catalog.BEN2_MODEL, files=(("model.onnx", 4, "checksum"),))
+        properties = self.runtime
+        spec = replace(properties.model_catalog.BEN2_MODEL, files=(("model.onnx", 4, "checksum"),))
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             path = root / "models" / spec.directory_name / "model.onnx"
@@ -158,14 +149,14 @@ class PreferencesTest(BlenderTestCase):
             path.write_bytes(b"bad!")
             state = {"resources": {"model_manager": {"validation_errors": {spec.key: "Checksum mismatch"}}}}
             with (
-                patch.dict(properties.shared_model_catalog.DOWNLOADABLE_MODELS, {spec.key: spec}, clear=True),
+                patch.dict(properties.model_catalog.DOWNLOADABLE_MODELS, {spec.key: spec}, clear=True),
                 patch.object(properties.runtime, "root", return_value=root),
                 patch.object(properties.runtime.server, "snapshot", state),
                 patch.object(properties.runtime.server.control, "send", side_effect=AssertionError("UI contacted server")),
                 patch.object(hashlib, "file_digest", side_effect=AssertionError("UI hashed files")),
                 patch.object(properties.runtime, "state", return_value="IDLE"),
             ):
-                record = properties.model_catalog()[0]
+                record = properties.ai_status()["models"][spec.key]
                 self.assertTrue(record["installed"])
                 self.assertEqual(record["validation_error"], "Checksum mismatch")
                 layout = Mock()
@@ -183,8 +174,7 @@ class PreferencesTest(BlenderTestCase):
         preferences.background_model = "BEN2_BASE"
         preferences.upscale_model = "HAT_GAN_X4_SHARPER"
         with (
-            patch.object(self.ai, "ai_status", return_value=status),
-            patch.object(self.ai, "model_catalog", return_value=catalog),
+            patch.object(self.anyimage.ai_preferences, "ai_status", return_value={**status, "models": catalog}),
             patch.object(self.anyimage.runtime, "state", return_value="IDLE"),
         ):
             preferences.draw(None)
@@ -194,7 +184,8 @@ class PreferencesTest(BlenderTestCase):
 
 def test_root_preference_upgrade(tmp_path):
     import bpy
-    from anyimage.ai_preferences import Preferences, migrate_root_preference, root
+    from anyimage.ai_preferences import Preferences, migrate_root_preference
+    from anyimage.preferences import server_location
 
     addons = bpy.context.preferences.addons
     bpy.utils.register_class(Preferences)
@@ -202,17 +193,17 @@ def test_root_preference_upgrade(tmp_path):
     try:
         addon.module = Preferences.bl_idname
         preferences = addon.preferences
-        default = root()
+        default = server_location()
         migrate_root_preference()
-        assert root() == default
+        assert server_location() == default
         previous = tmp_path / "custom" / ".anyimage"
         preferences["storage_root"] = str(previous)
         migrate_root_preference()
-        assert root() == previous
+        assert server_location() == previous
         assert "storage_root" not in preferences
         preferences["storage_root"] = str(tmp_path / "older")
         migrate_root_preference()
-        assert root() == previous
+        assert server_location() == previous
         assert "storage_root" not in preferences
         assert not previous.exists()
     finally:

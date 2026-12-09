@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from anyimage.common.image import image_rgba
-from anyimage.server.media.exr import write_float_exr
+from anyimage.server.media import write_float_exr
 from anyimage.operators.cutout_tool.boundary_padding import (
     apply_boundary_mapping, build_boundary_mapping, pad_cutout_images,
 )

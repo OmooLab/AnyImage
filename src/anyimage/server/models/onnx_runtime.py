@@ -19,23 +19,16 @@ class OnnxResourceError(RuntimeError):
 
 def _raise_runtime_error(error, action, stage):
     if isinstance(error, UnicodeDecodeError):
-        message = (
+        raise OnnxResourceError(
             f"ONNX Runtime could not report why model {stage} failed; "
             "GPU or system memory may be exhausted"
-        )
-        exception_type = OnnxResourceError
-    elif isinstance(error, MemoryError) or any(
-        token in str(error).lower() for token in RESOURCE_ERROR_TOKENS
-    ):
-        message = (
-            f"Unable to {action} ONNX model because GPU or system memory "
-            "was exhausted"
-        )
-        exception_type = OnnxResourceError
-    else:
-        message = f"Unable to {action} ONNX model: {error}"
-        exception_type = RuntimeError
-    raise exception_type(message) from error
+        ) from error
+    detail = str(error).lower()
+    if isinstance(error, MemoryError) or any(token in detail for token in RESOURCE_ERROR_TOKENS):
+        raise OnnxResourceError(
+            f"Unable to {action} ONNX model because GPU or system memory was exhausted"
+        ) from error
+    raise RuntimeError(f"Unable to {action} ONNX model: {error}") from error
 
 
 def select_providers(requested, available):
@@ -54,10 +47,7 @@ def select_providers(requested, available):
                 f"provider {provider} is not available"
             )
         providers = [provider]
-        if (
-            provider == "CoreMLExecutionProvider"
-            and "CPUExecutionProvider" in available
-        ):
+        if requested == "coreml" and "CPUExecutionProvider" in available:
             providers.append("CPUExecutionProvider")
         return providers
     priorities = (
@@ -73,18 +63,10 @@ def select_providers(requested, available):
     return providers
 
 
-def create_session(
-    path,
-    requested_device="auto",
-    *,
-    coreml_options=None,
-):
+def create_session(path, requested_device="auto", *, coreml_options=None):
     import onnxruntime
 
-    providers = select_providers(
-        requested_device,
-        onnxruntime.get_available_providers(),
-    )
+    providers = select_providers(requested_device, onnxruntime.get_available_providers())
     configured_providers = []
     for provider in providers:
         if provider == "CUDAExecutionProvider":
@@ -115,13 +97,7 @@ def create_session(
     return session
 
 
-def run_session(
-    session,
-    output_names,
-    input_feed,
-    *,
-    release_memory=True,
-):
+def run_session(session, output_names, input_feed, *, release_memory=True):
     run_options = None
     if release_memory and "CUDAExecutionProvider" in session.get_providers():
         import onnxruntime

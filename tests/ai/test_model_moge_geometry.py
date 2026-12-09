@@ -7,6 +7,15 @@ from server.models import moge_geometry
 
 
 class MogeGeometryTest(unittest.TestCase):
+    def test_postprocess_rejects_mismatched_normal_dimensions(self):
+        with self.assertRaisesRegex(ValueError, "must match the mask"):
+            moge_geometry.postprocess({
+                "points": np.zeros((1, 2, 2, 3)),
+                "normal": np.zeros((1, 1, 2, 3)),
+                "mask": np.ones((1, 2, 2)),
+                "metric_scale": np.ones(1),
+            })
+
     def test_postprocess_recovers_camera_projection_and_metric_scale(self):
         height, width = 64, 80
         focal = np.float32(0.9)

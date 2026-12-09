@@ -1,4 +1,6 @@
-"""Shared MoGe camera recovery and geometry post-processing."""
+"""MoGe input tensors, camera recovery and geometry post-processing."""
+
+from itertools import product
 
 MIN_TOKENS = 1200
 MAX_TOKENS = 3600
@@ -13,6 +15,61 @@ def model_inputs(image, resolution_level):
     return {
         "image": np.ascontiguousarray(image.transpose(2, 0, 1)[None], dtype=np.float32),
         "num_tokens": np.asarray(tokens, dtype=np.int64),
+    }
+
+
+def build_sparse_inputs(coord):
+    """Build dynamic convolution, pooling and upsampling indices for five levels."""
+    import numpy as np
+
+    height, width = coord.shape[1:3]
+    z = np.rint(coord[0, ..., 2] * 256).astype(np.int64)
+    z -= z.min()
+    y, x = np.indices((height, width))
+    coords = np.stack((y, x, z), axis=-1).reshape(-1, 3)
+    neighbors, pools, parents = [], [], []
+    for level in range(5):
+        maximum = coords.max(axis=0)
+        dimensions = maximum + 3
+
+        def keys(values):
+            return (
+                ((values[:, 0] + 1) * dimensions[1] + values[:, 1] + 1) * dimensions[2]
+                + values[:, 2]
+                + 1
+            )
+
+        coord_keys = keys(coords)
+        order = np.argsort(coord_keys)
+        sorted_keys = coord_keys[order]
+        indices = []
+        for offset in product((-1, 0, 1), repeat=3):
+            query = coords + offset
+            query_keys = keys(query)
+            positions = np.minimum(
+                np.searchsorted(sorted_keys, query_keys), len(coords) - 1
+            )
+            valid = (
+                (sorted_keys[positions] == query_keys)
+                & (query >= 0).all(axis=1)
+                & (query <= maximum).all(axis=1)
+            )
+            indices.append(np.where(valid, order[positions], len(coords)))
+        neighbors.append(np.stack(indices, axis=1).astype(np.int64))
+        if level < 4:
+            coarse, inverse = np.unique(coords // 2, axis=0, return_inverse=True)
+            children = np.full((len(coarse), 8), len(coords), dtype=np.int64)
+            slot = (coords[:, 0] % 2) * 4 + (coords[:, 1] % 2) * 2 + coords[:, 2] % 2
+            children[inverse, slot] = np.arange(len(coords))
+            pools.append(children)
+            parents.append(inverse.astype(np.int64))
+            coords = coarse
+    encoder_index = (coords[:, 0] * (width // 16) + coords[:, 1]).astype(np.int64)
+    return {
+        **{f"neighbor_{i}": value for i, value in enumerate(neighbors)},
+        **{f"pool_{i}": value for i, value in enumerate(pools)},
+        **{f"up_{i}": value for i, value in enumerate(parents)},
+        "encoder_index": encoder_index,
     }
 
 
@@ -134,6 +191,8 @@ def postprocess(raw_output, *, fov_x=None, source_valid=None):
     points = np.asarray(raw_output["points"][0], dtype=np.float32)
     normal = np.asarray(raw_output["normal"][0], dtype=np.float32)
     mask = np.asarray(raw_output["mask"][0], dtype=np.float32)
+    if mask.ndim != 2 or points.shape != (*mask.shape, 3) or normal.shape != points.shape:
+        raise ValueError("MoGe points and normals must match the mask as three-channel fields")
     metric_scale = np.float32(np.asarray(raw_output["metric_scale"]).reshape(-1)[0])
     height, width = mask.shape
     aspect_ratio = width / height

@@ -10,8 +10,8 @@ import pytest
 
 @pytest.mark.parametrize("change", ["rename", "binding", "pixels", "colorspace", "alpha_mode"])
 def test_rectify_preview_keeps_its_source_and_rejects_external_changes(change):
-    from anyimage.common.image import image_content_signature, image_pixels
-    from anyimage.operators.rectify_tool import operators
+    from anyimage.common.image import image_content_signature, image_rgba
+    from anyimage.operators import rectify_tool as operators
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     image = bpy.data.images.new("Rectify source", width=2, height=2, alpha=True)
@@ -21,11 +21,11 @@ def test_rectify_preview_keeps_its_source_and_rejects_external_changes(change):
     source.empty_display_type = "IMAGE"
     source.data = image
     bpy.context.collection.objects.link(source)
-    pixels = image_pixels(image)
+    rgba = image_rgba(image)
     operator = SimpleNamespace(
         _source_object=source, _source_image=image,
-        _source_premultiplied=operators._rectify_sampling_pixels(image, pixels),
-        _source_signature=image_content_signature(image, pixels),
+        _source_premultiplied=operators._rectify_sampling_pixels(image, rgba),
+        _source_signature=image_content_signature(image, rgba),
         source_object_name=source.name, corners=(0, 0, 2, 0, 2, 2, 0, 2),
         aspect_ratio=1.0, report=Mock(),
     )
@@ -41,24 +41,24 @@ def test_rectify_preview_keeps_its_source_and_rejects_external_changes(change):
     else:
         image.alpha_mode = "CHANNEL_PACKED"
     current = source.data
-    before = image_pixels(current)
+    before = image_rgba(current)
     result = operators.RectifyImagePerspective.execute(operator, SimpleNamespace())
     if change == "rename":
         assert result == {"FINISHED"}
         assert operator.source_object_name == "Renamed during preview"
-        np.testing.assert_array_equal(image_pixels(source.data), before)
+        np.testing.assert_array_equal(image_rgba(source.data), before)
     else:
         assert result == {"CANCELLED"}
         assert source.data == current
-        np.testing.assert_array_equal(image_pixels(current), before)
+        np.testing.assert_array_equal(image_rgba(current), before)
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
 @pytest.mark.parametrize("floating,thin_line", [(False, False), (True, False), (False, True)])
 def test_rectify_preview_and_confirm_use_the_same_linear_image(monkeypatch, floating, thin_line):
     from anyimage.common.color_space import linear_rgb_to_srgb, srgb_to_linear_rgb
-    from anyimage.common.image import image_content_signature, image_pixels
-    from anyimage.operators.rectify_tool import operators
+    from anyimage.common.image import image_content_signature, image_rgba
+    from anyimage.operators import rectify_tool as operators
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     image = bpy.data.images.new("Rectify", width=5, height=4, alpha=True, float_buffer=floating)
@@ -72,7 +72,9 @@ def test_rectify_preview_and_confirm_use_the_same_linear_image(monkeypatch, floa
     source.empty_display_type = "IMAGE"
     source.data = image
     bpy.context.collection.objects.link(source)
-    original = image_pixels(image)
+    dark = image_rgba(image)[0, 0, 0]
+    if not floating:
+        dark = srgb_to_linear_rgb(dark)
     quad = ((0, 0), (4, 0), (4, 4), (0, 4))
     image_quad = np.asarray(quad) + (.5, 0)
     class PreviewOperator(SimpleNamespace):
@@ -95,7 +97,6 @@ def test_rectify_preview_and_confirm_use_the_same_linear_image(monkeypatch, floa
     monkeypatch.setattr(operators, "screen_path_to_image_pixels", lambda *_: image_quad)
     monkeypatch.setattr(operators, "create_preview_texture", lambda pixels: pixels)
     assert operators.RectifyImagePerspective.modal(operator, context, event) == {"RUNNING_MODAL"}
-    dark = original[0] if floating else srgb_to_linear_rgb(original[0])
     if thin_line:
         assert operator._preview_texture[..., 3].max() == 0
     else:
@@ -115,7 +116,7 @@ def test_rectify_preview_and_confirm_use_the_same_linear_image(monkeypatch, floa
         assert tuple(source.data.size) == (4, 1)
     average = (1 + dark) * .5
     expected = average if floating else linear_rgb_to_srgb(average)
-    np.testing.assert_allclose(image_pixels(source.data).reshape(-1, 4)[:, :3], expected, atol=1/255)
+    np.testing.assert_allclose(image_rgba(source.data)[..., :3], expected, atol=1/255)
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
@@ -136,10 +137,9 @@ class RectifyToolTest(BlenderTestCase):
         operator._finish = Mock()
         context = SimpleNamespace(area=Mock())
         event = SimpleNamespace(type="RIGHTMOUSE", value="PRESS")
-        with patch.object(self.rectify, "active_view3d_tool_id", return_value=None):
-            self.assertEqual(operator.modal(context, event), {"RUNNING_MODAL"})
-            self.assertEqual(operator._points, [(0, 0)])
-            self.assertEqual(operator.modal(context, event), {"CANCELLED"})
+        self.assertEqual(operator.modal(context, event), {"RUNNING_MODAL"})
+        self.assertEqual(operator._points, [(0, 0)])
+        self.assertEqual(operator.modal(context, event), {"CANCELLED"})
         operator._finish.assert_called_once_with(context)
 
     def test_rectify_rectifies_identity_pixels(self):
@@ -183,16 +183,22 @@ class RectifyToolTest(BlenderTestCase):
         source[0, 0] = (1.0, 0.0, 0.0, 1.0)
         source[0, 1] = (0.0, 1.0, 0.0, 0.0)
         sampled = projective_image.sample_rgba(
-            projective_image.premultiplied_rgba(
-                np.flipud(source).ravel(),
-                (2, 1),
-            ),
+            projective_image.premultiplied_rgba(source),
             np.asarray([[[1.0, 0.5]]]),
         )
         straight = projective_image.straight_rgba(sampled)
 
         np.testing.assert_allclose(straight[0, 0], (1.0, 0.0, 0.0, 0.5))
 
+
+    def test_transparent_edges_take_one_ring_of_color_in_neighbor_order(self):
+        pixels = np.zeros((5, 5, 4), dtype=np.float32)
+        pixels[1, 2] = (0.5, 0, 0, 0.5)
+        pixels[2, 1] = (0, 1, 0, 1)
+        result = projective_image.straight_rgba(pixels)
+        np.testing.assert_array_equal(result[2, 2], (1, 0, 0, 0))
+        np.testing.assert_array_equal(result[0, 3], (1, 0, 0, 0))
+        np.testing.assert_array_equal(result[0, 4], (0, 0, 0, 0))
 
     def test_homography_rejects_degenerate_points(self):
         with self.assertRaisesRegex(ValueError, "degenerate"):
@@ -223,7 +229,7 @@ class RectifyToolTest(BlenderTestCase):
         top_down[1:3, 1:3] = (0.2, 0.4, 0.6, 1.0)
         top_down[2, 1:3, 0] = 0.8
         result, placement_bounds = (
-            self.rectify_geometry.extract_perspective_pixels(
+            self.rectify.extract_perspective_pixels(
                 top_down,
                 ((0, 0), (4, 0), (4, 4), (0, 4)),
                 1.0,
@@ -236,7 +242,7 @@ class RectifyToolTest(BlenderTestCase):
 
     def test_rectify_rejects_non_convex_corners(self):
         with self.assertRaisesRegex(ValueError, "convex"):
-            self.rectify_geometry.validate_perspective_quad(
+            self.rectify.validate_perspective_quad(
                 ((0, 0), (10, 0), (4, 4), (0, 10))
             )
 
@@ -247,16 +253,16 @@ class RectifyToolTest(BlenderTestCase):
         import numpy as np
 
         corners = ((10, 20), (80, 15), (90, 70), (5, 75))
-        ordered = self.rectify_geometry.canonical_perspective_quad(corners)
+        ordered = self.rectify.canonical_perspective_quad(corners)
         for permutation in itertools.permutations(corners):
             np.testing.assert_allclose(
-                self.rectify_geometry.canonical_perspective_quad(permutation),
+                self.rectify.canonical_perspective_quad(permutation),
                 ordered,
             )
 
 
     def test_rectify_detects_source_image_overlap(self):
-        overlaps = self.rectify_geometry.perspective_quad_overlaps_image
+        overlaps = self.rectify.perspective_quad_overlaps_image
 
         self.assertFalse(overlaps(((20, 20), (30, 20), (30, 30), (20, 30)), (10, 10)))
         self.assertTrue(overlaps(((5, 5), (15, 5), (15, 15), (5, 15)), (10, 10)))
@@ -282,7 +288,7 @@ class RectifyToolTest(BlenderTestCase):
         self.assertAlmostEqual(adjust(1.5, -240.0), 0.75)
         self.assertEqual(
             adjust(1.0, 100000.0),
-            self.rectify_geometry.MAX_INTERACTIVE_ASPECT,
+            self.rectify.MAX_INTERACTIVE_ASPECT,
         )
         self.assertEqual(
             self.rectify.snapped_aspect_ratio(1.7),
@@ -291,7 +297,7 @@ class RectifyToolTest(BlenderTestCase):
 
 
     def test_rectify_uses_quad_edges_for_initial_aspect(self):
-        ratio = self.rectify_geometry.perspective_quad_aspect(
+        ratio = self.rectify.perspective_quad_aspect(
             ((0, 0), (8, 0), (8, 4), (0, 4))
         )
 
@@ -299,7 +305,7 @@ class RectifyToolTest(BlenderTestCase):
 
 
     def test_rectify_maps_crop_to_source_plane_bounds(self):
-        bounds = self.rectify_geometry.perspective_placement_bounds(
+        bounds = self.rectify.perspective_placement_bounds(
             ((10, 20), (30, 20), (30, 40), (10, 40)),
             (100, 50),
             (-10, -5, 110, 55),

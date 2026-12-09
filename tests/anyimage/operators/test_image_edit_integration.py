@@ -7,7 +7,7 @@ from mathutils import Matrix
 
 
 from anyimage.common import image as image_data
-from anyimage.common import image_gesture
+from anyimage.common import viewport
 from anyimage.common.selection import SelectionMask
 from anyimage.common.color_space import srgb_to_linear_rgb, linear_rgb_to_srgb
 from anyimage.operators import mask_tool as edit_mask
@@ -74,52 +74,33 @@ def apply_frame(monkeypatch, objects, frame, size):
     return edit_frame.apply_frame(context, objects, frame).data
 
 
-def test_image_edit_result_uses_complete_shared_source_name():
+@pytest.mark.parametrize("shared", [False, True])
+def test_image_edit_result_preserves_name_and_row_order(shared):
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    source_image = bpy.data.images.new("Poster.png", width=2, height=2, alpha=True)
+    original = bpy.data.images.new("Poster.png", width=2, height=2, alpha=True)
     source = bpy.data.objects.new("Poster", None)
     source.empty_display_type = "IMAGE"
-    source.data = source_image
-    shared = bpy.data.objects.new("Poster Shared", None)
-    shared.empty_display_type = "IMAGE"
-    shared.data = source_image
+    source.data = original
     bpy.context.collection.objects.link(source)
-    bpy.context.collection.objects.link(shared)
+    if shared:
+        other = source.copy()
+        bpy.context.collection.objects.link(other)
 
-    result_image = image_data.create_image_edit_result(
-        source_image,
-        np.zeros(4 * 4 * 4, dtype=np.float32),
-        (4, 4),
-    )
-    result_image = image_data.replace_image(source, result_image)
+    rgba = np.zeros((3, 4, 4), dtype=np.float32)
+    rgba[:, :, 0] = [[1], [0.5], [0]]
+    rgba[..., 3] = 0.5
+    result = image_data.replace_image(source, image_data.create_image_edit_result(original, rgba))
 
-    assert shared.data == source_image
-    assert source_image.alpha_mode == "STRAIGHT"
-    assert result_image.alpha_mode == "STRAIGHT"
+    assert source.data == result
+    assert result.alpha_mode == "STRAIGHT"
     assert not source.use_empty_image_alpha
-    assert source.data == result_image
-    assert result_image.name == "Poster.png.001"
-    assert "_color" not in result_image.name
-
-
-def test_image_edit_result_recovers_unshared_source_name():
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    source_image = bpy.data.images.new("Poster.png", width=2, height=2, alpha=True)
-    source = bpy.data.objects.new("Poster", None)
-    source.empty_display_type = "IMAGE"
-    source.data = source_image
-    bpy.context.collection.objects.link(source)
-
-    result_image = image_data.create_image_edit_result(
-        source_image,
-        np.zeros(4 * 4 * 4, dtype=np.float32),
-        (4, 4),
-    )
-    result_image = image_data.replace_image(source, result_image)
-
-    assert source.data == result_image
-    assert result_image.name == "Poster.png"
-    assert bpy.data.images.get("Poster.png") == result_image
+    assert result.name == ("Poster.png.001" if shared else "Poster.png")
+    assert bpy.data.images[result.name] == result
+    np.testing.assert_allclose(image_data.image_pixels(result), rgba[::-1].ravel(), atol=1 / 255)
+    np.testing.assert_allclose(image_data.image_rgba(result), rgba, atol=1 / 255)
+    if shared:
+        assert other.data == original
+        assert original.alpha_mode == "STRAIGHT"
 
 
 def test_mask_frame_mask_extend_preserves_packed_hidden_rgb(monkeypatch):
@@ -287,14 +268,14 @@ def test_cancelled_brush_stroke_releases_preview_and_preserves_shared_image(monk
         operator._draw_preview((1, 1, 1, 0.16))
         assert operator._brush_preview.coverage
         if cancel == "SWITCH_TOOL":
-            monkeypatch.setattr(image_gesture, "active_view3d_tool_id", lambda _: "builtin.select")
+            monkeypatch.setattr(viewport, "active_view3d_tool_id", lambda _: "builtin.select")
         else:
             event.type, event.value = "ESC", "PRESS"
         result = operator.modal(context, event)
         assert operator._path is operator._path_samples is operator._brush_preview is None
         return result
 
-    monkeypatch.setattr(image_gesture, "active_view3d_tool_id", lambda _: edit_mask.MASK_TOOL_ID)
+    monkeypatch.setattr(viewport, "active_view3d_tool_id", lambda _: edit_mask.MASK_TOOL_ID)
     monkeypatch.setattr(edit_mask.BrushPreview, "draw", lambda *_: None)
     monkeypatch.setattr(edit_mask.EditImageAlpha, "poll", classmethod(lambda cls, context: True))
     monkeypatch.setattr(edit_mask.EditImageAlpha, "execute", execute, raising=False)

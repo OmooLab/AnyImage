@@ -4,7 +4,7 @@ import bpy
 import numpy as np
 import pytest
 
-from anyimage.common.color_image import estimate_highlight_threshold, material_color_image
+from anyimage.common.color_image import estimate_highlight_threshold, material_color_image, material_highlight_threshold
 from anyimage.common.image import image_rgba
 from anyimage.common.material import create_image_material
 
@@ -70,7 +70,7 @@ def test_spatial_defaults_scale_with_exposure_and_ignore_horizontal_orientation(
     if panorama:
         shifted = estimate_highlight_threshold(color_image(np.roll(rgb, 21, axis=1)), panorama=True)
         assert shifted == pytest.approx(baseline, rel=1e-5)
-    material = create_image_material(image, image, panorama=panorama)
+    material = create_image_material(image, panorama=panorama)
     assert layer_threshold(material) == pytest.approx(baseline)
 
 
@@ -116,9 +116,10 @@ def test_cropped_material_inherits_full_source_threshold(view, panorama, floatin
     before = image_rgba(source)
     state = (source.colorspace_settings.name, source.alpha_mode)
     with material_color_image(source) as full:
-        full_material = create_image_material(source, full, color_is_full_source=True, panorama=panorama)
+        full_material = create_image_material(full, panorama=panorama)
     with material_color_image(source, bounds=(15, 10, 45, 30)) as cropped:
-        cropped_material = create_image_material(source, cropped, panorama=panorama)
+        threshold = material_highlight_threshold(source, before, bpy.context.scene, panorama=panorama)
+        cropped_material = create_image_material(cropped, highlight_threshold=threshold, panorama=panorama)
         assert layer_threshold(cropped_material) == pytest.approx(layer_threshold(full_material), rel=.002)
         assert estimate_highlight_threshold(cropped, panorama=panorama) != pytest.approx(
             layer_threshold(full_material), rel=.05,

@@ -2,8 +2,8 @@
 
 import bpy
 
-from .image import image_base_name, image_rgba, set_playback
-from . import color_image as color_images
+from .color_image import estimate_highlight_threshold
+from .image import image_base_name, set_playback
 from .node import load_node_group
 
 
@@ -11,13 +11,10 @@ IMAGE_MATERIAL_NODE_GROUP_NAME = "O Texture to Layer"
 
 
 def create_image_material(
-    source_image,
     color_image,
     *,
-    color_is_full_source=False,
     normal_image=None,
     normal_space="TANGENT",
-    scene=None,
     texture_extension="EXTEND",
     emission_strength=0.0,
     panorama=False,
@@ -27,7 +24,7 @@ def create_image_material(
 ):
     if color_image.source == "GENERATED" or color_image.is_dirty:
         color_image.pack()
-    material = bpy.data.materials.new(material_name or image_base_name(source_image))
+    material = bpy.data.materials.new(material_name or image_base_name(color_image))
     try:
         material.use_nodes = True
         material.surface_render_method = "DITHERED"
@@ -48,12 +45,7 @@ def create_image_material(
         material_inputs.width = material_inputs.node_tree.default_group_node_width
         material_inputs.location = (-300.0, 300.0)
         if highlight_threshold is None:
-            if color_is_full_source:
-                highlight_threshold = color_images.estimate_highlight_threshold(color_image, panorama=panorama)
-            else:
-                highlight_threshold = color_images.material_highlight_threshold(
-                    source_image, image_rgba(source_image), scene or bpy.context.scene, panorama=panorama,
-                )
+            highlight_threshold = estimate_highlight_threshold(color_image, panorama=panorama)
         material_inputs.inputs["Highlight Threshold"].default_value = highlight_threshold
         if timing is not None:
             color_image.source = "SEQUENCE"
@@ -76,20 +68,11 @@ def create_image_material(
         shader.inputs["IOR"].default_value = 1.2
         shader.inputs["Emission Strength"].default_value = emission_strength
 
-        links.new(
-            material_inputs.outputs["Color"],
-            shader.inputs["Base Color"],
-        )
-        links.new(
-            material_inputs.outputs["Emission"],
-            shader.inputs["Emission Color"],
-        )
+        links.new(material_inputs.outputs["Color"], shader.inputs["Base Color"])
+        links.new(material_inputs.outputs["Emission"], shader.inputs["Emission Color"])
         links.new(material_inputs.outputs["Alpha"], shader.inputs["Alpha"])
         links.new(material_inputs.outputs["Normal"], shader.inputs["Normal"])
-        links.new(
-            material_inputs.outputs["Roughness"],
-            shader.inputs["Roughness"],
-        )
+        links.new(material_inputs.outputs["Roughness"], shader.inputs["Roughness"])
         links.new(shader.outputs["BSDF"], output.inputs["Surface"])
 
         return material

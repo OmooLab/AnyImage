@@ -7,7 +7,7 @@ import pytest
 
 from anyimage.common import image as images
 from anyimage.common import image_target as targets
-from tests.support.image_texture import image_job_state, texture, texture_context, write_result
+from tests.support.image_texture import image_job_state, next_call, texture, texture_context, write_result
 
 
 @pytest.mark.parametrize("change", ["pixels", "colorspace", "alpha_mode"])
@@ -93,8 +93,12 @@ def test_invalid_node_context_does_not_fall_back_to_empty(texture, invalid):
 
 
 @pytest.mark.parametrize("change", ["delete", "recreate", "rebind", "delete_material", "delete_image", "identity"])
-def test_target_rejects_changed_identity_before_loading_result(texture, tmp_path, change):
-    target, _ = targets.ImageEditTarget.capture(texture_context(texture))
+def test_target_rejects_changed_identity_before_loading_result(texture, change):
+    job = image_job_state(UpscaleImage)
+    steps = job.run(texture_context(texture))
+    with patch("anyimage.operators.upscale.model_job_parameters", return_value={}):
+        next_call(steps)
+    original = texture.image
     tree = texture.id_data
     if change in {"delete", "recreate"}:
         name = texture.name
@@ -102,7 +106,7 @@ def test_target_rejects_changed_identity_before_loading_result(texture, tmp_path
         if change == "recreate":
             replacement = tree.nodes.new("ShaderNodeTexImage")
             replacement.name = name
-            replacement.image = target.image
+            replacement.image = original
     elif change == "rebind":
         texture.image = bpy.data.images.new("Replacement", width=2, height=2)
     elif change == "delete_material":
@@ -113,9 +117,8 @@ def test_target_rejects_changed_identity_before_loading_result(texture, tmp_path
     else:
         bpy.data.images.remove(texture.image)
     count = len(bpy.data.images)
-    job = image_job_state(UpscaleImage, _image_target=target)
     with pytest.raises(RuntimeError, match="no longer available"):
-        list(job.response(bpy.context, None))
+        steps.send(None)
     assert len(bpy.data.images) == count
 
 

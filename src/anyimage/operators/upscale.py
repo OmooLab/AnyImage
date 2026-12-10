@@ -7,10 +7,10 @@ from ..preferences import addon_preferences
 from ..ai_preferences import configured_max_ai_input_size, configured_model
 from ..server.model_catalog import UPSCALE_MODELS
 from ..common.ai import ImageEditJob, load_float_edit_result, load_result_frames, model_job_parameters
+from ..common.animation import sequence_frame
 from ..common.hdr_image import is_hdr_source, source_encoded_rgba
-from ..common.animation import animation_source
 from ..common.image import create_image_edit_result, image_size, image_rgba, is_animated_image
-from ..common.image_input import prepare_edit_inputs, prepare_ai_input, save_ai_input
+from ..common.image_input import edit_inputs, prepare_ai_input, save_ai_input
 from ..common.image_target import ImageEditTarget, editable_ai_image, push_edit_undo
 
 UPSCALE_FACTOR = 2
@@ -93,9 +93,7 @@ class UpscaleImage(ImageEditJob, bpy.types.Operator):
     bl_label = "Upscale"
     bl_description = "Upscale the image by 2x with an AI model"
     bl_options = set()
-    job_type = "upscale_image"
     starting_message = "Starting image upscale"
-    _ranges = None
 
     @classmethod
     def poll(cls, context):
@@ -114,31 +112,38 @@ class UpscaleImage(ImageEditJob, bpy.types.Operator):
             and runtime.can_submit()
         )
 
-    def cleanup(self):
-        self._ranges = None
-        ImageEditJob.cleanup(self)
-
-    def request(self, context):
-        self._model = configured_model("upscale_model", addon_preferences(context))
-        parameters = model_job_parameters(self._model)
+    def run(self, context):
+        model = configured_model("upscale_model", addon_preferences(context))
+        parameters = model_job_parameters(model)
         max_input_size = configured_max_ai_input_size(context)
-        self._image_target = ImageEditTarget.bind(context)
-        image = self._image_target.image
+        target = ImageEditTarget.bind(context)
+        image = target.image
         size = image_size(image)
         if not upscale_input_size_allowed(image, size, max_input_size):
             raise ValueError(bpy.app.translations.pgettext_rpt(
                 "Image long edge must be smaller than Maximum AI Input Size ({size} px)"
             ).format(size=max_input_size))
-        self._output_size = upscale_output_size(size)
-        self._ranges = []
-        if image.source == "SEQUENCE":
-            self._source = animation_source(image, self._image_target.owner, size=size)
-        self._temporary = prepare_edit_inputs(parameters, self._source)
-        if not self._source:
-            self._ranges.append(self.prepare_still(image, image_rgba(image), parameters["inputs"][0]))
-        elif self._source["format"].is_float:
-            yield from self.prepare_frames(parameters["inputs"])
-        return parameters
+        source = yield from self.prepare_sequence(target, size=size)
+        with edit_inputs(parameters, source) as directory:
+            inputs = parameters["inputs"]
+            ranges = None
+            if not source:
+                linear_range = self.prepare_still(image, image_rgba(image), inputs[0])
+            elif source["format"].is_float:
+                ranges = yield from prepare_upscale_frames(source, inputs)
+            result = yield from self.call("upscale_image", parameters)
+            if source:
+                frames = upscaled_frames(target.image, source, result.file("upscale"), ranges)
+                yield from self.save_frames(target, source, frames, "upscale")
+            else:
+                target.validate_binding()
+                output = load_upscale_result(
+                    image, result.file("upscale"), directory, linear_range, output_size=upscale_output_size(size),
+                )
+                target.commit(output, prepare_undo=True)
+        push_edit_undo(self.bl_label)
+        model_label = UPSCALE_MODELS[model].label
+        return bpy.app.translations.pgettext_iface("Image is upscaled with {model}").format(model=model_label)
 
     def prepare_still(self, source_image, rgba, path):
         hdr = is_hdr_source(source_image, rgba)
@@ -158,29 +163,21 @@ class UpscaleImage(ImageEditJob, bpy.types.Operator):
         prepare_ai_input(source_image, rgba, as_bytes=True, path=path)
         return None
 
-    def prepare_frame(self, image):
-        pixels, value_range = prepare_linear_upscale(image, image_rgba(image))
-        self._ranges.append(value_range)
-        return pixels
 
-    def result_frame(self, index, frame):
-        linear = self._source["format"].is_float
-        validate_upscale_result(frame, linear, self._output_size)
-        if linear:
-            return restore_upscale_pixels(frame.copy(), self._image_target.image, self._ranges[index])
-        return frame
+def prepare_upscale_frames(source, inputs):
+    label = bpy.app.translations.pgettext_iface("Preparing frames")
+    ranges = []
+    for index, path in enumerate(inputs):
+        with sequence_frame(source, index) as image:
+            pixels, value_range = prepare_linear_upscale(image, image_rgba(image))
+            save_ai_input(pixels, path)
+            ranges.append(value_range)
+        yield (index + 1) / len(inputs), f"{label} {index + 1}/{len(inputs)}"
+    return ranges
 
-    def response(self, _context, result):
-        if self._source:
-            yield from self.save_frames(result.file("upscale"), "upscale")
-        else:
-            target = self._image_target
-            target.validate_binding()
-            image = load_upscale_result(
-                target.image, result.file("upscale"), Path(self._temporary.name), self._ranges[0],
-                output_size=self._output_size,
-            )
-            target.commit(image, prepare_undo=True)
-        push_edit_undo(self.bl_label)
-        model_label = UPSCALE_MODELS[self._model].label
-        return bpy.app.translations.pgettext_iface("Image is upscaled with {model}").format(model=model_label)
+
+def upscaled_frames(image, source, path, ranges):
+    size = upscale_output_size(source["size"])
+    for index, frame in enumerate(load_result_frames(path, source["count"])):
+        validate_upscale_result(frame, source["format"].is_float, size)
+        yield restore_upscale_pixels(frame.copy(), image, ranges[index]) if ranges is not None else frame

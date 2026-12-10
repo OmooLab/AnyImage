@@ -1,27 +1,44 @@
-# Job Runtime 与 Server
+# BlendJob 与 Server
 
-`runtime.py` 配置 BlendJob `JobRuntime` 和独立 Python 3.12 Environment。`server/__init__.py` 注册 Job，`model_manager.py` 管理模型文件与缓存 Session。
+## 同一个任务里的本地处理和推理
+
+Lite 在 `__init_lite__.py` 创建 `JobRuntime("anyimage")`。完整版在 `runtime.py` 为同一个命名空间配置存储目录、Python 3.12 环境和安装回调。两个入口都从自己的 Runtime 导出 `JobOperator`，并随扩展注册和注销 Runtime。两个版本安装后即可使用本地任务。完整版额外注册 AI 工具，首次推理前由用户配置 Server。
+
+业务 Operator 继承 `JobOperator, bpy.types.Operator`。用 `poll()` 限定可用目标，按需在 `invoke()` 检查工程是否保存、打开配置引导或调用 `self.execute(context)`。BlendJob 管理 `execute()`、`modal()` 和 `cancel()`，子类只能通过 `run(self, context)` 生成器编排任务。
+
+- 在 Blender 主线程读取数据、捕获目标和参数。每完成一段本地工作，`yield (progress, message)` 上报 0 到 1 的进度，并把控制权交回 Blender。
+- 需要推理时，`result = yield from self.call("remove_background", parameters)` 将可序列化的字典交给 Server。恢复执行后用 `result.file(...)` 读取产物，或从 `result.value` 读取返回值。
+- 写回前检查目标绑定。用 `with` 或 `try/finally` 管理临时文件，让取消和异常也能释放资源。生成器结束时可返回完成提示。
+
+`ExtractFrames.run()` 只推进本地提帧。**移除背景**和**2倍高清**共用 `ImageEditJob`，把提帧、推理和写回放在同一个任务里。
 
 ```mermaid
 flowchart TD
-    A[Operator request] --> B[JobRuntime 队列]
-    B --> C[Server Job 调用媒体与模型模块]
-    C --> D[写入 Job 目录]
-    D --> E[主线程 response 导入结果]
+    A[绑定编辑目标] --> B{视频输入？}
+    B -->|是| C[本地提取帧并记录 Undo]
+    B -->|否| D[准备静态图或序列输入]
+    C --> D
+    D --> E[调用 Server 函数并等待结果]
+    E --> F[主线程生成结果并校验绑定]
+    F --> G[提交图片或序列并记录 Undo]
 ```
 
-| Job | 实现与用途 |
+## Server 函数
+
+`server/__init__.py` 用 `@server.function` 注册函数，用 `@server.resource("model_manager")` 提供模型管理器。
+
+| 函数 | 实现与用途 |
 | --- | --- |
 | `download_model`、`download_required_models` | `server/__init__.py` 下载单个或缺失模型 |
-| `remove_background` | `jobs.py` 生成透明前景或连续 Alpha |
+| `remove_background` | `jobs.py` 生成逐帧前景遮罩 |
 | `upscale_image` | `jobs.py` 生成 2× 图像 |
 | `generate_depth_plane_geometry` | `geometry/prediction_artifacts.py` 生成深度、元数据和法线 |
 | `generate_cutout_artifacts` | `geometry/prediction_artifacts.py` 按请求生成深度和法线 |
 | `generate_panorama_geometry` | `geometry/panorama.py` 生成全景径向深度、法线和烘焙权重 |
 
-Blender 按偏好设置限制分析尺寸。`media.py` 校验输入、读取序列帧，并写出 NPY 和 EXR。Job 在阶段边界和分块推理循环中调用 `context.check_cancelled()`，通过 `context.progress()` 返回进度。Operator 负责清理本次任务的临时输入。
+Blender 按偏好设置限制分析尺寸。`media.py` 校验输入、读取序列帧，并写出 NPY 和 EXR。Server 函数在阶段边界和分块推理循环中调用 `context.check_cancelled()`，通过 `context.progress()` 返回进度。Operator 负责清理本次任务的临时输入。
 
-背景移除与放大的 Job 各自加载一次模型会话，逐帧推理并保存结果。`models/onnx_*.py` 负责各模型的输入转换与推理。背景移除将前景遮罩交给 Blender 与源 Alpha 相乘。放大将模型结果缩放为源图的两倍尺寸，并恢复对应尺寸的原图 Alpha。
+背景移除与放大的函数各自加载一次模型会话，逐帧推理并保存结果。`models/onnx_*.py` 负责各模型的输入转换与推理。背景移除将前景遮罩交给 Blender 与源 Alpha 相乘。放大将模型结果缩放为源图的两倍尺寸，并恢复对应尺寸的原图 Alpha。
 
 `geometry/prediction_artifacts.py` 读取 Blender 提交的 RGBA，用 RGB 调用 MoGe。需要深度时，深度贴图和法线贴图共用一次预测，导出时将归一化内参换算为像素单位。仅需法线时直接调用 `infer_normal()`。源 Alpha 按预测尺寸采样，法线贴图按请求的输出尺寸保存。参考深度由 Blender 侧按产物 Alpha 计算，文件协议见 [Job 产物](outputs.md)。
 
@@ -29,16 +46,16 @@ Blender 按偏好设置限制分析尺寸。`media.py` 校验输入、读取序�
 
 Any Image 通过 `runtime.state()` 读取统一状态，通过 `runtime.draw_server_controls(layout, setup_operator=SetupAIServer.bl_idname)` 绘制服务器状态与控制按钮。具体状态为 `UNAVAILABLE`、`INSTALLING`、`MIGRATING`、`OFFLINE`、`STARTING`、`IDLE`、`PROCESSING`、`STOPPING`、`ERROR`。Job 完成即释放处理状态。服务器启停或控制异常使用 `ERROR`，普通 Job 失败后回到空闲。
 
-业务 Operator 继承 `JobOperator`，任务按钮使用 `runtime.can_submit()`。服务器停止、启动中、空闲或处理中都可以继续提交。安装和卸载分别判断 `UNAVAILABLE` 与 `IDLE`，未安装时保留配置引导。
+AI 任务按钮使用 `runtime.can_submit()`。服务器停止、启动中、空闲或处理中都可以继续提交。安装和卸载分别判断 `UNAVAILABLE` 与 `IDLE`，未安装时保留配置引导。
 
 ```python
 row.enabled = runtime.can_submit()
 runtime.draw_jobs(layout)
 ```
 
-BlendJob 自动在状态栏显示第一个正在运行的任务，结束后切换到下一个。`runtime.draw_jobs(layout)` 可放在任意布局，Any Image 将完整任务列表放在服务器侧边栏，每行显示进度译文和取消按钮，任务结束后移除。排队、定向取消、停止和迁移都由 BlendJob 管理；迁移自动取消全部任务，等待清理并停止服务后搬移目录。
+BlendJob 自动在状态栏显示第一个正在运行的任务，结束后切换到下一个。`runtime.draw_jobs(layout)` 可放在任意布局，Any Image 将完整任务列表放在服务器侧边栏，每行显示进度译文和取消按钮，任务结束后移除。停止或迁移 Server 时，BlendJob 取消依赖 Server 的任务，纯本地任务可以继续运行。
 
-每次调用捕获自己的目标、参数和输入快照，结果按提交顺序应用。同一图像可以连续提交，后一次结果覆盖前一次；目标删除或被用户改绑时拒绝应用。各任务独立清理临时文件。
+静态图像编辑在首次推进 `run()` 时绑定目标并保留输入快照。重复提交时，每次写回都检查绑定，目标删除或改绑会终止写回。立体裁切使用选区快照创建新物体，写回前检查目标集合。
 
 模型状态直接读取 `runtime.resource("model_manager")`，由 Any Image 绘制已加载模型和卸载入口。
 
@@ -50,11 +67,10 @@ BlendJob 自动在状态栏显示第一个正在运行的任务，结束后切�
 | **移除背景** | BiRefNet Lite、BEN2、BiRefNet HR Matting | background |
 | **2倍高清** | Real-ESRGAN WDN、Real-ESRGAN x4plus、HAT Sharper | upscale |
 
-`model_catalog.py` 声明模型 key、Fast/Base/Pro 档位、文件来源、许可、大小和 SHA-256；`model_download.py` 下载并校验。`ModelManager` 在创建 Session 前校验文件，按文件身份缓存校验结果。每类模型保留一个 Session，切换模型或设备时释放该类别的旧 Session。**Unload Models** 释放全部 Session 并保留文件校验结果和错误，下次推理时重新加载模型。关闭 Server 时清空全部缓存。
+`model_catalog.py` 声明模型 key、Fast/Base/Pro 档位、文件来源、许可、大小和 SHA-256。`model_download.py` 下载并校验。`ModelManager` 在创建 Session 前校验文件，按文件身份缓存校验结果。每类模型保留一个 Session，切换模型或设备时释放该类别的旧 Session。**Unload Models** 释放全部 Session 并保留文件校验结果和错误，下次推理时重新加载模型。关闭 Server 时清空全部缓存。
 
-模型完成一次图片推理后释放 CUDA 临时内存；分块放大在最后一块释放，MoGe-3 的 Refiner 在第三次细化后释放。
+模型完成一次图片推理后释放 CUDA 临时内存。分块放大在最后一块释放，MoGe-3 的 Refiner 在第三次细化后释放。
 
-首次安装完成后，`post_setup` 在 Blender 主线程提交模型下载 Job，下载默认 MoGe-2 ViT-S Normal、BiRefNet Lite 与 Real-ESRGAN General WDN x4v3。Storage Root 默认 `~/.anyimage`，保存环境、模型、Job 产物和日志。设置入口见 [AI 环境管理](operators/ai-setup.md)。
+环境安装完成后，`post_setup` 在 Blender 主线程调用 `runtime.submit("download_required_models", {"online": bpy.app.online_access})`。Server 从 `DEFAULT_MODEL_KEYS` 读取全部三个默认模型，统一检查并补齐 MoGe-2 ViT-S Normal、BiRefNet Lite 与 Real-ESRGAN General WDN x4v3。Storage Root 默认 `~/.anyimage`，保存环境、模型、Job 产物和日志。设置入口见 [AI 环境管理](operators/ai-setup.md)。
 
-
-UI 在本地快速检查文件存在性和大小，以 Installed 表示安装状态。加载状态与 `validation_errors` 通过 Runtime 已有资源快照传递；校验失败记录模型 key 和原因，并在 Preferences 提供 Download Again。修复开始时释放目标模型 Session，下载成功后清理其校验错误和失效缓存，其他模型继续使用已有资源。
+UI 在本地快速检查文件存在性和大小，以 Installed 表示安装状态。加载状态与 `validation_errors` 通过 Runtime 已有资源快照传递。校验失败记录模型 key 和原因，并在 Preferences 提供 Download Again。修复开始时释放目标模型 Session，下载成功后清理其校验错误和失效缓存，其他模型继续使用已有资源。

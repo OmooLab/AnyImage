@@ -17,7 +17,7 @@ class RecordingLayout:
         self.properties.append(name)
 
     def operator(self, identifier, **_options):
-        operator = SimpleNamespace(model="")
+        operator = SimpleNamespace(model="", options=_options)
         self.operators.append((identifier, operator))
         return operator
 
@@ -123,7 +123,7 @@ class PreferencesTest(BlenderTestCase):
         ready = {"environment_ready": True, "missing_models": (), "ready": True}
         operators = self.draw_preferences(ready, catalog)
         self.assertIn("anyimage.migrate_storage", [identifier for identifier, _operator in operators])
-        self.assertIn("anyimage.clear_storage", [identifier for identifier, _operator in operators])
+        self.assertEqual(dict(operators)["anyimage.clear_storage"].options, {"text": "", "icon": "TRASH"})
         downloads = [
             operator.model
             for identifier, operator in operators

@@ -14,6 +14,21 @@ from anyimage.operators import mask_tool as edit_mask
 from anyimage.operators.frame_tool import operators as edit_frame
 
 
+def test_frame_job_receives_drag_bounds_through_blender(monkeypatch):
+    active = SimpleNamespace(data=SimpleNamespace(source="FILE"))
+    monkeypatch.setattr(edit_frame, "selected_frame_sources", lambda context: (active,))
+    frames = ((i / 2, "Frame Images") for i in (1, 2))
+    composite = Mock(return_value=frames)
+    monkeypatch.setattr(edit_frame, "apply_frame", composite)
+    bpy.utils.register_class(edit_frame.CompositeFrame)
+    try:
+        assert bpy.ops.anyimage.composite_frame("EXEC_DEFAULT", True, bounds=(25, 4, 2, 16)) == {"FINISHED"}
+        assert composite.call_args.args[2] == ((2, 16), (25, 16), (25, 4), (2, 4))
+        assert list(frames) == []
+    finally:
+        bpy.utils.unregister_class(edit_frame.CompositeFrame)
+
+
 @pytest.mark.parametrize("change", ["rename", "delete", "deselect", "add"])
 def test_frame_drag_requires_the_same_selected_sources(monkeypatch, change):
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -34,8 +49,8 @@ def test_frame_drag_requires_the_same_selected_sources(monkeypatch, change):
     )
     operator = SimpleNamespace(_draw_overlay=Mock(), _finish=Mock(), report=Mock())
     monkeypatch.setattr(bpy.types.SpaceView3D, "draw_handler_add", Mock())
-    composite = Mock()
-    monkeypatch.setattr(edit_frame, "apply_frame", composite)
+    composite = Mock(return_value={"FINISHED"})
+    monkeypatch.setattr(edit_frame, "bpy", SimpleNamespace(ops=SimpleNamespace(anyimage=SimpleNamespace(composite_frame=composite))))
     press = SimpleNamespace(mouse_region_x=0, mouse_region_y=0)
     assert edit_frame.FrameImages.invoke(operator, context, press) == {"RUNNING_MODAL"}
     if change == "delete":
@@ -55,7 +70,7 @@ def test_frame_drag_requires_the_same_selected_sources(monkeypatch, change):
         composite.assert_not_called()
     else:
         assert result == {"FINISHED"}
-        assert composite.call_args.args[1] == (original, active)
+        composite.assert_called_once_with("EXEC_DEFAULT", True, bounds=(0, 0, 10, 10))
 
 
 def apply_frame(monkeypatch, objects, frame, size):

@@ -16,7 +16,7 @@ class AiSetupTest(BlenderTestCase):
             operator.location = str(root / "second")
             inspect.side_effect = ValueError("Invalid location")
             with self.assertRaisesRegex(ValueError, "Invalid location"):
-                operator.request(None)
+                operator.setup_parameters()
             inspect.assert_called_with(root / "second/.anyimage")
 
     def test_setup_preview_checks_each_selected_location_only_once(self):
@@ -47,7 +47,7 @@ class AiSetupTest(BlenderTestCase):
             target = Path(directory) / ".anyimage"
             target.mkdir()
             (target / "unrelated.txt").write_text("unrelated", encoding="utf-8")
-            parameters = operator.request(None)
+            parameters = operator.setup_parameters()
             with self.assertRaisesRegex(ValueError, "not a BlendJob installation"):
                 self.anyimage.runtime.setup(**parameters)
 
@@ -99,20 +99,16 @@ class AiSetupTest(BlenderTestCase):
     def test_required_model_operator_requests_all_default_models(self):
         operator = self.ai_setup.DownloadRequiredModels()
         with patch.object(self.ai_setup, "require_environment"):
-            parameters = operator.request(None)
+            parameters = next(operator.run(None)).parameters
 
-        self.assertEqual(
-            parameters,
-            {
-                "models": [
-                    "MOGE2_VITS_NORMAL",
-                    "BIREFNET_LITE",
-                    "REALESRGAN_GENERAL_WDN_X4V3",
-                ],
-                "online": True,
-            },
+        import server
+
+        manager = Mock()
+        context = SimpleNamespace(resource=lambda _: manager)
+        server.download_required_models(context, parameters)
+        manager.download_missing.assert_called_once_with(
+            context, ("MOGE2_VITS_NORMAL", "BIREFNET_LITE", "REALESRGAN_GENERAL_WDN_X4V3"), online=True,
         )
-
 
     def test_ai_status_checks_environment_and_required_model_files(self):
         for state in ("IDLE", "UNAVAILABLE"):
@@ -133,7 +129,7 @@ class AiSetupTest(BlenderTestCase):
             operator.use_mirror = True
             self.fake_bpy.context.preferences.addons["anyimage"].preferences.root = str(Path(directory) / "current")
             original = self.anyimage.preferences.server_location()
-            parameters = operator.request(None)
+            parameters = operator.setup_parameters()
             self.assertEqual(Path(parameters["target"]), Path(directory).resolve() / ".anyimage")
             self.assertTrue(parameters["mirror"])
             self.assertTrue(parameters["online"])
@@ -149,7 +145,7 @@ class AiSetupTest(BlenderTestCase):
 
     def test_model_preparation_passes_offline_policy_to_server(self):
         with patch.object(self.fake_bpy.app, "online_access", False), patch.object(self.ai_setup, "require_environment"):
-            parameters = self.ai_setup.DownloadRequiredModels().request(None)
+            parameters = next(self.ai_setup.DownloadRequiredModels().run(None)).parameters
         self.assertFalse(parameters["online"])
 
     def test_post_setup_reports_download_dispatch_failure(self):

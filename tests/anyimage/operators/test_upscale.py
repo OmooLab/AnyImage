@@ -6,10 +6,9 @@ import numpy as np
 import pytest
 
 from anyimage.common.image import image_pixels
-from anyimage.common.image_target import ImageEditTarget
 from anyimage.operators.upscale import UpscaleImage
 from tests.support.blender import BlenderTestCase
-from tests.support.image_texture import image_job_state
+from tests.support.image_texture import image_job_state, next_call, resume_job
 
 
 class UpscaleOperatorTest(BlenderTestCase):
@@ -67,15 +66,19 @@ def test_upscale_result_replacement_undo_restores_source(tmp_path, shared, float
     bpy.context.preferences.edit.use_global_undo = True
     try:
         bpy.ops.ed.undo_push(message="Before Upscale")
-        target, _ = ImageEditTarget.capture(SimpleNamespace(object=owner))
-        operator = image_job_state(UpscaleImage, _image_target=target, _temporary=SimpleNamespace(name=tmp_path),
-                                   _model="HAT_GAN_X4_SHARPER", _ranges=[None], _output_size=(16, 16))
+        operator = image_job_state(UpscaleImage)
+        steps = operator.run(SimpleNamespace(object=owner))
+        with (
+            patch("anyimage.operators.upscale.model_job_parameters", return_value={}),
+            patch.object(UpscaleImage, "prepare_still", return_value=None),
+        ):
+            next_call(steps)
         source.alpha_mode = "CHANNEL_PACKED"
         source.pixels[0] = .25
         source.update()
         before = image_pixels(source)
 
-        list(UpscaleImage.response(operator, bpy.context, SimpleNamespace(file=lambda _: path)))
+        list(resume_job(steps, SimpleNamespace(file=lambda _: path)))
         assert tuple(owner.data.size) == (16, 16)
         assert owner.data.is_float == floating
         assert owner.data.alpha_mode == "CHANNEL_PACKED"

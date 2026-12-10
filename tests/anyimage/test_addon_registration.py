@@ -5,16 +5,18 @@ from unittest.mock import patch
 from tests.support.blender import BlenderTestCase
 
 
-def test_existing_ai_environment_is_recognized_offline(tmp_path):
+def test_ai_environment_is_recognized_offline(tmp_path):
     import json
-    from blendjob.environment import environment_python
-    from anyimage.runtime import runtime
+    from blendjob.environment import environment_digest, environment_python
+    from anyimage.runtime import ENVIRONMENT, runtime
 
     python = environment_python(tmp_path)
     python.parent.mkdir(parents=True, exist_ok=True)
     python.touch()
-    previous = "25eb04de6629d3e9ed59f5519899117e615b63d4d8c060a4f10cd2d44d51369f"
-    (tmp_path / "manifest.json").write_text(json.dumps({"environment_hash": previous}))
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"environment_hash": "outdated"}))
+    assert not runtime.inspect_installation(tmp_path)["environment_ready"]
+    manifest.write_text(json.dumps({"environment_hash": environment_digest(ENVIRONMENT)}))
     assert runtime.inspect_installation(tmp_path)["environment_ready"]
 
 
@@ -25,6 +27,7 @@ class AddonRegistrationTest(BlenderTestCase):
         self.assertEqual(runtime._config.server_entrypoint, f"{entrypoint.resolve()}:server")
         self.assertIs(runtime.root_setting, self.anyimage.preferences.server_location)
         self.assertEqual(runtime.config["progress_width"], 15)
+        self.assertTrue(runtime.config["progress_cursor"])
         self.assertIs(runtime.post_setup, self.runtime.prepare_models)
         self.assertIn("anyimage.server.model_catalog", sys.modules)
         self.assertNotIn("anyimage.server.model_manager", sys.modules)
@@ -40,6 +43,8 @@ class AddonRegistrationTest(BlenderTestCase):
         self.assertIn(operator, self.anyimage.CLASSES)
         self.assertIn(frame_operator, self.anyimage.CLASSES)
         self.assertIn(self.anyimage.ExtractFrames, self.anyimage.CLASSES)
+        for addon in (self.anyimage, self.lite_addon):
+            self.assertIn(addon.CleanUnusedSequences, addon.CLASSES)
         self.assertIn(
             self.rectify.RectifyImagePerspective,
             self.anyimage.CLASSES,
@@ -51,7 +56,9 @@ class AddonRegistrationTest(BlenderTestCase):
         frame_tool = self.tools.FrameTool
         self.assertNotIn(frame_tool, self.anyimage.CLASSES)
         self.assertEqual(frame_tool.bl_operator, frame_operator.bl_idname)
-        self.assertEqual(frame_operator.bl_options, {"UNDO"})
+        for addon in (self.anyimage, self.lite_addon):
+            self.assertIn(addon.CompositeFrame, addon.CLASSES)
+            self.assertEqual(addon.CompositeFrame.bl_options, {"INTERNAL", "UNDO"})
         rectify_tool = self.tools.RectifyTool
         self.assertNotIn(rectify_tool, self.anyimage.CLASSES)
         self.assertEqual(
@@ -126,9 +133,8 @@ class AddonRegistrationTest(BlenderTestCase):
         self.assertIn(self.anyimage.redraw_seamless_groups, self.fake_bpy.app.handlers.depsgraph_update_post)
         cache = self.anyimage.common.color_reference
         self.assertIn(cache.clear_color_references, self.fake_bpy.app.handlers.load_post)
-        system_classes = self.anyimage.runtime.operator_classes()
-
-        self.assertTrue(set(system_classes) <= set(self.registered))
+        registered_ids = {getattr(cls, "bl_idname", None) for cls in self.registered}
+        self.assertTrue({"anyimage.cancel_job", "anyimage.setup_server", "anyimage.start_server"} <= registered_ids)
         self.assertEqual(
             self.registered_tools,
             [

@@ -27,47 +27,49 @@ def create_model_manager(job_server):
     return ModelManager(job_server.root / "models")
 
 
-@server.job("download_model")
+@server.function
 def download_model(context, parameters):
     manager = context.resource("model_manager")
     return manager.download(context, parameters["model"])
 
 
-@server.job("download_required_models")
+@server.function
 def download_required_models(context, parameters):
+    from .model_catalog import DEFAULT_MODEL_KEYS
+
     manager = context.resource("model_manager")
-    return manager.download_missing(context, parameters["models"], online=parameters.get("online", True))
+    return manager.download_missing(context, DEFAULT_MODEL_KEYS, online=parameters["online"])
 
 
-@server.job("remove_background")
+@server.function
 def remove_background(context, parameters):
     from .jobs import remove_background
 
     return _run_model_job(remove_background, context, parameters)
 
 
-@server.job("upscale_image")
+@server.function
 def upscale_image(context, parameters):
     from .jobs import upscale
 
     return _run_model_job(upscale, context, parameters)
 
 
-@server.job("generate_depth_plane_geometry")
+@server.function
 def generate_depth_plane_geometry(context, parameters):
     from .geometry.prediction_artifacts import generate_depth_plane
 
     return _run_model_job(generate_depth_plane, context, parameters)
 
 
-@server.job("generate_cutout_artifacts")
+@server.function
 def generate_cutout_artifacts(context, parameters):
     from .geometry.prediction_artifacts import generate_cutout
 
     return _run_model_job(generate_cutout, context, parameters)
 
 
-@server.job("generate_panorama_geometry")
+@server.function
 def generate_panorama_geometry(context, parameters):
     from .geometry.panorama import generate_panorama
 

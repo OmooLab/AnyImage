@@ -4,6 +4,8 @@
 
 任意图！ 让「图」成为 Blender 创作的入口。以图建模、快速贴图、拼搭场景，从参考图开始创作！
 
+完整版和 Lite 安装后都能直接提取视频帧、合成动画和生成动画面片。完整版还提供 AI 工具，首次使用时按提示配置环境。
+
 ![cover](assets/cover.png)
 
 <iframe class="anyimage-video" src="https://player.bilibili.com/player.html?bvid=BV1dsaP6WEqA&amp;page=1&amp;autoplay=0" title="Blender 任意图片1秒剪出3D模型「离线」" loading="lazy" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>

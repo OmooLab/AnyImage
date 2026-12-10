@@ -119,9 +119,6 @@ def object_image_texture(obj):
 
 def image_edit_owner(context):
     """Resolve the editor's image owner without falling back across editors."""
-    extracted = getattr(context, "anyimage_edit_owner", None)
-    if extracted is not None:
-        return extracted
     editor = getattr(getattr(context, "space_data", None), "type", None)
     if editor == "OUTLINER":
         return None
@@ -197,9 +194,7 @@ class ImageEditTarget:
         image = owner_image(owner)
         tree = None if is_image_empty(owner) else owner.id_data
         object_owner = None
-        if getattr(context, "anyimage_edit_owner", None) is not None:
-            object_owner = context.anyimage_edit_object
-        elif tree is not None and getattr(getattr(context, "space_data", None), "type", None) != "NODE_EDITOR":
+        if tree is not None and getattr(getattr(context, "space_data", None), "type", None) != "NODE_EDITOR":
             object_owner = context.object
         material_slot = object_owner.active_material_index if object_owner is not None else -1
         material = object_owner.active_material if object_owner is not None else None

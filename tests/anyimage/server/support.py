@@ -7,10 +7,10 @@ class FakeModels:
 
 
 class FakeJobContext:
-    def __init__(self, directory, job_type, models=None):
+    def __init__(self, directory, function, models=None):
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
-        self.job_type = job_type
+        self.function = function
         self.models = models or FakeModels()
         self.status = {}
         self.logs = []

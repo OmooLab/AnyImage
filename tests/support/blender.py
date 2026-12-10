@@ -107,7 +107,7 @@ class BlenderTestCase(unittest.TestCase):
             window_manager=SimpleNamespace(windows=[]),
             preferences=SimpleNamespace(addons={}, view=SimpleNamespace(use_translate_tooltips=True)),
         )
-        fake_bpy.app = SimpleNamespace(online_access=True)
+        fake_bpy.app = SimpleNamespace(online_access=True, background=False)
         cls.registered_translations = {}
         fake_bpy.app.translations = SimpleNamespace(
             locale="en_US",

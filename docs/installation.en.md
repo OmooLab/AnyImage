@@ -1,5 +1,9 @@
 # Installation
 
+## Choose an edition
+
+**Any Image Lite** includes local tools such as Extract Frames, Frame Images, and Convert to Plane. Both editions run these tools immediately after installation. The full **Any Image** edition also includes AI tools for background removal and upscaling. Setting up the AI Server prepares a separate environment and all three default models.
+
 ## Requirements
 
 - Blender 4.5 or later

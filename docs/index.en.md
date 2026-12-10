@@ -2,6 +2,8 @@
 
 **IMAGE IS ALL YOU NEED**. Any Image makes images a starting point for creating in Blender. Model from references, add textures, and piece together scenes.
 
+Both Any Image and Any Image Lite can extract video frames, combine animated images, and convert clips to textured planes as soon as you install the extension. The full edition also includes AI tools with a separate setup.
+
 ![cover](assets/cover.png)
 
 <iframe class="anyimage-video" src="https://player.bilibili.com/player.html?bvid=BV1dsaP6WEqA&amp;page=1&amp;autoplay=0" title="Any Image: cut images into 3D shapes offline" loading="lazy" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>

@@ -1,5 +1,5 @@
 """Frame conversion operators."""
 
-from .operators import FrameImages
+from .operators import CompositeFrame, FrameImages
 
-__all__ = ("FrameImages",)
+__all__ = ("CompositeFrame", "FrameImages")

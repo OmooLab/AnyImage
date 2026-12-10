@@ -4,7 +4,6 @@
 # 服务器与运行环境
 ENVIRONMENT = {
     'AI Server': 'AI 服务器',
-    'Danger Zone': '危险操作',
     'Install the environment and required AI models': '安装运行环境和所需的 AI 模型',
     'Open the Any Image add-on preferences': '打开「任意图！」插件偏好设置',
     'Server Root Folder': '服务器根目录',

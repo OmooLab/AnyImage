@@ -63,9 +63,7 @@ def create_depth_plane_object(
 
 class DepthPlaneJob(JobOperator):
     bl_options = {"REGISTER"}
-    job_type = "generate_depth_plane_geometry"
     starting_message = "Preparing depth conversion"
-    _temporary = None
 
     @classmethod
     def poll(cls, context):
@@ -73,43 +71,39 @@ class DepthPlaneJob(JobOperator):
 
         return is_image_empty(context.object) and runtime.can_submit()
 
-    def execute(self, context):
-        source = context.object
+    def invoke(self, context, event):
         setup = invoke_ai_setup_if_needed(self)
-        if setup is not None:
-            return setup
-        self._scene = context.scene
-        self._source_object = source
-        self._source_image = source.data
-        return super().execute(context)
+        return setup if setup is not None else self.execute(context)
 
-    def request(self, context):
+    def run(self, context):
+        source = context.object
+        scene = context.scene
+        source_image = source.data
         parameters = geometry_job_parameters(context)
-        with current_frame(self._source_object) as image:
-            rgba = image_rgba(image)
-            self._temporary = TemporaryDirectory(prefix="anyimage-input-", ignore_cleanup_errors=True)
-            directory = Path(self._temporary.name)
-            input_path = prepare_ai_input(
-                image, rgba, path=directory / "input.npy", max_input_size=configured_max_ai_input_size(context),
-            )
-            self._color_format = ImageFormat.capture(image)
-            self._color_path = write_material_color(directory / "color.exr", self._color_format, rgba)
-            return {
-                **parameters,
-                "input": str(input_path),
-                "output_size": tuple(image.size),
-                "plane_type": self.plane_type,
-            }
+        with TemporaryDirectory(prefix="anyimage-input-", ignore_cleanup_errors=True) as folder:
+            with current_frame(source) as image:
+                rgba = image_rgba(image)
+                directory = Path(folder)
+                input_path = prepare_ai_input(
+                    image, rgba, path=directory / "input.npy", max_input_size=configured_max_ai_input_size(context),
+                )
+                color_format = ImageFormat.capture(image)
+                color_path = write_material_color(directory / "color.exr", color_format, rgba)
+                parameters.update(input=str(input_path), output_size=tuple(image.size), plane_type=self.plane_type)
 
-    def response(self, context, result):
+            del rgba
+            result = yield from self.call("generate_depth_plane_geometry", parameters)
+            conversion_source(source, source_image, original_scene=scene, current_scene=context.scene)
+            return self.create_plane(context, source, result, color_path, color_format)
+
+    def create_plane(self, context, source_object, result, color_path, color_format):
         plane_type = self.plane_type
         normal_space = {"DEPTH": "OBJECT", "RELIEF": "TANGENT"}[plane_type]
-        source_object = conversion_source(self, context.scene)
         prepare_image_undo(source_object.data)
         color_image = material = depth_image = normal_image = None
         try:
             name = image_base_name(source_object.data)
-            color_image = load_material_color(self._color_path, name, self._color_format)
+            color_image = load_material_color(color_path, name, color_format)
             depth_image = load_geometry_image(result.file("depth"), depth_data_name(source_object), packed_alpha=True)
             normal_image = load_geometry_image(
                 result.file(f"{normal_space.lower()}_normal"), normal_data_name(source_object),
@@ -131,12 +125,6 @@ class DepthPlaneJob(JobOperator):
         push_edit_undo(self.bl_label)
         apply_material_preview(context)
         return self.ready_message
-
-    def cleanup(self):
-        if self._temporary is not None:
-            self._temporary.cleanup()
-            self._temporary = None
-        self._scene = self._source_object = self._source_image = None
 
 
 class ConvertToDepthPlane(DepthPlaneJob, bpy.types.Operator):

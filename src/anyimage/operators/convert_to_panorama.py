@@ -98,9 +98,7 @@ class ConvertToPanorama(JobOperator, bpy.types.Operator):
     bl_description = "Turn a still panoramic image into a surrounding 3D surface using AI-estimated depth."
     bl_options = {"REGISTER"}
 
-    job_type = "generate_panorama_geometry"
     starting_message = "Preparing panorama conversion"
-    _temporary = None
 
     @classmethod
     def poll(cls, context):
@@ -108,48 +106,40 @@ class ConvertToPanorama(JobOperator, bpy.types.Operator):
 
         return is_image_empty(context.object) and runtime.can_submit()
 
-    def execute(self, context):
-        source = context.object
-        image = source.data
-        try:
-            size = image_size(image)
-            bounds = panorama_crop_bounds(*size)
-        except ValueError as error:
-            self.report({"ERROR"}, str(error))
-            return {"CANCELLED"}
+    def invoke(self, context, event):
         setup = invoke_ai_setup_if_needed(self)
-        if setup is not None:
-            return setup
+        return setup if setup is not None else self.execute(context)
+
+    def run(self, context):
+        source = context.object
+        source_image = source.data
+        size = image_size(source_image)
+        bounds = panorama_crop_bounds(*size)
         report_panorama_crop(self, size, bounds)
-        self._scene = context.scene
-        self._source_object = source
-        self._source_image = image
-        self.crop_bounds = bounds
-        return super().execute(context)
-
-    def request(self, context):
+        scene = context.scene
         parameters = geometry_job_parameters(context)
-        with current_frame(self._source_object) as image:
-            rgba = image_rgba(image)
-            self._temporary = TemporaryDirectory(prefix="anyimage-input-", ignore_cleanup_errors=True)
-            directory = Path(self._temporary.name)
-            input_path = prepare_ai_input(
-                image, rgba, bounds=self.crop_bounds,
-                path=directory / "input.npy", max_input_size=configured_max_ai_input_size(context), panorama=True,
-            )
-            self._color_format = ImageFormat.capture(image)
-            left, top, right, bottom = self.crop_bounds
-            self._highlight_threshold = None
-            if (right - left, bottom - top) != tuple(image.size):
-                self._highlight_threshold = material_highlight_threshold(image, rgba, context.scene, panorama=True)
-            self._color_path = write_material_color(directory / "color", self._color_format, rgba[top:bottom, left:right])
-            return {
-                **parameters,
-                "input": str(input_path),
-            }
+        with TemporaryDirectory(prefix="anyimage-input-", ignore_cleanup_errors=True) as folder:
+            with current_frame(source) as image:
+                rgba = image_rgba(image)
+                directory = Path(folder)
+                input_path = prepare_ai_input(
+                    image, rgba, bounds=bounds,
+                    path=directory / "input.npy", max_input_size=configured_max_ai_input_size(context), panorama=True,
+                )
+                color_format = ImageFormat.capture(image)
+                left, top, right, bottom = bounds
+                highlight_threshold = None
+                if (right - left, bottom - top) != tuple(image.size):
+                    highlight_threshold = material_highlight_threshold(image, rgba, context.scene, panorama=True)
+                color_path = write_material_color(directory / "color", color_format, rgba[top:bottom, left:right])
+                parameters["input"] = str(input_path)
 
-    def response(self, context, result):
-        source = conversion_source(self, context.scene)
+            del rgba
+            result = yield from self.call("generate_panorama_geometry", parameters)
+            conversion_source(source, source_image, original_scene=scene, current_scene=context.scene)
+            return self.create_panorama(context, source, result, color_path, color_format, highlight_threshold)
+
+    def create_panorama(self, context, source, result, color_path, color_format, highlight_threshold):
         prepare_image_undo(source.data)
         color = depth = normal = material = mesh = obj = world = None
         previous_world = context.scene.world
@@ -159,13 +149,13 @@ class ConvertToPanorama(JobOperator, bpy.types.Operator):
             if height <= 0 or width != 2 * height:
                 raise ValueError("Panorama depth texture must have a 2:1 aspect ratio")
             name = image_base_name(source.data)
-            color = load_material_color(self._color_path, name, self._color_format)
+            color = load_material_color(color_path, name, color_format)
             group = load_node_group("O Depth Panorama")
             normal = load_geometry_image(
                 result.file("object_normal"), normal_data_name(source), packed_alpha=True, pack=False,
             )
             material = create_image_material(
-                color, material_name=name, highlight_threshold=self._highlight_threshold,
+                color, material_name=name, highlight_threshold=highlight_threshold,
                 normal_image=normal, normal_space="OBJECT",
                 texture_extension="REPEAT", emission_strength=1.0, panorama=True,
             )
@@ -213,9 +203,3 @@ class ConvertToPanorama(JobOperator, bpy.types.Operator):
         push_edit_undo(self.bl_label)
         apply_material_preview(context, use_scene_world=True)
         return "Panorama is ready"
-
-    def cleanup(self):
-        if self._temporary is not None:
-            self._temporary.cleanup()
-            self._temporary = None
-        self._scene = self._source_object = self._source_image = None

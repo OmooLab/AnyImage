@@ -12,7 +12,7 @@ flowchart TD
     material --> result["创建面片和对应的节点修改器"]
 ```
 
-普通面片支持静态图、视频和编号序列。静态图和动图都生成 Linear Rec.709 的 `_color` 贴图。动图由 Blender 逐帧写为 EXR 序列，完整版和 Lite 共用此流程。Color 纹理保留 Start，按实际首帧和帧数设置 Offset 与 Frames，开启循环和自动刷新。凹凸面和浮雕使用静态图。基础网格以局部中心为原点，对象矩阵补偿源 Empty 的显示范围。
+普通面片支持静态图、视频和编号序列。静态图和动图都生成 Linear Rec.709 的 `_color` 贴图。动图由 Blender 逐帧写为 EXR 序列，完整版和 Lite 共用此流程。Color 纹理保留 Start，按实际首帧和帧数设置 Offset 与 Frames，开启循环和自动刷新。凹凸面和浮雕使用静态图或动画的当前帧。基础网格以局部中心为原点，对象矩阵补偿源 Empty 的显示范围。
 
 Depth 与 Relief 从 Preferences 读取几何模型、分辨率级别和 AI 输入上限。`create_depth_plane_object()` 导入产物并创建修改器。Blender 在提交时留存颜色贴图。回填时，原场景中的源 Object 仍绑定同一 Image 就可替换，材质与几何都使用提交时的图像尺寸和内容。`O Depth Plane` 使用相机 XYZ 与对象空间法线构建深度表面；`O Depth Relief` 使用深度 Z 与切线空间法线构建浮雕。
 

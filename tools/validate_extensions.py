@@ -35,6 +35,8 @@ def validate_archives(paths):
                 raise ValueError(f"Unexpected manifest: {path}")
             if path.name != archive_filename(name, version, platform, edition):
                 raise ValueError(f"Unexpected archive name: {path}")
+            if not any(Path(wheel).name.lower().startswith("blendjob-") for wheel in manifest["wheels"]):
+                raise ValueError(f"Missing BlendJob wheel: {path}")
             sources = edition_sources(SOURCE_DIR, edition)
             expected = (
                 {p.as_posix() for p in sources}
@@ -48,7 +50,7 @@ def validate_archives(paths):
                     raise ValueError(f"Stale source in archive: {path}: {relative}")
             if edition == "lite":
                 if "network" in manifest.get("permissions", {}) or any(
-                    Path(wheel).name.lower().startswith(("blendjob-", "onnx", "torch-"))
+                    Path(wheel).name.lower().startswith(("onnx", "torch-"))
                     for wheel in manifest["wheels"]
                 ):
                     raise ValueError(f"AI dependency or permission in Lite: {path}")

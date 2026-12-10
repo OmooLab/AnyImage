@@ -6,6 +6,7 @@ import bpy
 import numpy as np
 import pytest
 
+from anyimage.common.image_target import ImageEditTarget
 from anyimage.operators.upscale import UpscaleImage, load_upscale_result
 
 
@@ -70,21 +71,21 @@ def commit_upscale(target, directory):
 
 @contextmanager
 def image_edit_undo(operation, edit_context, directory):
-    """Run the real request and response inside Blender's undo stack with a local AI result."""
+    """Run the operator inside Blender's undo stack with a local AI result."""
     upscale = operation == UpscaleImage
     path = write_result(directory, "upscale.npy" if upscale else "alpha.npy")
 
-    def execute(operator, context):
-        try:
-            with patch(f"{operation.__module__}.model_job_parameters", return_value={}):
-                finish_steps(operator.request(edit_context))
-            finish_steps(operator.response(context, SimpleNamespace(file=lambda key: path)))
-            return {"FINISHED"}
-        finally:
-            operator.cleanup()
+    def predict(operator, name, parameters):
+        yield 0.5, "Processing"
+        return SimpleNamespace(file=lambda key: path)
 
     bpy.context.preferences.edit.use_global_undo = True
-    with patch.object(operation, "execute", execute), patch.object(operation, "poll", classmethod(lambda cls, ctx: True)):
+    with (
+        patch.object(ImageEditTarget, "bind", return_value=ImageEditTarget.bind(edit_context)),
+        patch(f"{operation.__module__}.model_job_parameters", return_value={}),
+        patch.object(operation, "call", predict),
+        patch.object(operation, "poll", classmethod(lambda cls, ctx: True)),
+    ):
         bpy.utils.register_class(operation)
         try:
             bpy.ops.ed.undo_push(message="Before image processing")
@@ -129,3 +130,26 @@ def finish_steps(steps):
             next(steps)
         except StopIteration as done:
             return done.value
+
+
+def next_call(steps):
+    """Advance local work until the operator asks for server processing."""
+    from blendjob.operator import Call
+
+    for step in steps:
+        if isinstance(step, Call):
+            return step
+    raise AssertionError("Expected a server call")
+
+
+def resume_job(steps, result):
+    """Send the server result back and expose any remaining local progress."""
+    try:
+        progress = steps.send(result)
+    except StopIteration as done:
+        return done.value
+    try:
+        yield progress
+        return (yield from steps)
+    finally:
+        steps.close()

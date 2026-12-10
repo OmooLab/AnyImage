@@ -50,6 +50,10 @@ def test_normal_scale_preserves_missing_and_zero_weights(image_layer, render_eng
                 color = (.7, .65, .9, 1)
                 if reference:
                     normal.space = space
+                    if space == 'OBJECT':
+                        # The layer normalizes the mapped direction before applying strength.
+                        direction = np.array(color[:3]) * 2 - 1
+                        color = (*((direction / np.linalg.norm(direction) + 1) / 2), 1)
                     normal.inputs['Color'].default_value = color
                     normal.inputs['Strength'].default_value = .5 * (1 if weight is None else weight)
                 else:

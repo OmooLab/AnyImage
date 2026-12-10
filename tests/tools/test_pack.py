@@ -57,11 +57,12 @@ def test_rejects_missing_generated_node_asset(tmp_path, monkeypatch):
         pack._build_extension("windows-x64", [])
 
 
-def test_platform_archives_and_permissions(source, tmp_path, monkeypatch):
-    wheel = tmp_path / "blendjob-0.1.32-py3-none-any.whl"
+def test_platform_archives_and_permissions(source, tmp_path):
+    wheel = tmp_path / "blendjob-0.2.0-py3-none-any.whl"
     wheel.write_bytes(b"wheel")
-    monkeypatch.setattr(pack, "download_wheels", lambda platform, dest, edition: [wheel] if edition == "full" else [])
-    paths = pack.build_all()
+    with patch.object(pack, "download_wheels", return_value=[wheel]) as download:
+        paths = pack.build_all()
+    assert [call.args[0] for call in download.call_args_list] == list(pack.PLATFORMS)
     version = tomllib.loads((source / "blender_manifest.toml").read_text())["version"]
     assert {path.name for path in paths} == {
         f"{name}.v{version}.{platform}.zip"
@@ -74,7 +75,7 @@ def test_platform_archives_and_permissions(source, tmp_path, monkeypatch):
             manifest = tomllib.loads(archive.read("blender_manifest.toml").decode())
         assert "__init__.py" in names and "anyimage/__init__.py" not in names
         assert "assets/O_AnyImage.blend" in names and "assets/O_AnyImage.blend1" not in names
-        assert (f"wheels/{wheel.name}" in names) == full
+        assert f"wheels/{wheel.name}" in names
         assert manifest["tagline"] == "It makes images a starting point for creating in Blender"
         assert manifest["platforms"] == [path.stem.split(".")[-1]]
         permissions = manifest["permissions"]
@@ -85,7 +86,7 @@ def test_platform_archives_and_permissions(source, tmp_path, monkeypatch):
 
 def test_manifest_and_archive_exclude_blender_numpy(source, tmp_path):
     wheels = [
-        tmp_path / "blendjob-0.1.32-py3-none-any.whl",
+        tmp_path / "blendjob-0.2.0-py3-none-any.whl",
         tmp_path / "scipy-1.17.1-cp311-cp311-win_amd64.whl",
         tmp_path / "numpy-1.26.4-cp311-cp311-win_amd64.whl",
     ]
@@ -106,11 +107,11 @@ def test_downloads_both_python_versions_for_each_platform(source, tmp_path, plat
         tag = "cp" + target.name.replace(".", "")
         if target.name == "3.13":
             constraints = Path(command[command.index("--constraint") + 1])
-            assert constraints.read_text() == "blendjob==0.1.32"
+            assert constraints.read_text() == "blendjob==0.2.0"
         else:
             assert "--constraint" not in command
         for name in (
-            "blendjob-0.1.32-py3-none-any.whl",
+            "blendjob-0.2.0-py3-none-any.whl",
             f"scipy-1.17.1-{tag}-{tag}-{pip_platform}.whl",
             f"numpy-2.1.0-{tag}-{tag}-{pip_platform}.whl",
         ):
@@ -122,7 +123,8 @@ def test_downloads_both_python_versions_for_each_platform(source, tmp_path, plat
     targets = [("3.11", "numpy>=1.26,<2.0"), ("3.13", "numpy>=2.1,<3.0")]
     for call, (version, numpy_requirement) in zip(run.call_args_list, targets):
         command = call.args[0]
-        assert "blendjob==0.1.32" in command
+        assert "blendjob==0.2.0" in command
+        assert "--find-links" not in command
         assert str(source / "wheels") not in command
         assert f"--python-version={version}" in command and "--implementation=cp" in command
         assert f"--platform={pip_platform}" in command
@@ -139,7 +141,7 @@ def test_downloads_both_python_versions_for_each_platform(source, tmp_path, plat
 
 def test_rejects_unknown_platform():
     with pytest.raises(ValueError, match="Unsupported platform"):
-        pack.build_extension("windows-arm64")
+        pack.build_all(platforms=("windows-arm64",))
 
 
 def test_local_wheels_remove_stale_versions(source, tmp_path):
@@ -172,7 +174,7 @@ def test_failed_or_empty_second_download_keeps_local_files(source, error):
     def fake_run(command, check):
         target = Path(command[command.index("--dest") + 1])
         if target.name == "3.11":
-            (target / "blendjob-0.1.32-py3-none-any.whl").write_bytes(b"wheel")
+            (target / "blendjob-0.2.0-py3-none-any.whl").write_bytes(b"wheel")
         elif error == "download failed":
             raise RuntimeError(error)
 
@@ -200,12 +202,10 @@ def test_platform_selection_builds_assets_first(tmp_path, args, platforms):
     with (
         patch.object(pack.subprocess, "run") as assets,
         patch.object(pack, "build_all", return_value=[extension]) as build,
-        patch.object(pack, "build_extension") as build_extension,
     ):
         pack.main(args)
     assets.assert_called_once_with(["uv", "run", "--group", "blender", "build-assets"], cwd=pack.PROJECT_ROOT, check=True)
     build.assert_called_once_with(pack.EDITIONS, platforms)
-    build_extension.assert_not_called()
 
 
 @pytest.mark.parametrize("system,machine,expected", [

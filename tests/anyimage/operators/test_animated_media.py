@@ -8,13 +8,13 @@ import numpy as np
 from PIL import Image
 import pytest
 
-from anyimage.common.animation import animation_source, frame_range, sequence_frame
+from anyimage.common.animation import animation_source, extract_frames, frame_range, sequence_frame
 from anyimage.common.color_image import linear_color_rgba, create_material_color_image
 from anyimage.common.color_space import srgb_to_linear_rgb
 from anyimage.common.image import image_rgba, image_user_settings, set_playback
 from anyimage.common.image_target import ImageEditTarget, object_image_texture
 from anyimage.operators.convert_to_plane import ConvertToPlane
-from anyimage.operators.extract_frames import ExtractFrames, extract_frames
+from anyimage.operators.extract_frames import ExtractFrames
 from anyimage.operators.clipboard_image import operators as clipboard_ops
 from anyimage.operators.upscale import UpscaleImage
 from anyimage.operators.remove_background import RemoveImageBackground
@@ -23,7 +23,7 @@ from blendjob.server import JobCancelled
 from server.jobs import remove_background, upscale
 from server.models import onnx_ben2, onnx_upscale
 from tests.anyimage.server.support import FakeJobContext
-from tests.support.image_texture import finish_steps, image_job_state, texture, texture_context
+from tests.support.image_texture import finish_steps, image_job_state, next_call, resume_job, texture, texture_context
 
 
 @pytest.mark.parametrize("offset,duration,expected", [
@@ -38,13 +38,12 @@ def test_frame_range(offset, duration, expected):
 @pytest.mark.parametrize("operator", [RemoveImageBackground, UpscaleImage])
 def test_unsaved_animation_stops_before_setup_or_submission(source, operator):
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    job = image_job_state(operator, report=Mock(), request=Mock())
+    job = image_job_state(operator, report=Mock(), execute=Mock())
     with patch("anyimage.common.ai.editable_ai_image", return_value=SimpleNamespace(source=source)), \
             patch("anyimage.common.ai.invoke_ai_setup_if_needed") as setup:
         assert job.invoke(bpy.context, None) == {"CANCELLED"}
-        assert job.execute(bpy.context) == {"CANCELLED"}
     setup.assert_not_called()
-    job.request.assert_not_called()
+    job.execute.assert_not_called()
     job.report.assert_called_with({"WARNING"}, "Save the Blender file before processing a video or image sequence")
 
 
@@ -74,13 +73,14 @@ def empty(tmp_path):
 def sequence_job(operator=RemoveImageBackground, context=None):
     job = image_job_state(operator)
     with patch(f"{operator.__module__}.model_job_parameters", return_value={}):
-        job.parameters = finish_steps(job.request(context or bpy.context))
+        job.steps = job.run(context or bpy.context)
+        job.parameters = next_call(job.steps).parameters
     return job
 
 
 def remove(edit, directory):
     context = FakeJobContext(directory, "remove_background")
-    with patch.object(onnx_ben2, "infer_alpha", return_value=np.full(edit._source["size"][::-1], .4, np.float32)):
+    with patch.object(onnx_ben2, "infer_alpha", side_effect=lambda _, image: np.full(image.size[::-1], .4, np.float32)):
         value = remove_background(context, dict(inputs=edit.parameters["inputs"], model="BEN2_BASE", device="cpu"))
     return JobResult(directory.name, directory, value)
 
@@ -92,7 +92,7 @@ def test_cancel_sequence_save(empty, tmp_path, existing):
     original = empty.data
     original.name = "Cancel"
     edit = sequence_job()
-    steps = edit.response(bpy.context, remove(edit, tmp_path / "job"))
+    steps = resume_job(edit.steps, remove(edit, tmp_path / "job"))
     directory = tmp_path / "AnyImage/Cancel_removebg"
     first = directory / "frame.1002.png"
     if existing:
@@ -100,7 +100,8 @@ def test_cancel_sequence_save(empty, tmp_path, existing):
         first.write_bytes(b"old")
     with patch.object(background_op, "push_edit_undo") as undo:
         assert next(steps)[0] == 1 / 3
-        assert any(path != first for path in directory.parent.glob("*/frame.1002.png"))
+        pending = directory.with_name(directory.name + ".001") if existing else directory
+        assert (pending / first.name).is_file()
         if existing:
             assert first.read_bytes() == b"old"
         steps.close()
@@ -113,7 +114,7 @@ def test_cancel_sequence_save(empty, tmp_path, existing):
 
 def test_save_as_during_sequence_edit(empty, tmp_path):
     edit = sequence_job()
-    steps = edit.response(bpy.context, remove(edit, tmp_path / "job"))
+    steps = resume_job(edit.steps, remove(edit, tmp_path / "job"))
     next(steps)
     bpy.ops.wm.save_as_mainfile(filepath=str(tmp_path / "other.blend"))
     with pytest.raises(RuntimeError, match="project path changed"):
@@ -122,48 +123,28 @@ def test_save_as_during_sequence_edit(empty, tmp_path):
     assert empty.data.filepath.endswith("clip1001.png")
 
 
-def test_publish_failure_restores_previous_frames(empty, tmp_path):
-    directory = tmp_path / "AnyImage/clip_removebg"
-    directory.mkdir(parents=True)
-    first = directory / "frame.1002.png"
-    first.write_bytes(b"old")
-    blocked = directory / "frame.1003.png"
-    blocked.mkdir()
-    edit = sequence_job()
-    with pytest.raises(OSError):
-        finish_steps(edit.response(bpy.context, remove(edit, tmp_path / "job")))
-    assert set(directory.iterdir()) == {first, blocked}
-    assert first.read_bytes() == b"old" and blocked.is_dir()
-    assert empty.data.filepath.endswith("clip1001.png")
-
-
-def test_sequence_overwrite(empty, tmp_path):
+def test_sequence_versions_preserve_existing_files(empty, tmp_path):
     empty.data.name = "ImageA"
     directory = tmp_path / "AnyImage/ImageA_removebg"
     directory.mkdir(parents=True)
     first = directory / "frame.1002.png"
     first.write_bytes(b"old")
-    for name in ("frame.0001.png", "frame.1003.exr", "frame.10000.png", "frame.01002.png"):
-        (directory / name).touch()
-    unrelated = {"notes.txt", "other.1001.png", "frame.12.png", "frame.0002.jpg"}
-    for name in unrelated:
-        (directory / name).touch()
-    (directory / "frame.1234.png").mkdir()
+    (directory / "notes.txt").touch()
     edit = sequence_job()
-    finish_steps(edit.response(bpy.context, remove(edit, tmp_path / "job")))
-    assert Path(bpy.path.abspath(empty.data.filepath)).resolve() == first
-    with Image.open(first) as frame:
-        assert frame.size == (16, 8)
-    assert {p.name for p in directory.iterdir()} == unrelated | {
-        "frame.1002.png", "frame.1003.png", "frame.1004.png", "frame.1234.png",
-    }
+    finish_steps(resume_job(edit.steps, remove(edit, tmp_path / "job")))
+    version = directory.with_name("ImageA_removebg.001")
+    assert Path(bpy.path.abspath(empty.data.filepath)).resolve() == version / first.name
+    before = {p: p.read_bytes() for p in version.glob("*.png")}
+    assert len(before) == 3
 
     set_playback(empty, (4, 1002, 1, True))
     edit = sequence_job()
-    finish_steps(edit.response(bpy.context, remove(edit, tmp_path / "repeat")))
-    assert {p.name for p in directory.iterdir()} == unrelated | {"frame.1003.png", "frame.1234.png"}
-    with Image.open(directory / "frame.1003.png") as frame:
-        assert frame.size == (16, 8)
+    finish_steps(resume_job(edit.steps, remove(edit, tmp_path / "repeat")))
+    latest = directory.with_name("ImageA_removebg.002")
+    assert Path(bpy.path.abspath(empty.data.filepath)).resolve() == latest / "frame.1003.png"
+    assert first.read_bytes() == b"old"
+    assert (directory / "notes.txt").exists()
+    assert {p: p.read_bytes() for p in version.glob("*.png")} == before
 
 
 def test_sequence_chain(empty, tmp_path):
@@ -175,10 +156,9 @@ def test_sequence_chain(empty, tmp_path):
     user = empty.evaluated_get(bpy.context.evaluated_depsgraph_get()).image_user
     assert source.filepath_from_user(image_user=user).endswith("1002.png")
     edit = sequence_job()
-    assert edit._temporary is None
     assert [Path(path).name for path in edit.parameters["inputs"]] == ["clip1002.png", "clip1003.png", "clip1004.png"]
     result = remove(edit, tmp_path / "job")
-    finish_steps(edit.response(bpy.context, result))
+    finish_steps(resume_job(edit.steps, result))
     assert empty.data == source and empty.data.source == "SEQUENCE"
     assert image_user_settings(empty) == (4, 1001, 3, True)
     assert empty.use_empty_image_alpha
@@ -194,11 +174,11 @@ def test_sequence_chain(empty, tmp_path):
         value = upscale(context, dict(inputs=edit.parameters["inputs"], model="HAT_GAN_X4_SHARPER",
                                           device="cpu"))
     assert value == {"upscale": "upscale.npy"}
-    finish_steps(edit.response(bpy.context, JobResult("job2", context.directory, value)))
+    finish_steps(resume_job(edit.steps, JobResult("job2", context.directory, value)))
     assert not empty.use_empty_image_alpha
     assert empty.data == source and source.use_fake_user and source.name == original_name
     assert empty.data.filepath.startswith("//AnyImage")
-    assert ConvertToPlane.execute(Mock(), bpy.context) == {"FINISHED"}
+    assert image_job_state(ConvertToPlane, report=Mock()).execute(bpy.context) == {"FINISHED"}
     bpy.ops.wm.save_as_mainfile(filepath=project)
     moved = tmp_path / "moved"
     moved.mkdir()
@@ -221,7 +201,7 @@ def test_sequence_chain(empty, tmp_path):
 
 def test_plane_then_shared_material_edit(empty, tmp_path):
     original = empty.data
-    assert ConvertToPlane.execute(Mock(), bpy.context) == {"FINISHED"}
+    assert image_job_state(ConvertToPlane, report=Mock()).execute(bpy.context) == {"FINISHED"}
     plane = bpy.context.object
     other = plane.copy()
     bpy.context.collection.objects.link(other)
@@ -230,8 +210,7 @@ def test_plane_then_shared_material_edit(empty, tmp_path):
     assert node.image.name.endswith("_color.exr")
     assert image_user_settings(node) == (4, 1001, 3, True)
     edit = sequence_job()
-    finish_steps(edit.response(bpy.context, remove(edit, tmp_path / "job")))
-    edit.cleanup()
+    finish_steps(resume_job(edit.steps, remove(edit, tmp_path / "job")))
     assert plane.active_material != other.active_material
     assert image_user_settings(object_image_texture(plane)) == (4, 1001, 3, True)
     assert image_user_settings(object_image_texture(other)) == (4, 1001, 3, True)
@@ -242,8 +221,7 @@ def test_missing_frame_and_stale_result(empty, tmp_path):
     result = remove(edit, tmp_path / "job")
     empty.image_user.frame_offset += 1
     with pytest.raises(RuntimeError, match="Offset changed from 1001 to 1002"):
-        finish_steps(edit.response(bpy.context, result))
-    edit.cleanup()
+        finish_steps(resume_job(edit.steps, result))
     assert not list(result.directory.glob("*.png"))
     (tmp_path / "clip1003.png").unlink()
     with pytest.raises(FileNotFoundError):
@@ -287,19 +265,17 @@ def test_animated_input_limit(request, fixture, width, monkeypatch):
     monkeypatch.setattr(limit, lambda _: width)
     job = image_job_state(UpscaleImage)
     with pytest.raises(ValueError, match="Maximum AI Input Size"):
-        finish_steps(job.request(context))
+        next_call(job.run(context)).parameters
     if fixture == "movie_texture":
-        assert image_job_state(ExtractFrames, after_extract="NONE").execute(context) == {"FINISHED"}
+        assert image_job_state(ExtractFrames).execute(context) == {"FINISHED"}
     background = image_job_state(RemoveImageBackground)
-    parameters = finish_steps(background.request(context))
+    parameters = next_call(background.run(context)).parameters
     assert "max_input_size" not in parameters
     assert "media" not in parameters and "alpha_mode" not in parameters
-    background.cleanup()
     monkeypatch.setattr(limit, lambda _: width + 1)
-    parameters = finish_steps(job.request(context))
+    parameters = next_call(job.run(context)).parameters
     assert "max_input_size" not in parameters
     assert len(parameters["inputs"]) == 3
-    job.cleanup()
 
 
 @pytest.mark.parametrize("source", ["MOVIE", "SEQUENCE", "FILE"])
@@ -376,20 +352,15 @@ def test_extract_frames_keeps_original_empty_when_selection_changes(movie_textur
     clip.select_set(True)
     set_playback(clip, (7, 5, 3, False))
     context = SimpleNamespace(object=clip, window=None, window_manager=Mock())
-    operator = image_job_state(ExtractFrames, after_extract="NONE", report=Mock())
-    ui = SimpleNamespace(app=SimpleNamespace(background=False), types=bpy.types)
-    with patch("anyimage.common.frame_progress.bpy", ui):
-        assert operator.execute(context) == {"RUNNING_MODAL"}
-    timer = SimpleNamespace(type="TIMER", timer=operator._progress.timer)
-    assert operator.modal(context, timer) == {"RUNNING_MODAL"}
+    operator = image_job_state(ExtractFrames, report=Mock())
+    steps = operator.run(context)
+    assert next(steps)[0] == 1 / 3
     clip.select_set(False)
     other.select_set(True)
     bpy.context.view_layer.objects.active = other
     bpy.context.view_layer.update()
     context.object = bpy.context.object
-    for _ in range(2):
-        assert operator.modal(context, timer) == {"RUNNING_MODAL"}
-    assert operator.modal(context, timer) == {"FINISHED"}, operator.report.call_args
+    assert [progress for progress, _ in steps] == [2 / 3, 1]
     operator.report.assert_not_called()
     assert clip.data.source == "SEQUENCE"
     assert image_user_settings(clip) == (7, 5, 3, True)
@@ -423,46 +394,34 @@ def test_interrupted_extraction(movie_texture, tmp_path, existing):
             assert not list((tmp_path / "AnyImage").iterdir())
         assert obj.data == movie_texture.image and obj.data.source == "MOVIE"
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    assert ExtractFrames.execute(Mock(), bpy.context) == {"CANCELLED"}
+    assert image_job_state(ExtractFrames, report=Mock()).execute(bpy.context) == {"CANCELLED"}
 
 
 @pytest.mark.parametrize("movie_first", [False, True])
 def test_remove_background_on_plane_and_movie(movie_texture, tmp_path, movie_first):
-    from anyimage.runtime import JobOperator, runtime
-
     movie = active_reference("Movie", movie_texture.image)
     set_playback(movie, (7, 5, 3, False))
     source = active_reference("Plane", movie.data)
     set_playback(source, (7, 5, 3, False))
-    assert ConvertToPlane.execute(Mock(), bpy.context) == {"FINISHED"}
+    assert image_job_state(ConvertToPlane, report=Mock()).execute(bpy.context) == {"FINISHED"}
     plane = bpy.context.object
     node = object_image_texture(plane)
     jobs = []
     if not movie_first:
         jobs.append(sequence_job())
     bpy.context.view_layer.objects.active = movie
-    target = ImageEditTarget.bind(bpy.context)
-    frames = extract_frames(target, animation_source(movie.data, movie), "remove_background")
-    next(frames)
+    movie_job = image_job_state(RemoveImageBackground)
+    movie_job.steps = movie_job.run(bpy.context)
+    with patch("anyimage.operators.remove_background.model_job_parameters", return_value={}):
+        next(movie_job.steps)
     if movie_first:
         bpy.context.view_layer.objects.active = plane
         jobs.append(sequence_job())
-
-    def submit(operator, context):
-        jobs.append(sequence_job(context=context))
-        return {"FINISHED"}
-
-    bpy.utils.register_class(RemoveImageBackground)
-    try:
-        with patch.object(runtime, "can_submit", return_value=True), patch.object(JobOperator, "execute", submit):
-            finish_steps(frames)
-    finally:
-        bpy.utils.unregister_class(RemoveImageBackground)
+    movie_job.parameters = next_call(movie_job.steps).parameters
+    jobs.append(movie_job)
     assert bpy.context.object == (plane if movie_first else movie)
-    assert [job._image_target.owner for job in jobs] == [node, movie]
     for index, job in enumerate(reversed(jobs) if movie_first else jobs):
-        finish_steps(job.response(bpy.context, remove(job, tmp_path / f"job{index}")))
-        job.cleanup()
+        finish_steps(resume_job(job.steps, remove(job, tmp_path / f"job{index}")))
     for owner, image, suffix in ((node, node.image, ".exr"), (movie, movie.data, ".png")):
         path = Path(bpy.path.abspath(image.filepath))
         assert path.parent.name.endswith("_removebg") and path.name == "frame.0006" + suffix
@@ -477,7 +436,7 @@ def test_movie_texture(movie_texture, tmp_path):
     original = texture.image
     obj = active_reference("Movie", texture.image)
     set_playback(obj, (7, 5, 3, False))
-    assert ConvertToPlane.execute(Mock(), bpy.context) == {"FINISHED"}
+    assert image_job_state(ConvertToPlane, report=Mock()).execute(bpy.context) == {"FINISHED"}
     node = object_image_texture(bpy.context.object)
     assert node.image.source == "SEQUENCE" and node.image != texture.image
     assert node.image.colorspace_settings.name == "Linear Rec.709"
@@ -487,14 +446,13 @@ def test_movie_texture(movie_texture, tmp_path):
     assert image_user_settings(texture) == (7, 5, 3, False)
     context = texture_context(texture)
     assert ExtractFrames.poll(context)
-    assert image_job_state(ExtractFrames, after_extract="NONE").execute(context) == {"FINISHED"}
+    assert image_job_state(ExtractFrames).execute(context) == {"FINISHED"}
     edit = sequence_job(context=context)
     assert not texture.image.is_dirty
     extracted = Path(edit.parameters["inputs"][0])
     assert extracted.parent == tmp_path / "AnyImage/movie"
     result = remove(edit, tmp_path / "job")
-    finish_steps(edit.response(bpy.context, result))
-    edit.cleanup()
+    finish_steps(resume_job(edit.steps, result))
     assert extracted.is_file()
     assert texture.image == original and original.source == "SEQUENCE"
     assert image_user_settings(texture) == (7, 5, 3, True)
@@ -507,46 +465,27 @@ def test_movie_texture(movie_texture, tmp_path):
 @pytest.mark.parametrize("cancel", [True, False])
 def test_movie_extraction_then_edit(movie_texture, operation, cancel, tmp_path):
     context = texture_context(movie_texture)
-    context.window_manager = Mock()
-    context.window = None
-    job = image_job_state(operation, report=Mock())
-    extract = image_job_state(ExtractFrames, after_extract=operation.job_type, report=Mock())
-    ui = SimpleNamespace(app=SimpleNamespace(background=False), types=bpy.types)
-    with patch("anyimage.common.ai.bpy", data=bpy.data) as api:
-        api.ops.anyimage.extract_frames.return_value = {"RUNNING_MODAL"}
-        assert job.execute(context) == {"FINISHED"}
-        api.ops.anyimage.extract_frames.assert_called_once_with(after_extract=operation.job_type)
-    with patch("anyimage.common.frame_progress.bpy", ui):
-        assert extract.execute(context) == {"RUNNING_MODAL"}
-    timer = SimpleNamespace(type="TIMER")
-    assert extract.modal(context, timer) == {"RUNNING_MODAL"}
+    job = image_job_state(operation)
+    steps = job.run(context)
+    with patch(f"{operation.__module__}.model_job_parameters", return_value={}):
+        assert next(steps)[0] == 1 / 3
     assert len(list((tmp_path / "AnyImage").glob("*/frame.*.png"))) == 1
-    with patch("anyimage.operators.extract_frames.bpy", context=bpy.context) as api:
-        if cancel:
-            assert extract.modal(context, SimpleNamespace(type="ESC")) == {"PASS_THROUGH"}
-            extract.cancel(context)
-            assert not api.ops.anyimage.mock_calls
-            assert not list((tmp_path / "AnyImage").iterdir())
-            assert movie_texture.image.source == "MOVIE"
-        else:
-            other = movie_texture.id_data.nodes.new("ShaderNodeTexImage")
-            movie_texture.id_data.nodes.active = other
-            jobs = []
-            followup = getattr(api.ops.anyimage, operation.bl_idname.split(".")[1])
-            followup.side_effect = lambda: jobs.append(sequence_job(operation))
-            for _ in range(2):
-                assert extract.modal(context, timer) == {"RUNNING_MODAL"}
-            assert extract.modal(context, timer) == {"FINISHED"}
-            followup.assert_called_once_with()
-            assert movie_texture.image.source == "SEQUENCE"
-            assert image_user_settings(movie_texture) == (7, 5, 3, True)
-            edit, = jobs
-            assert edit._image_target.owner == movie_texture and edit._image_target.object_owner is None
-            assert movie_texture.id_data.nodes.active == other
-            assert [Path(path).name for path in edit.parameters["inputs"]] == [f"frame.{i:04}.png" for i in (6, 7, 8)]
-            edit.cleanup()
-            assert len(list((tmp_path / "AnyImage").glob("*/frame.*.png"))) == 3
-    assert extract._progress is None
+    if cancel:
+        steps.close()
+        assert not list((tmp_path / "AnyImage").iterdir())
+        assert movie_texture.image.source == "MOVIE"
+    else:
+        other = movie_texture.id_data.nodes.new("ShaderNodeTexImage")
+        movie_texture.id_data.nodes.active = other
+        call = next_call(steps)
+        assert call.name == ("remove_background" if operation is RemoveImageBackground else "upscale_image")
+        assert movie_texture.image.source == "SEQUENCE"
+        assert image_user_settings(movie_texture) == (7, 5, 3, True)
+        assert other.image is None
+        assert movie_texture.id_data.nodes.active == other
+        assert [Path(path).name for path in call.parameters["inputs"]] == [f"frame.{i:04}.png" for i in (6, 7, 8)]
+        steps.close()
+        assert len(list((tmp_path / "AnyImage").glob("*/frame.*.png"))) == 3
 
 
 def test_sequence_undo_redo_and_parallel_result(empty, tmp_path):
@@ -555,10 +494,9 @@ def test_sequence_undo_redo_and_parallel_result(empty, tmp_path):
     stale = sequence_job()
     result = remove(edit, tmp_path / "job")
     other = remove(stale, tmp_path / "other")
-    finish_steps(edit.response(bpy.context, result))
+    finish_steps(resume_job(edit.steps, result))
     with pytest.raises(RuntimeError, match="changed"):
-        finish_steps(stale.response(bpy.context, other))
-    stale.cleanup()
+        finish_steps(resume_job(stale.steps, other))
     assert bpy.ops.ed.undo() == {"FINISHED"}
     assert image_user_settings(bpy.data.objects["Clip"]) == (4, 1001, 3, True)
     assert bpy.ops.ed.redo() == {"FINISHED"}
@@ -615,8 +553,7 @@ def test_failed_write_releases_partial_frames(empty, tmp_path, existing):
         original(frame, path, **kwargs)
 
     with patch.object(Image.Image, "save", save), pytest.raises(OSError):
-        finish_steps(edit.response(bpy.context, result))
-    edit.cleanup()
+        finish_steps(resume_job(edit.steps, result))
     if existing:
         assert list(first.parent.iterdir()) == [first] and first.read_bytes() == b"old"
     else:
@@ -628,7 +565,7 @@ def test_sequence_starts_at_scene_frame_76(empty, tmp_path):
     bpy.context.scene.frame_set(76)
     set_playback(empty, (76, 1001, 2, False))
     edit = sequence_job()
-    finish_steps(edit.response(bpy.context, remove(edit, tmp_path / "job")))
+    finish_steps(resume_job(edit.steps, remove(edit, tmp_path / "job")))
     assert image_user_settings(empty) == (76, 1001, 2, True)
     for frame, number in [(None, 1002), (75, 1003), (74, 1002), (76, 1002), (77, 1003), (78, 1002)]:
         if frame is not None:
@@ -648,7 +585,7 @@ def test_sequence_shared_during_job_keeps_original(empty, tmp_path):
     result = remove(edit, tmp_path / "job")
     other = empty.copy()
     bpy.context.collection.objects.link(other)
-    finish_steps(edit.response(bpy.context, result))
+    finish_steps(resume_job(edit.steps, result))
     assert empty.data != original
     assert empty.data.use_view_as_render
     assert other.data == original and original.filepath == path
@@ -665,8 +602,7 @@ def test_sequence_in_place_rollback(empty, tmp_path):
     result = remove(edit, tmp_path / "job")
     with patch("anyimage.common.image.refresh_image_content", side_effect=RuntimeError("failed")):
         with pytest.raises(RuntimeError, match="failed"):
-            finish_steps(edit.response(bpy.context, result))
-    edit.cleanup()
+            finish_steps(resume_job(edit.steps, result))
     assert empty.data == original and original.filepath == path
     assert list(first.parent.iterdir()) == [first] and first.read_bytes() == b"old"
     assert image_user_settings(empty) == (4, 1001, 3, True)
@@ -685,7 +621,7 @@ def test_plane_colors_match_still(empty, tmp_path, view):
     color = create_material_color_image(still, linear=True)
     assert color.packed_file and color.colorspace_settings.name == "Linear Rec.709"
     expected = image_rgba(color)
-    assert ConvertToPlane.execute(Mock(), bpy.context) == {"FINISHED"}
+    assert image_job_state(ConvertToPlane, report=Mock()).execute(bpy.context) == {"FINISHED"}
     node = object_image_texture(bpy.context.object)
     assert image_user_settings(node) == (4, 1001, 3, True)
     assert not node.image.packed_file and node.image.colorspace_settings.name == "Linear Rec.709"
@@ -704,11 +640,8 @@ def test_convert_to_plane_keeps_new_selection(request, media):
     context = SimpleNamespace(object=item, window=None, window_manager=Mock(), scene=bpy.context.scene,
                               collection=bpy.context.collection, view_layer=bpy.context.view_layer)
     operator = image_job_state(ConvertToPlane, report=Mock())
-    ui = SimpleNamespace(app=SimpleNamespace(background=False), types=bpy.types)
-    with patch("anyimage.common.frame_progress.bpy", ui):
-        assert operator.execute(context) == {"RUNNING_MODAL"}
-    timer = SimpleNamespace(type="TIMER", timer=operator._progress.timer)
-    assert operator.modal(context, timer) == {"RUNNING_MODAL"}
+    steps = operator.run(context)
+    assert next(steps)[0] == 1 / 3
     item.select_set(False)
     image = bpy.data.images.new("Still", 4, 4)
     other = active_reference("Other", image)
@@ -717,9 +650,7 @@ def test_convert_to_plane_keeps_new_selection(request, media):
     assert other.select_get()
     context.object = other
     context.selected_objects = [other]
-    for _ in range(2):
-        assert operator.modal(context, timer) == {"RUNNING_MODAL"}
-    assert operator.modal(context, timer) == {"FINISHED"}, operator.report.call_args
+    assert [progress for progress, _ in steps] == [2 / 3, 1]
     plane = bpy.data.objects[name]
     assert object_image_texture(plane).image.source == "SEQUENCE"
     assert bpy.context.object == other and other.data == image
@@ -735,35 +666,21 @@ def test_plane_progress(empty, tmp_path, outcome):
     context = SimpleNamespace(object=empty, window=None, window_manager=Mock(), scene=bpy.context.scene,
                               collection=bpy.context.collection, selected_objects=[], view_layer=bpy.context.view_layer)
     operator = image_job_state(ConvertToPlane, report=Mock())
-    ui = SimpleNamespace(app=SimpleNamespace(background=False), types=bpy.types)
     source = empty.data
     before = set(bpy.data.images)
-    with patch("anyimage.common.frame_progress.bpy", ui):
-        assert operator.execute(context) == {"RUNNING_MODAL"}
-    progress = operator._progress
-    timer = SimpleNamespace(type="TIMER", timer=progress.timer)
-    assert operator.modal(context, SimpleNamespace(type="TIMER", timer=object())) == {"PASS_THROUGH"}
-    assert not (tmp_path / "AnyImage").exists()
-    assert operator.modal(context, timer) == {"RUNNING_MODAL"}
+    steps = operator.run(context)
+    assert next(steps) == (1 / 3, "Converting to Plane 1/3")
     directory, = (tmp_path / "AnyImage").iterdir()
     assert len(list(directory.glob("*.exr"))) == 1 and empty.data == source
-    header = Mock()
-    with patch.object(progress, "active", [SimpleNamespace(window=context.window), progress]):
-        progress.draw(header, context)
-        header.layout.row.assert_not_called()
-    progress.draw(header, context)
-    row = header.layout.row.return_value
-    assert row.ui_units_x == 15
-    row.progress.assert_called_once_with(factor=1 / 3, type="BAR", text="Converting to Plane 1/3")
     if outcome == "cancel":
-        assert operator.modal(context, SimpleNamespace(type="ESC")) == {"PASS_THROUGH"}
-        operator.cancel(context)
+        steps.close()
     elif outcome == "error":
         (tmp_path / "clip1003.png").unlink()
-        assert operator.modal(context, timer) == {"CANCELLED"}
+        with pytest.raises(ValueError, match="Cannot read frame"):
+            next(steps)
     else:
         for count in (2, 3):
-            assert operator.modal(context, timer) == {"RUNNING_MODAL"}
+            assert next(steps)[0] == count / 3
             assert len(list(directory.glob("*.exr"))) == count and empty.data == source
         if outcome != "finish":
             if outcome == "changed":
@@ -778,22 +695,20 @@ def test_plane_progress(empty, tmp_path, outcome):
                 before.add(source)
             else:
                 source.colorspace_settings.name = "Non-Color"
-            assert operator.modal(context, timer) == {"CANCELLED"}
+            with pytest.raises((ValueError, RuntimeError), match="changed"):
+                next(steps)
         else:
             with patch.object(plane, "apply_material_preview"):
-                assert operator.modal(context, timer) == {"FINISHED"}
+                assert list(steps) == []
             assert object_image_texture(bpy.context.object).image.source == "SEQUENCE"
     if outcome != "finish":
         assert not directory.exists() and empty.data == source
         assert set(bpy.data.images) == before
-    context.window_manager.event_timer_remove.assert_called_once_with(timer.timer)
-    assert progress.draw is None and operator._progress is None
 
 
-@pytest.mark.parametrize("operator", [RemoveImageBackground, UpscaleImage])
-def test_linear_sequence_matches_still_ai(empty, tmp_path, operator, monkeypatch):
+@pytest.fixture
+def linear_sequence(empty, tmp_path):
     from anyimage.common.hdr_image import save_hdr_image
-    from anyimage.operators import remove_background as background_op, upscale as upscale_op
 
     for index, peak in enumerate((2.0, 7.0)):
         pixels = np.full((8, 16, 4), (peak, .25, -.02, .5), np.float32)
@@ -803,6 +718,26 @@ def test_linear_sequence_matches_still_ai(empty, tmp_path, operator, monkeypatch
     empty.data = bpy.data.images.load(first, check_existing=False)
     empty.data.source = "SEQUENCE"
     set_playback(empty, (76, 0, 2, True))
+    return empty
+
+
+@pytest.mark.parametrize("operator", [RemoveImageBackground, UpscaleImage])
+def test_cancel_pending_linear_edit_releases_inputs(linear_sequence, operator):
+    original = linear_sequence.data
+    edit = sequence_job(operator)
+    paths = [Path(path) for path in edit.parameters["inputs"]]
+    assert len(paths) == 2 and all(path.is_file() for path in paths)
+    edit.steps.close()
+    assert not paths[0].parent.exists()
+    assert linear_sequence.data == original
+    assert image_user_settings(linear_sequence) == (76, 0, 2, True)
+
+
+@pytest.mark.parametrize("operator", [RemoveImageBackground, UpscaleImage])
+def test_linear_sequence_matches_still_ai(linear_sequence, tmp_path, operator, monkeypatch):
+    from anyimage.operators import remove_background as background_op, upscale as upscale_op
+
+    empty = linear_sequence
     background = operator == RemoveImageBackground
     module = background_op if background else upscale_op
     server = remove_background if background else upscale
@@ -811,16 +746,18 @@ def test_linear_sequence_matches_still_ai(empty, tmp_path, operator, monkeypatch
     monkeypatch.setattr(onnx_ben2, "infer_alpha", lambda *_: np.full((8, 16), .4, np.float32))
     monkeypatch.setattr(onnx_upscale, "infer", lambda _, rgb, **kw: rgb)
     job = image_job_state(operator)
-    steps = job.request(bpy.context)
+    steps = job.steps = job.run(bpy.context)
     assert next(steps)[0] == 0.5
     other_image = bpy.data.images.new("Other", 4, 4)
     other = active_reference("Other", other_image)
-    parameters = finish_steps(steps)
+    call = next_call(steps)
+    parameters = call.parameters
     try:
-        context = FakeJobContext(tmp_path / "animated", operator.job_type)
+        context = FakeJobContext(tmp_path / "animated", call.name)
+        snapshots = [np.load(path) for path in parameters["inputs"]]
         value = server(context, parameters)
         result = JobResult("animated", context.directory, value)
-        steps = job.response(bpy.context, result)
+        steps = resume_job(job.steps, result)
         assert next(steps)[0] == 0.5
         assert finish_steps(steps)
         assert bpy.context.object == other and other.data == other_image
@@ -832,21 +769,22 @@ def test_linear_sequence_matches_still_ai(empty, tmp_path, operator, monkeypatch
             still = active_reference("Still", bpy.data.images.load(str(path), check_existing=False))
             single = image_job_state(operator)
             try:
-                request = finish_steps(single.request(bpy.context))
-                np.testing.assert_array_equal(np.load(request["inputs"][0]), np.load(parameters["inputs"][index]))
-                context = FakeJobContext(tmp_path / f"single{index}", operator.job_type)
+                single_steps = single.run(bpy.context)
+                request = next_call(single_steps).parameters
+                np.testing.assert_array_equal(np.load(request["inputs"][0]), snapshots[index])
+                context = FakeJobContext(tmp_path / f"single{index}", call.name)
                 value = server(context, request)
-                list(single.response(bpy.context, JobResult("still", context.directory, value)))
+                list(resume_job(single_steps, JobResult("still", context.directory, value)))
                 with sequence_frame(output, index) as frame:
                     np.testing.assert_allclose(image_rgba(frame), image_rgba(still.data), atol=1e-5)
                     assert image_rgba(frame)[-1, -1, 0] > .7
             finally:
-                single.cleanup()
+                single_steps.close()
             assert not Path(request["inputs"][0]).parent.exists()
             still.data.reload()
             assert still.data.packed_file
     finally:
-        job.cleanup()
+        job.steps.close()
     assert not Path(parameters["inputs"][0]).parent.exists()
 
 
@@ -854,8 +792,8 @@ def test_plane_sequence_failure_cleans_up(empty, tmp_path):
     original = empty.data
     (tmp_path / "clip1003.png").unlink()
     before = set(bpy.data.images)
-    operator = Mock()
-    assert ConvertToPlane.execute(operator, bpy.context) == {"CANCELLED"}
+    operator = image_job_state(ConvertToPlane, report=Mock())
+    assert operator.execute(bpy.context) == {"CANCELLED"}
     assert empty.data == original and set(bpy.data.images) == before
     assert not list((tmp_path / "AnyImage").iterdir())
 
@@ -868,9 +806,11 @@ def test_unsaved_plane_keeps_source(tmp_path):
         source = bpy.data.images.load(str(path))
         source.source = "SEQUENCE"
         owner = active_reference("Clip", source)
-        operator = Mock()
-        assert ConvertToPlane.execute(operator, bpy.context) == {"CANCELLED"}
+        operator = image_job_state(ConvertToPlane, report=Mock())
+        assert operator.invoke(bpy.context, None) == {"CANCELLED"}
         operator.report.assert_called_once_with({"WARNING"}, "Save the Blender file before processing a video or image sequence")
+        assert operator.execute(bpy.context) == {"CANCELLED"}
+        operator.report.assert_called_with({"ERROR"}, "Save the Blender file before processing a video or image sequence")
         assert owner.data == source
     finally:
         bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -883,10 +823,9 @@ def test_invalid_second_mask_keeps_source(empty, tmp_path):
     masks[1, 0, 0] = np.nan
     np.save(result.file("alpha"), masks)
     with pytest.raises(RuntimeError, match="Invalid background alpha"):
-        finish_steps(job.response(bpy.context, result))
+        finish_steps(resume_job(job.steps, result))
     assert not (tmp_path / "AnyImage/clip_removebg").exists()
     assert empty.data.filepath.endswith("clip1001.png")
-    job.cleanup()
 
 
 @pytest.mark.parametrize("shape", [(2, 16, 32, 4), (3, 16, 31, 4), (3, 16, 32, 3)])
@@ -894,8 +833,7 @@ def test_invalid_upscale_sequence(empty, tmp_path, shape):
     edit = sequence_job(UpscaleImage)
     np.save(tmp_path / "upscale.npy", np.zeros(shape, np.uint8))
     with pytest.raises((RuntimeError, ValueError), match="sequence result|upscale result"):
-        finish_steps(edit.response(bpy.context, JobResult("bad", tmp_path, {"upscale": "upscale.npy"})))
-    edit.cleanup()
+        finish_steps(resume_job(edit.steps, JobResult("bad", tmp_path, {"upscale": "upscale.npy"})))
     assert empty.data.filepath.endswith("clip1001.png")
     assert not (tmp_path / "AnyImage/clip_upscale").exists()
 
@@ -970,16 +908,17 @@ def test_depth_request_freezes_current_frame(empty):
     from anyimage.operators import depth_plane
 
     bpy.context.scene.frame_set(5)
-    op = image_job_state(depth_plane.ConvertToDepthPlane, _source_object=empty, _source_image=empty.data)
+    op = image_job_state(depth_plane.ConvertToDepthPlane)
     with patch.object(depth_plane, "geometry_job_parameters", return_value={}):
-        request = op.request(bpy.context)
+        steps = op.run(bpy.context)
+        request = next_call(steps).parameters
     try:
         bpy.context.scene.frame_set(6)
         assert request["output_size"] == (16, 8)
         assert np.load(request["input"])[0, 0, 0] == 103
         assert empty.data.source == "SEQUENCE"
     finally:
-        op.cleanup()
+        steps.close()
 
 
 def test_unsaved_sequence_match_color_and_world(tmp_path):

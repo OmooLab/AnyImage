@@ -61,8 +61,16 @@ class ServerPanelTest(BlenderTestCase):
         self.assertEqual(panel_type.bl_options, {"DEFAULT_CLOSED"})
         self.assertGreater(panel_type.bl_order, self.anyimage.ServerPanel.bl_order)
         events = self._draw_server_panel("IDLE", panel_type=panel_type)
-        self.assertEqual(events.operators, [("anyimage.clear_job_files", True)])
+        cleanup = self.anyimage.CleanUnusedSequences.bl_idname
+        self.assertEqual(events.operators, [("anyimage.clear_job_files", True), (cleanup, True)])
         self.assertEqual(events.parents["anyimage.clear_job_files"].operator_context, "INVOKE_DEFAULT")
+        self.assertEqual(events.parents[cleanup].operator_context, "INVOKE_DEFAULT")
+
+        lite = self.lite_addon.DangerZonePanelLite
+        self.assertIn(lite, self.lite_addon.CLASSES)
+        events = self._draw_server_panel("UNAVAILABLE", panel_type=lite)
+        self.assertEqual(events.operators, [(cleanup, True)])
+        self.assertEqual(events.parents[cleanup].operator_context, "INVOKE_DEFAULT")
 
     def _draw_server_panel(self, state, cached_names=(), panel_type=None):
         events = SimpleNamespace(labels=[], operators=[], options={}, sequence=[], parents={})

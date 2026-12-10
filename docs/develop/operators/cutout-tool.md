@@ -1,6 +1,8 @@
 # 立体裁切
 
-**立体裁切**在静态 Image Empty 上圈定 Selection，按轮廓创建**面片**、**体块**、**对称凹凸**或**凹凸体块**。本地创建入口位于 `operators/cutout_tool/operators.py`，AI 任务入口位于 `ai_operators.py`。WorkspaceTool 声明位于 `tools.py` 和 `ai_ui.py`，两个入口分别绘制 Shape 菜单，预设标签与节点组对应关系统一位于 `shape.py`。
+**立体裁切**在 Image Empty 的当前帧上圈定 Selection，按轮廓创建**面片**、**体块**、**对称凹凸**或**凹凸体块**。本地创建入口位于 `operators/cutout_tool/operators.py`，AI 任务入口位于 `ai_operators.py`。WorkspaceTool 声明位于 `tools.py` 和 `ai_ui.py`，两个入口分别绘制 Shape 菜单，预设标签与节点组对应关系统一位于 `shape.py`。
+
+`CutoutSelectionToShape.invoke()` 检查选区和 AI 环境，将已读取的像素与选区交给 `run()`。`CutoutSource.capture()` 保存裁剪区域、变换和目标集合。`yield from self.call("generate_cutout_artifacts", parameters)` 返回后，任务检查目标集合并用快照创建形状。
 
 ```mermaid
 flowchart TD

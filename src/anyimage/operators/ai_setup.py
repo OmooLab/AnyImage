@@ -55,7 +55,7 @@ class SetupAIServer(bpy.types.Operator):
 
     def execute(self, context):
         try:
-            runtime.setup(**self.request(context))
+            runtime.setup(**self.setup_parameters())
         except (OSError, RuntimeError, ValueError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
@@ -75,7 +75,7 @@ class SetupAIServer(bpy.types.Operator):
 
     @classmethod
     def poll(cls, _context):
-        return (runtime.state() == "UNAVAILABLE")
+        return runtime.state() == "UNAVAILABLE"
 
     def invoke(self, context, _event):
         self._location_preview = None
@@ -99,7 +99,7 @@ class SetupAIServer(bpy.types.Operator):
         self._inspect_location()
         return True
 
-    def request(self, _context):
+    def setup_parameters(self):
         _, target, _, error = self._inspect_location()
         if error:
             raise ValueError(error)
@@ -177,28 +177,26 @@ class OpenAIEnvironmentSettings(bpy.types.Operator):
 class DownloadModel(JobOperator, bpy.types.Operator):
     bl_idname = "anyimage.download_model"
     bl_label = "Download Model"
-    job_type = "download_model"
     starting_message = "Starting model download"
 
     model: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})
 
-    def request(self, _context):
+    def run(self, _context):
         require_environment()
         if not bpy.app.online_access:
             raise RuntimeError("Online Access is disabled in Blender Preferences")
         get_downloadable_model(self.model)
-        return {"model": self.model}
+        yield from self.call("download_model", {"model": self.model})
 
 
 class DownloadRequiredModels(JobOperator, bpy.types.Operator):
     bl_idname = "anyimage.download_required_models"
     bl_label = "Download Required Models"
-    job_type = "download_required_models"
     starting_message = "Starting required model downloads"
 
-    def request(self, _context):
+    def run(self, _context):
         require_environment()
-        return {"models": list(DEFAULT_MODEL_KEYS), "online": bpy.app.online_access}
+        yield from self.call("download_required_models", {"online": bpy.app.online_access})
 
 
 class UnloadModels(bpy.types.Operator):
@@ -208,7 +206,7 @@ class UnloadModels(bpy.types.Operator):
 
     @classmethod
     def poll(cls, _context):
-        return (runtime.state() == "IDLE")
+        return runtime.state() == "IDLE"
 
     def execute(self, _context):
         runtime.clear_resource("model_manager")

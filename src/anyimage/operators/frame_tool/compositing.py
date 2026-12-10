@@ -82,6 +82,13 @@ def _frame_boundary_pixels(sources, boundary_lines, points, pixel_step):
 
 def composite_frame_pixels(sources, frame_quad, output_size):
     """Composite linear Image Empty samples into top-down linear RGBA."""
+    for output in composite_frame_blocks(sources, frame_quad, output_size):
+        pass
+    return output
+
+
+def composite_frame_blocks(sources, frame_quad, output_size):
+    """Yield the same output buffer after each completed strip of rows."""
     output_width, output_height = (int(value) for value in output_size)
     if min(output_width, output_height) <= 0:
         raise ValueError("The Frame output dimensions must be positive")
@@ -114,6 +121,6 @@ def composite_frame_pixels(sources, frame_quad, output_size):
             accumulated[..., :3] /= np.maximum(counts, 1)[..., None]
             composite[boundary] = accumulated
         output[rows] = composite
-
-    output[..., 3][output[..., 3] <= 1e-8] = 0.0
-    return output
+        alpha = output[rows, :, 3]
+        alpha[alpha <= 1e-8] = 0.0
+        yield output

@@ -1,8 +1,23 @@
 import bpy
+from .operators.clean_sequences import CleanUnusedSequences
 from .operators.seamless import seamless_groups
 
 from .common.color_reference import get_color_reference
 from .common.image import is_static_image
+
+
+class DangerZonePanelLite(bpy.types.Panel):
+    bl_label = "Danger Zone"
+    bl_idname = "ANYIMAGE_PT_danger_zone"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Any Image"
+    bl_order = 100
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, _context):
+        self.layout.operator_context = "INVOKE_DEFAULT"
+        self.layout.operator(CleanUnusedSequences.bl_idname, icon="TRASH")
 
 
 class ColorMatchPanel(bpy.types.Panel):

@@ -1,6 +1,7 @@
 """Register and unregister the full edition."""
 
 import bpy
+from .runtime import JobOperator, runtime
 
 from . import keymaps
 from .ai_preferences import Preferences, migrate_root_preference
@@ -11,10 +12,12 @@ from .operators.bake_mesh import BakeMesh
 from .operators.color_match import MatchColorReference, SetColorReference
 from .operators.convert_to_plane import ConvertToPlane
 from .operators.extract_frames import ExtractFrames
+from .operators.clean_sequences import CleanUnusedSequences
+from .common.animation import start_sequence_session
 from .operators.convert_to_world import ConvertToWorld
 from .operators.cutout_tool import CreateCutoutShape
 from .operators.cutout_tool.ai_operators import CutoutSelectionToShape, SelectCutoutSelection
-from .operators.frame_tool import FrameImages
+from .operators.frame_tool import CompositeFrame, FrameImages
 from .operators.mask_tool import EditImageAlpha
 from .operators.rectify_tool import RectifyImagePerspective
 from .operators.depth_plane import ConvertToDepthPlane, ConvertToReliefPlane
@@ -36,7 +39,6 @@ from .panels import ColorMatchPanel, SeamlessGroupsPanel, redraw_seamless_groups
 from .common.image import is_image_empty
 from .common.image_target import is_image_object, active_texture_node, object_image_texture
 from .tools import FrameTool, MaskTool, RectifyTool
-from .runtime import runtime
 from .translations import (
     build_translations,
     COMMON,
@@ -93,9 +95,11 @@ CLASSES = (
     MatchColorReference,
     ConvertToPlane,
     ExtractFrames,
+    CleanUnusedSequences,
     ConvertToWorld,
     CreateCutoutShape,
     SelectCutoutSelection,
+    CompositeFrame,
     FrameImages,
     EditImageAlpha,
     RectifyImagePerspective,
@@ -180,6 +184,7 @@ def register():
     keymaps.register()
     register_color_references()
     subscribe_seamless_names()
+    bpy.app.handlers.load_post.append(start_sequence_session)
     bpy.app.handlers.load_post.append(subscribe_seamless_names)
     bpy.app.handlers.depsgraph_update_post.append(redraw_seamless_groups)
     runtime.register()
@@ -189,6 +194,7 @@ def unregister():
     runtime.unregister()
     bpy.app.handlers.depsgraph_update_post.remove(redraw_seamless_groups)
     bpy.app.handlers.load_post.remove(subscribe_seamless_names)
+    bpy.app.handlers.load_post.remove(start_sequence_session)
     bpy.msgbus.clear_by_owner(redraw_seamless_groups)
     unregister_color_references()
     keymaps.unregister()

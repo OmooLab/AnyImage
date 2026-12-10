@@ -40,23 +40,13 @@ def require_node_asset():
         )
 
 
-def project_dependencies(edition="full"):
-    """Return Extension wheel requirements declared by the project."""
-    config = project_config()
-    dependencies = config["project"].get("dependencies", [])
-    if edition != "lite":
-        return dependencies
-    excluded = config.get("tool", {}).get("anyimage", {}).get("full-only-dependencies", [])
-    return [item for item in dependencies if dependency_name(item) not in excluded]
-
-
 def dependency_name(requirement):
     return re.split(r"[\s\[<>=!~;@]", requirement, maxsplit=1)[0].lower().replace("_", "-")
 
 
-def download_wheels(platform, destination, edition="full"):
+def download_wheels(platform, destination):
     """Download default dependencies as wheels for one target platform."""
-    dependencies = project_dependencies(edition)
+    dependencies = project_config()["project"]["dependencies"]
     if not dependencies:
         return []
     # Blender supplies NumPy; resolve against each runtime's compatible range.
@@ -184,16 +174,15 @@ def _build_extension(platform, wheels, edition="full"):
     return output_path
 
 
-def build_extension(platform, edition="full"):
-    if platform not in PLATFORMS:
-        raise ValueError(f"Unsupported platform: {platform}")
-    with tempfile.TemporaryDirectory() as directory:
-        wheels = download_wheels(platform, Path(directory), edition)
-        return _build_extension(platform, wheels, edition)
-
-
 def build_all(editions=EDITIONS, platforms=PLATFORMS):
-    return [build_extension(platform, edition) for platform in platforms for edition in editions]
+    archives = []
+    for platform in platforms:
+        if platform not in PLATFORMS:
+            raise ValueError(f"Unsupported platform: {platform}")
+        with tempfile.TemporaryDirectory() as directory:
+            wheels = download_wheels(platform, Path(directory))
+            archives.extend(_build_extension(platform, wheels, edition) for edition in editions)
+    return archives
 
 
 def main(argv=None):

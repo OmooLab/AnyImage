@@ -196,7 +196,7 @@ def aspect_ratio_label(aspect_ratio, preset_label=None):
 
 def read_rectify_source(operator):
     """Read and check the source of an interactive perspective preview."""
-    source = conversion_source(operator)
+    source = conversion_source(operator._source_object, operator._source_image)
     with current_frame(source) as frame:
         pixels = image_rgba(frame)
     if image_content_signature(source.data, pixels) != operator._source_signature:

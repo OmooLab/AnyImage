@@ -21,8 +21,9 @@ class Session:
 def test_idle_server_unloads_models_and_allows_reload(tmp_path):
     from blendjob import JobServer
 
-    server = JobServer("Unload models")
-    manager = server.add_resource("model_manager", ModelManager(tmp_path))
+    server = JobServer("Unload models", root=tmp_path)
+    manager = ModelManager(tmp_path)
+    server.resource("model_manager")(lambda _: manager)
     manager.validation_errors["other"] = "Invalid file"
     try:
         with patch.object(model_adapter("BEN2_BASE"), "create_session", side_effect=lambda *_: Session()):

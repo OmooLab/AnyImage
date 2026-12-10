@@ -23,9 +23,9 @@ flowchart TD
 
 ## 下载模型
 
-`DownloadModel` 校验环境与 Blender Online Access，提交单个模型的 `download_model` Job；`DownloadRequiredModels` 校验环境，将默认模型集合及联网策略交给 `download_required_models` Job。Server 校验文件并下载缺失或损坏的模型。
+`DownloadModel` 校验环境与 Blender Online Access，调用 `download_model` 下载单个模型。`DownloadRequiredModels` 校验环境，将联网策略交给 `download_required_models`。Server 从 `DEFAULT_MODEL_KEYS` 读取全部三个默认模型，校验文件并下载缺失或损坏的模型。
 
-Job 在 `server/__init__.py` 注册；`server/model_catalog.py` 保存模型名称、文件和来源，`server/model_download.py` 下载并校验文件，`server/model_manager.py` 管理模型目录与已加载 Session。下载进度和错误通过同一套 BlendJob Runtime 返回 Blender。
+下载函数在 `server/__init__.py` 通过 `@server.function` 注册。`server/model_catalog.py` 保存模型名称、文件和来源，`server/model_download.py` 下载并校验文件，`server/model_manager.py` 管理模型目录与已加载 Session。下载进度和错误通过同一套 BlendJob Runtime 返回 Blender。
 
 ## 设置与模型缓存
 

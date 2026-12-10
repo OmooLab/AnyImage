@@ -3,6 +3,14 @@
 
 # 公共界面与图像目标
 COMMON = {
+    'Danger Zone': '危险操作',
+    'Clean Unused Sequences': '清理未使用的序列',
+    'Delete unused Any Image sequences from previous sessions': '删除以往会话生成且当前工程未使用的 Any Image 序列',
+    'No unused sequences from previous sessions': '没有可清理的往期序列，本次会话的序列会保留到重新打开工程后',
+    'Unused sequences: {count} ({size:.2f} MB)': '未使用的序列：{count} 组（{size:.2f} MB）',
+    'Other projects and backups may still use these files.': '其他工程或备份可能仍在使用这些文件。',
+    'Deletion cannot be undone.': '删除后无法撤销。',
+    'Sequence usage changed. Please review again.': '序列使用情况已改变，请重新检查。',
     'The selected image and its owner must be editable': '所选图像及其所属数据必须可编辑',
     'The selection contains no visible image pixels': '选区不包含可见的图像像素',
     'The edit contains no visible image pixels': '编辑结果不包含可见的图像像素',

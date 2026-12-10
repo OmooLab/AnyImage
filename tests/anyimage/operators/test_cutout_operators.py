@@ -118,16 +118,17 @@ class CutoutOperatorsTest(BlenderTestCase):
             patch.object(self.cutout_main, "invoke_ai_setup_if_needed", return_value=None),
             patch.object(self.cutout_main, "prepare_ai_input", return_value=Path(__file__)) as prepare_input,
             patch.object(self.cutout_main, "geometry_job_parameters", return_value={}),
-            patch.object(self.cutout_main.JobOperator, "execute",
-                         self.cutout_main.CutoutSelectionToShape.request),
+            patch.object(operator, "call", return_value=iter(())) as predict,
+            patch.object(operator, "create_shape", return_value=None) as create_shape,
         ):
-            parameters = operator.execute(context)
-            self.addCleanup(operator.cleanup)
+            self.assertEqual(operator.invoke(context, None), {"FINISHED"})
+            parameters = predict.call_args.args[1]
+            selection = create_shape.call_args.args[2]
 
         self.assertEqual(parameters["input"], str(Path(__file__)))
         self.assertTrue(parameters["generate_depth"])
-        np.testing.assert_array_equal(operator._selection.values, np.full((2, 6), 0.375))
-        self.assertEqual(operator._selection.bounds, selection_mask.bounds)
+        np.testing.assert_array_equal(selection.values, np.full((2, 6), 0.375))
+        self.assertEqual(selection.bounds, selection_mask.bounds)
         read_rgba.assert_called_once_with(source.data)
         rasterize.assert_called_once()
         self.assertIs(prepare_input.call_args.args[0], source.data)
@@ -160,7 +161,8 @@ class CutoutOperatorsTest(BlenderTestCase):
                     patch.object(self.cutout_object, "create_crop_color_image") as local_color,
                     patch.object(self.cutout_main, "prepare_ai_input") as ai_color,
                 ):
-                    self.assertEqual(operator.execute(context), {"CANCELLED"})
+                    result = operator.invoke(context, None) if shape == "DEPTH_SOLID" else operator.execute(context)
+                    self.assertEqual(result, {"CANCELLED"})
                 operator.report.assert_called_once_with({"WARNING"}, "The Cutout selection contains no visible image pixels")
                 setup.assert_not_called()
                 local_color.assert_not_called()
@@ -171,19 +173,18 @@ class CutoutOperatorsTest(BlenderTestCase):
         operator = self.cutout_main.CutoutSelectionToShape()
         with (
             patch.object(self.cutout_main.CutoutSource, "capture"),
+            patch.object(self.cutout_main, "read_cutout_selection", return_value=(
+                Mock(), Mock(), SimpleNamespace(bounds=(1, 2, 5, 5)),
+            )),
             patch.object(self.cutout_main, "prepare_ai_input", return_value=Path("input.npy")),
             patch.object(self.cutout_main, "geometry_job_parameters", return_value={"model": "MOGE3_VITL"}),
         ):
             for shape in ("FLAT", "SOLID", "DEPTH_SOLID", "DEPTH_SYMMETRY"):
-                operator._selection = SimpleNamespace(bounds=(1, 2, 5, 5))
-                operator._source_object = Mock()
-                operator._input_rgba = SimpleNamespace(shape=(3, 4, 4))
                 operator.shape = shape
-                self.assertEqual(operator.request(None), {
+                self.assertEqual(next(operator.run(None)).parameters, {
                     "model": "MOGE3_VITL", "input": "input.npy", "output_size": (4, 3),
                     "generate_depth": shape in {"DEPTH_SOLID", "DEPTH_SYMMETRY"},
                 })
-                operator.cleanup()
 
 
     def test_cutout_tool_settings_gate_normal_generation(self):
@@ -256,7 +257,7 @@ class CutoutOperatorsTest(BlenderTestCase):
         operator.gesture = "POLYLINE"
         operator.report = Mock()
         operator.edge_length = 0.1
-        operator._selection = self.image_selection.SelectionMask(content_values, bounds)
+        selection = self.image_selection.SelectionMask(content_values, bounds)
         operator.boundary_padding = 3.5
         results = (
             JobResult("cutout", Path(__file__).parent, {}),
@@ -264,11 +265,11 @@ class CutoutOperatorsTest(BlenderTestCase):
         )
 
         collection = Mock()
-        operator._cutout = SimpleNamespace(collection=collection, image_name="Source")
+        source = SimpleNamespace(collection=collection, image_name="Source")
         with patch.object(self.cutout_main, "create_cutout_shape") as create_shape:
             context = SimpleNamespace(scene=SimpleNamespace(collection=collection))
             for result in results:
-                message = operator.response(context, result)
+                message = operator.create_shape(context, source, selection, result)
 
         self.assertEqual(message, "Flat is ready")
         self.assertEqual(operator.report.call_count, 2)
@@ -276,8 +277,8 @@ class CutoutOperatorsTest(BlenderTestCase):
             {"WARNING"}, "The normal texture is missing; the shape was created without it",
         )
         self.assertEqual(create_shape.call_args.kwargs["gesture"], "POLYLINE")
-        self.assertIs(create_shape.call_args.args[4], operator._selection)
-        self.assertIs(create_shape.call_args.args[1], operator._cutout)
+        self.assertIs(create_shape.call_args.args[4], selection)
+        self.assertIs(create_shape.call_args.args[1], source)
         self.assertEqual(create_shape.call_args.kwargs["alpha_threshold"], 0.25)
         self.assertIs(create_shape.call_args.kwargs["fine_outline"], False)
         self.assertEqual(create_shape.call_args.kwargs["boundary_padding"], 3.5)

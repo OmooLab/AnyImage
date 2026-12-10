@@ -28,9 +28,11 @@ def test_editions_share_every_non_entry_source():
 
 
 def test_lite_contents_and_dependencies(tmp_path):
+    wheel = tmp_path / "blendjob-0.2.0-py3-none-any.whl"
+    wheel.write_bytes(b"wheel")
     with patch.object(pack, "DIST_DIR", tmp_path):
-        full = pack._build_extension("windows-x64", [], "full")
-        lite = pack._build_extension("windows-x64", [], "lite")
+        full = pack._build_extension("windows-x64", [wheel], "full")
+        lite = pack._build_extension("windows-x64", [wheel], "lite")
     assert full != lite
     with ZipFile(lite) as archive, ZipFile(full) as other:
         full_manifest = tomllib.loads(other.read("blender_manifest.toml").decode())
@@ -51,8 +53,8 @@ def test_lite_contents_and_dependencies(tmp_path):
             for excluded in AI_PATHS
         )
         assert not any("__init_lite__" in name for name in archive.namelist())
-    requirements = pack.project_dependencies("lite")
-    assert all(not item.startswith("blendjob") for item in requirements)
+    requirements = pack.project_config()["project"]["dependencies"]
+    assert any(item.startswith("blendjob") for item in requirements)
     assert any(item.startswith("pillow") for item in requirements)
     assert any(item.startswith("scipy") for item in requirements)
     with patch.object(validate_extensions, "subprocess") as validator_process:
@@ -100,7 +102,7 @@ sys.addaudithook(audit_readonly_package)
 
 class RejectAI(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
-        if fullname.split('.')[0] in {'blendjob', 'onnxruntime', 'torch', 'server'} or '.server' in fullname or fullname.endswith('.runtime'):
+        if fullname.split('.')[0] in {'onnxruntime', 'torch', 'server'} or '.server' in fullname or fullname.endswith('anyimage.runtime'):
             raise AssertionError(f'Lite imported AI code: {fullname}')
 
 blocker = RejectAI()
@@ -112,7 +114,11 @@ settings = bpy.context.scene.anyimage_settings
 assert settings.cutout_edge_length > 0
 assert not hasattr(settings, 'cutout_generate_normal')
 assert not hasattr(lite.PreferencesLite, 'root')
-assert 'blendjob' not in sys.modules
+assert lite.runtime.server is None
+assert 'cancel_job' in dir(bpy.ops.anyimage)
+assert 'setup_server' not in dir(bpy.ops.anyimage)
+assert 'start_server' not in dir(bpy.ops.anyimage)
+assert not hasattr(bpy.types, 'ANYIMAGE_PT_server')
 image = bpy.data.images.new('Lite source', width=4, height=4, alpha=True)
 image.pixels.foreach_set(np.ones(4 * 4 * 4, dtype=np.float32))
 source = bpy.data.objects.new('Lite source', None)
@@ -164,18 +170,18 @@ assert node.image.source == 'SEQUENCE' and node.image.colorspace_settings.name =
 assert node.image_user.use_cyclic and node.image_user.use_auto_refresh
 assert (node.image_user.frame_start, node.image_user.frame_offset, node.image_user.frame_duration) == (76, 3, 2)
 assert len(list((folder / 'AnyImage').rglob('*.exr'))) == 2
-assert 'blendjob' not in sys.modules
+assert not lite.runtime.jobs and 'blendjob.server' not in sys.modules
 lite.unregister()
 sys.meta_path.remove(blocker)
 full = importlib.import_module('first_repo.anyimage')
 # The bpy wheel has no application event loop. Test real RNA registration while
 # replacing the server polling timer, whose lifecycle has separate unit coverage.
-full.runtime.enable = Mock()
+full.runtime._ensure_timer = Mock()
 first, second = (full, lite) if sys.argv[1] == 'full' else (lite, full)
 first.register()
 assert bpy.types.ANYIMAGE_PT_color_match is first.ColorMatchPanel
 assert hasattr(bpy.types, 'ANYIMAGE_PT_server') == (first is full)
-assert hasattr(bpy.types, 'ANYIMAGE_PT_danger_zone') == (first is full)
+assert bpy.types.ANYIMAGE_PT_danger_zone is (full.DangerZonePanel if first is full else lite.DangerZonePanelLite)
 selection = next(cls for cls in first.CLASSES if getattr(cls, 'bl_idname', '') == 'anyimage.select_cutout_selection')
 assert bpy.types.Operator.bl_rna_get_subclass_py(selection.bl_rna.identifier) is selection
 assert selection.show_shape_menu.__module__.endswith('.ai_operators' if first is full else '.operators')

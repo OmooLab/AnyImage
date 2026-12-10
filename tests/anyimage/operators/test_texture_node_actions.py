@@ -13,7 +13,7 @@ from anyimage.common.image_target import ImageEditTarget, active_texture_node
 from anyimage.operators import remove_background, upscale
 from anyimage.runtime import runtime
 from tests.support.image_texture import (
-    assert_image_actions, commit_upscale, image_edit_undo, texture, texture_context, write_result,
+    assert_image_actions, commit_upscale, image_edit_undo, image_job_state, texture, texture_context, write_result,
 )
 
 
@@ -194,28 +194,28 @@ def test_texture_job_request_and_completion(texture, tmp_path, operation, filena
     server = SimpleNamespace(
         snapshot={"state": "IDLE"}, poll=Mock(),
         submit=Mock(return_value={"job_id": "texture-job", "directory": str(tmp_path)}),
-        status=Mock(return_value={"state": "failed" if outcome == "invalid_target" else outcome,
+        status=Mock(return_value={"state": "succeeded" if outcome == "invalid_target" else outcome,
                                   "result": {Path(filename).stem: filename}}),
         mark_job_complete=Mock(), cancel=Mock(),
     )
     original_pixels = images.image_pixels(texture.image)
-    original_execute = operation.execute
+    operator = image_job_state(operation, report=Mock())
 
     monkeypatch.setattr(ai, "require_environment", Mock())
     monkeypatch.setattr(ai, "require_model", Mock())
     monkeypatch.setattr(ai, "configured_device", lambda *args: "cpu")
-    monkeypatch.setattr(runtime, "enable", Mock())
+    monkeypatch.setattr(runtime, "_ensure_timer", Mock())
     monkeypatch.setattr(runtime._config, "environment_ready", Mock(return_value=True))
-    monkeypatch.setattr(runtime, "redraw_ui", Mock())
+    monkeypatch.setattr(runtime, "_redraw_ui", Mock())
     if operation == upscale.UpscaleImage:
         monkeypatch.setattr(upscale, "configured_model", lambda *args: "HAT_GAN_X4_SHARPER")
         monkeypatch.setattr(upscale, "configured_max_ai_input_size", lambda _: 2048)
 
-    def execute(operator, _context):
-        assert original_execute(operator, context) == {"RUNNING_MODAL"}
+    with patch.object(runtime, "server", server):
+        assert operator.execute(context) == {"RUNNING_MODAL"}
         assert operator._job.id
         kind, parameters = server.submit.call_args.args
-        assert kind == operation.job_type
+        assert kind == ("upscale_image" if operation == upscale.UpscaleImage else "remove_background")
         assert "start_frame" not in parameters and "video_frames" not in parameters
         assert parameters["device"] == "cpu"
         assert parameters["model"] == ("HAT_GAN_X4_SHARPER" if operation == upscale.UpscaleImage else "BIREFNET_LITE")
@@ -228,13 +228,12 @@ def test_texture_job_request_and_completion(texture, tmp_path, operation, filena
         texture.id_data.nodes.active = other
         if outcome == "invalid_target":
             texture.image = None
-            server.status.return_value = {"state": "succeeded", "result": {Path(filename).stem: filename}}
         bpy.ops.ed.undo_push(message="Before asynchronous texture result")
         runtime._tick()
         result = operator.modal(context, SimpleNamespace(type="TIMER"))
         assert result == ({"FINISHED"} if outcome == "succeeded" else {"CANCELLED"})
         assert not runtime.jobs
-        assert operator._image_target is None
+        assert operator._job.done
         assert not Path(input_path).exists()
         assert other.image is None
         if outcome == "succeeded":
@@ -243,21 +242,7 @@ def test_texture_job_request_and_completion(texture, tmp_path, operation, filena
             np.testing.assert_array_equal(images.image_pixels(texture.image), original_pixels)
         context.window_manager.event_timer_remove.assert_called_once()
         server.mark_job_complete.assert_called_once_with("texture-job")
-        return result
-
-    with patch.object(operation, "execute", execute), patch.object(
-        operation, "poll", classmethod(lambda cls, context: True), create=True,
-    ):
-        bpy.utils.register_class(operation)
-        try:
-            call = getattr(bpy.ops.anyimage, operation.bl_idname.split(".")[1])
-            with patch.object(runtime, "server", server):
-                if outcome in {"failed", "invalid_target"}:
-                    message = "Server job failed" if outcome == "failed" else "no longer available"
-                    with pytest.raises(RuntimeError, match=message):
-                        call("EXEC_DEFAULT", True)
-                else:
-                    assert call("EXEC_DEFAULT", True) == ({"FINISHED"} if outcome == "succeeded" else {"CANCELLED"})
-        finally:
-            bpy.utils.unregister_class(operation)
-            runtime.disable()
+        if outcome in {"failed", "invalid_target"}:
+            level, message = operator.report.call_args.args
+            assert level == {"ERROR"}
+            assert ("Job failed" if outcome == "failed" else "no longer available") in message

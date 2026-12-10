@@ -95,3 +95,144 @@ def test_mixed_byte_hdr_sources_use_active_image_encoding(frame_context, floatin
     result = apply(frame_context, sources)
     np.testing.assert_allclose(result, (*expected, 1), atol=1e-6 if floating_output else 1/255)
     assert sources[-1].data.is_float == floating_output
+
+
+def sequence_empty(tmp_path, name, colors, timing, depth=1):
+    from PIL import Image
+    from anyimage.common.image import set_playback
+
+    for number, color in enumerate(colors, 1):
+        Image.new("RGBA", (2, 2), color).save(tmp_path / f"{name}.{number:04}.png")
+    obj = image_empty((0, 0, 0, 0), depth=depth)
+    obj.data = bpy.data.images.load(str(tmp_path / f"{name}.0001.png"))
+    obj.data.source = "SEQUENCE"
+    set_playback(obj, timing)
+    return obj
+
+
+def test_static_active_uses_displayed_animation_frame(frame_context, tmp_path):
+    clip = sequence_empty(tmp_path, "clip", ["red", "blue"], (4, 0, 2, False), depth=2)
+    active = image_empty((0, 0, 0, 0))
+    bpy.context.scene.frame_set(5)
+    np.testing.assert_allclose(apply(frame_context, (clip, active)), (0, 0, 1, 1))
+    assert active.data.source != "SEQUENCE"
+    assert not (tmp_path / "AnyImage").exists()
+
+
+@pytest.mark.parametrize("cyclic, expected", [
+    (True, ["blue", "red", "blue", "red"]),
+    (False, ["red", "red", "blue", "blue"]),
+])
+def test_active_sequence_controls_range_and_other_clip_uses_scene_time(frame_context, tmp_path, cyclic, expected):
+    from PIL import Image, ImageColor
+    from anyimage.common.image import image_user_settings
+
+    other = sequence_empty(tmp_path, "other", ["red", "blue"], (6, 0, 2, cyclic), depth=2)
+    active = sequence_empty(tmp_path, "active", ["white"] + [(0, 0, 0, 0)] * 4, (5, 1, 4, True))
+    bpy.ops.wm.save_as_mainfile(filepath=str(tmp_path / "project.blend"))
+    frame_context.active_object = active
+    progress = operators.apply_frame(frame_context, (other, active), ((0, 2), (2, 2), (2, 0), (0, 0)))
+    assert list(progress)[-1][0] == 1
+    assert active.data.source == "SEQUENCE"
+    assert image_user_settings(active) == (5, 1, 4, True)
+    assert bpy.context.scene.frame_current == 1
+    assert len(bpy.context.scene.objects) == 1
+    paths = sorted((tmp_path / "AnyImage/active_frame").glob("*.png"))
+    assert [path.name for path in paths] == [f"frame.{i:04}.png" for i in range(2, 6)]
+    for path, color in zip(paths, expected):
+        with Image.open(path) as image:
+            assert image.getpixel((0, 0)) == ImageColor.getcolor(color, "RGBA")
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+def test_unfinished_sequence_keeps_original_objects(frame_context, tmp_path, cancel):
+    active = sequence_empty(tmp_path, "clip", ["red", "blue", "white"], (1, 0, 3, False))
+    original = active.data
+    other = image_empty((0, 1, 0, 1), depth=2)
+    bpy.ops.wm.save_as_mainfile(filepath=str(tmp_path / "project.blend"))
+    frame_context.active_object = active
+    progress = operators.apply_frame(frame_context, (other, active), ((0, 2), (2, 2), (2, 0), (0, 0)))
+    while next(progress)[0] == 0:
+        pass
+    if cancel:
+        progress.close()
+    else:
+        (tmp_path / "clip.0002.png").unlink()
+        with pytest.raises(ValueError, match="Cannot read frame"):
+            next(progress)
+    assert active.data == original
+    assert len(bpy.context.scene.objects) == 2
+    assert not list((tmp_path / "AnyImage").iterdir())
+
+
+def test_active_animation_reuses_static_background(frame_context, tmp_path):
+    from PIL import Image
+
+    background = image_empty((0, 1, 0, 1), depth=2)
+    active = sequence_empty(tmp_path, "clip", ["red", (0, 0, 0, 0)], (1, 0, 2, False))
+    bpy.ops.wm.save_as_mainfile(filepath=str(tmp_path / "project.blend"))
+    frame_context.active_object = active
+    progress = operators.apply_frame(frame_context, (background, active), ((0, 2), (2, 2), (2, 0), (0, 0)))
+    assert list(progress)[-1][0] == 1
+    for number, expected in enumerate([(255, 0, 0, 255), (0, 255, 0, 255)], 1):
+        with Image.open(tmp_path / f"AnyImage/clip_frame/frame.{number:04}.png") as image:
+            assert image.getpixel((0, 0)) == expected
+
+
+def test_slow_frame_yields_before_writing_and_can_be_cancelled(frame_context, tmp_path, monkeypatch):
+    active = sequence_empty(tmp_path, "clip", ["red", "blue"], (1, 0, 2, False))
+    bpy.ops.wm.save_as_mainfile(filepath=str(tmp_path / "project.blend"))
+    frame_context.active_object = active
+    monkeypatch.setattr(operators, "frame_output_size", lambda *_: (2, 128))
+    monkeypatch.setattr(operators, "perf_counter", iter((0.0, 0.1)).__next__)
+    progress = operators.apply_frame(frame_context, (active,), ((0, 2), (2, 2), (2, 0), (0, 0)))
+    assert next(progress)[0] == 0
+    assert not list((tmp_path / "AnyImage").rglob("*.png"))
+    progress.close()
+    assert not list((tmp_path / "AnyImage").iterdir())
+
+
+def test_repeat_frame_undo_redo_and_cleanup_after_reopen(frame_context, tmp_path):
+    from pathlib import Path
+    from PIL import Image
+    from anyimage.common.animation import start_sequence_session
+    from anyimage.operators.clean_sequences import unused_sequences, CleanUnusedSequences
+
+    active = sequence_empty(tmp_path, "clip", ["red", "blue"], (1, 0, 2, False))
+    name = active.name
+    project = str(tmp_path / "project.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=project)
+    frame_context.active_object = active
+    quad = ((0, 2), (2, 2), (2, 0), (0, 0))
+    bpy.ops.ed.undo_push(message="Original")
+    for sources in ((active,), (image_empty((0, 1, 0, 1), depth=-1), active)):
+        progress = operators.apply_frame(frame_context, sources, quad)
+        assert list(progress)[-1][0] == 1
+        bpy.ops.ed.undo_push(message="Frame")
+
+    def current_frame():
+        image = bpy.data.objects[name].data
+        path = Path(bpy.path.abspath(image.filepath)).resolve()
+        with Image.open(path) as frame:
+            return path.parent, frame.getpixel((0, 0))
+
+    first = tmp_path / "AnyImage/clip_frame"
+    second = tmp_path / "AnyImage/clip_frame.001"
+    assert current_frame() == (second, (0, 255, 0, 255))
+    assert bpy.ops.ed.undo() == {"FINISHED"}
+    assert current_frame() == (first, (255, 0, 0, 255))
+    assert not unused_sequences()
+    assert bpy.ops.ed.redo() == {"FINISHED"}
+    assert current_frame() == (second, (0, 255, 0, 255))
+    bpy.ops.wm.save_as_mainfile(filepath=project)
+    assert not unused_sequences()
+    bpy.app.handlers.load_post.append(start_sequence_session)
+    try:
+        bpy.ops.wm.open_mainfile(filepath=project)
+        assert set(unused_sequences()) == {first}
+        cleanup = SimpleNamespace(_unused=unused_sequences())
+        assert CleanUnusedSequences.execute(cleanup, bpy.context) == {"FINISHED"}
+        assert not first.exists()
+        assert current_frame() == (second, (0, 255, 0, 255))
+    finally:
+        bpy.app.handlers.load_post.remove(start_sequence_session)

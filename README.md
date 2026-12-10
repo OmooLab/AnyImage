@@ -4,6 +4,8 @@
 
 **IMAGE IS ALL YOU NEED**. Any Image makes images a starting point for creating in Blender. Model from references, add textures, and piece together scenes.
 
+Both Any Image and Any Image Lite can extract video frames, combine animated images, and convert clips to textured planes as soon as you install the extension. The full edition also includes AI tools with a separate setup.
+
 ![cover](docs/assets/cover.png)
 
 ## Skip the download. Just paste!

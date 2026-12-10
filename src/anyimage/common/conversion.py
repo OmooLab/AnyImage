@@ -53,12 +53,11 @@ def create_image_plane_mesh(name, bounds):
     return mesh
 
 
-def conversion_source(operator, scene=None):
+def conversion_source(source, image, *, original_scene=None, current_scene=None):
     """Return the original Empty if it still holds the submitted image."""
     try:
-        source = operator._source_object
-        if is_image_empty(source) and source.data == operator._source_image:
-            if scene is not None and (scene != operator._scene or source.name not in scene.objects):
+        if is_image_empty(source) and source.data == image:
+            if current_scene != original_scene or (current_scene is not None and source.name not in current_scene.objects):
                 raise RuntimeError("The conversion source is no longer in this scene")
             return source
     except ReferenceError:

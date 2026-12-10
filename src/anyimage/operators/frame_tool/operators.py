@@ -1,18 +1,29 @@
 """Frame interaction, source preparation, and Blender image replacement."""
 
+from contextlib import ExitStack, closing
+from inspect import isgenerator
+from time import perf_counter
+
 import bpy
 
-from ...common.animation import current_frame
+from ... import JobOperator
+from ...common.animation import (
+    animation_needs_save, animation_source, current_frame, load_sequence, media_frames,
+    result_playback, sequence_output,
+)
+from ...common.color_image import save_color_png
+from ...common.hdr_image import save_hdr_image
 from ...common.image import (
     create_linear_image_edit_result,
     image_empty_bounds,
     image_rgba,
     is_animated_image,
     is_image_empty,
+    playback_frame,
     replace_image,
 )
 from ...common.projective_image import premultiplied_rgba
-from ...common.color_space import image_rgba_to_linear
+from ...common.color_space import image_rgba_to_linear, linear_rgba_to_image
 from ...preferences import configured_max_frame_resolution
 from ...common.tool_status import set_tool_status
 from ...common.viewport import (
@@ -34,7 +45,7 @@ from .projection import (
     frame_source_overlap,
     frame_source_projection,
 )
-from .compositing import composite_frame_pixels
+from .compositing import composite_frame_blocks, composite_frame_pixels
 
 
 FRAME_TOOL_ID = "anyimage.frame"
@@ -78,21 +89,6 @@ def apply_frame(context, source_objects, frame_quad):
         region_size,
         configured_max_frame_resolution(context),
     )
-    sources = []
-    buffers = {}
-    for obj in source_objects:
-        is_active = obj == active
-        source = active_source if is_active else _project_frame_object(obj, view3d, region_size)
-        key = obj if is_animated_image(obj.data) else obj.data
-        if key not in buffers:
-            with current_frame(obj) as image:
-                rgba = image_rgba_to_linear(image, image_rgba(image))
-            buffers[key] = {"rgba": rgba}
-            if len(source_objects) > 1:
-                buffers[key]["pixels"] = premultiplied_rgba(rgba)
-        source.update(buffers[key], active=is_active, name=obj.name)
-        sources.append(source)
-    rgba = composite_frame_pixels(sources, frame_quad, output_size)
     depth_location = frame_depth_location(active_source, active_overlap, active.matrix_world.translation)
     matrix, display_size = frame_result_transform(
         frame_quad,
@@ -101,7 +97,89 @@ def apply_frame(context, source_objects, frame_quad):
         view3d,
         output_size,
     )
+    animations = {}
+    sources = []
+    buffers = {}
+    animated = is_animated_image(active.data)
+    for obj in source_objects:
+        source = active_source if obj == active else _project_frame_object(obj, view3d, region_size)
+        source.update(active=obj == active, name=obj.name)
+        sources.append(source)
+        if animated and is_animated_image(obj.data):
+            animations[obj] = animation_source(obj.data, obj)
+            continue
+        key = obj if is_animated_image(obj.data) else obj.data
+        if key not in buffers:
+            with current_frame(obj) as image:
+                buffers[key] = _frame_pixels(image, image_rgba(image), len(source_objects))
+        source.update(buffers[key])
+
+    if animated:
+        return _composite_sequence(
+            active, source_objects, sources, animations, frame_quad, output_size, matrix, display_size,
+        )
+
+    rgba = composite_frame_pixels(sources, frame_quad, output_size)
     result_image = create_linear_image_edit_result(active.data, rgba)
+    return _commit_frame(active, source_objects, result_image, matrix, display_size)
+
+
+def _frame_pixels(image, pixels, layer_count):
+    rgba = image_rgba_to_linear(image, pixels)
+    buffers = {"rgba": rgba}
+    if layer_count > 1:
+        buffers["pixels"] = premultiplied_rgba(rgba)
+    return buffers
+
+
+def _frame_indices(media, scene_frames):
+    start, _, _, cyclic = media["playback"]
+    timing = start, 0, media["count"], cyclic
+    for frame in scene_frames:
+        yield playback_frame(timing, frame) - 1
+
+
+def _composite_sequence(active, objects, sources, animations, quad, size, matrix, display_size):
+    media = animations[active]
+    start = media["playback"][0]
+    count = media["count"]
+    label = bpy.app.translations.pgettext_iface("Frame Images")
+    scene_frames = range(start, start + count)
+    extension = "exr" if media["format"].is_float else "png"
+    originals = [obj.data for obj in objects]
+    with sequence_output(media, "frame", extension=extension) as paths:
+        with ExitStack() as stack:
+            layers = []
+            for obj, source in zip(objects, sources):
+                if obj in animations:
+                    clip = animations[obj]
+                    frames = media_frames(clip, _frame_indices(clip, scene_frames))
+                    layers.append((source, clip["format"], stack.enter_context(closing(frames))))
+            for index, path in enumerate(paths):
+                deadline = perf_counter() + 0.03
+                for source, fmt, frames in layers:
+                    source.update(_frame_pixels(fmt, next(frames), len(objects)))
+                for rgba in composite_frame_blocks(sources, quad, size):
+                    if perf_counter() >= deadline:
+                        yield index / count, f"{label} {index}/{count}"
+                        deadline = perf_counter() + 0.03
+                if extension == "exr":
+                    save_hdr_image(rgba, path)
+                else:
+                    save_color_png(linear_rgba_to_image(media["format"], rgba), path)
+                yield (index + 1) / count, f"{label} {index + 1}/{count}"
+
+        if any(obj.data != original for obj, original in zip(objects, originals)):
+            raise ValueError("The selected Image Empties changed during Frame")
+        for obj, clip in animations.items():
+            if obj != active:
+                result_playback(obj, clip)
+        timing = result_playback(active, media)
+        image = load_sequence(paths[0], active.data)
+        _commit_frame(active, objects, image, matrix, display_size, timing)
+
+
+def _commit_frame(active, source_objects, result_image, matrix, display_size, timing=None):
     old_matrix = active.matrix_world.copy()
     old_display_size = active.empty_display_size
     old_offset = tuple(active.empty_image_offset)
@@ -110,7 +188,7 @@ def apply_frame(context, source_objects, frame_quad):
         active.empty_display_size = display_size
         active.empty_image_offset = (-0.5, -0.5)
         replace_image(
-            active, result_image,
+            active, result_image, timing=timing,
             removed_objects=tuple(source for source in source_objects if source != active),
         )
     except Exception:
@@ -124,11 +202,27 @@ def apply_frame(context, source_objects, frame_quad):
     return active
 
 
+class CompositeFrame(JobOperator, bpy.types.Operator):
+    bl_idname = "anyimage.composite_frame"
+    bl_label = "Frame Images"
+    bl_options = {"INTERNAL", "UNDO"}
+    cancel_on_escape = True
+
+    bounds: bpy.props.FloatVectorProperty(size=4, options={"HIDDEN", "SKIP_SAVE"})
+
+    def run(self, context):
+        frame = rectangle_screen_path(self.bounds[:2], self.bounds[2:])
+        if not frame:
+            raise ValueError("Draw a larger frame")
+        result = apply_frame(context, selected_frame_sources(context), frame)
+        if isgenerator(result):
+            yield from result
+
+
 class FrameImages(bpy.types.Operator):
     bl_idname = "anyimage.frame_images"
     bl_label = "Frame Images"
     bl_description = "Draw a rectangle to combine selected images into one image from the current view."
-    bl_options = {"UNDO"}
 
     _sources = ()
     _start = None
@@ -171,20 +265,23 @@ class FrameImages(bpy.types.Operator):
             return {"RUNNING_MODAL"}
         if event.type != "LEFTMOUSE" or event.value != "RELEASE":
             return {"PASS_THROUGH"}
+        sources = self._sources
+        # Clearing the drag hint restores Blender's header draw function.
+        self._finish(context)
         try:
             self._cursor = mouse_position(event)
             frame = rectangle_screen_path(self._start, self._cursor)
             if not frame:
                 return {"CANCELLED"}
             current = selected_frame_sources(context)
-            if current[-1] != self._sources[-1] or set(current) != set(self._sources):
+            if current[-1] != sources[-1] or set(current) != set(sources):
                 raise ValueError("The selected Image Empties changed during Frame")
-            apply_frame(context, self._sources, frame)
-            return {"FINISHED"}
+            if animation_needs_save(self, current[-1].data):
+                return {"CANCELLED"}
+            status = bpy.ops.anyimage.composite_frame("EXEC_DEFAULT", True, bounds=(*self._start, *self._cursor))
+            return {"CANCELLED"} if "CANCELLED" in status else {"FINISHED"}
         except ReferenceError:
             self.report({"ERROR"}, "The selected Image Empties changed during Frame")
-        except (RuntimeError, TypeError, ValueError) as error:
+        except (OSError, RuntimeError, TypeError, ValueError) as error:
             report_image_edit_exception(self, error)
-        finally:
-            self._finish(context)
         return {"CANCELLED"}

@@ -13,8 +13,8 @@ from mathutils import Matrix
 from anyimage.operators import convert_to_panorama
 from anyimage.operators.convert_to_world import ConvertToWorld
 from server.media import write_float_exr
-from anyimage.common.color_image import write_material_color
-from anyimage.common.image import ImageFormat, image_rgba
+from anyimage.common.image import image_rgba
+from tests.support.image_texture import finish_steps, image_job_state, resume_job
 from anyimage.common.panorama import panorama_crop_bounds
 
 
@@ -65,14 +65,16 @@ def test_entry_crops_arbitrary_aspect_before_submitting_and_warns(source, monkey
 
     source.data.scale(31, 20)
 
-    def submit(operator, context):
-        assert operator._source_object == source and operator._source_image == source.data
-        assert operator.crop_bounds == (0, 2, 30, 17)
-        return {"FINISHED"}
+    def submit(operator, name, parameters):
+        assert name == "generate_panorama_geometry"
+        assert np.load(parameters["input"]).shape == (15, 30, 4)
+        return iter(())
 
+    monkeypatch.setattr(convert_to_panorama, "geometry_job_parameters", lambda _: {})
+    monkeypatch.setattr(convert_to_panorama.ConvertToPanorama, "create_panorama", lambda *_: None)
     monkeypatch.setattr(convert_to_panorama, "invoke_ai_setup_if_needed", lambda _operator: None)
     monkeypatch.setattr(runtime, "can_submit", lambda: True)
-    monkeypatch.setattr(convert_to_panorama.JobOperator, "execute", submit)
+    monkeypatch.setattr(convert_to_panorama.JobOperator, "call", submit)
     bpy.utils.register_class(convert_to_panorama.ConvertToPanorama)
     try:
         assert bpy.ops.anyimage.convert_to_panorama() == {"FINISHED"}
@@ -82,19 +84,20 @@ def test_entry_crops_arbitrary_aspect_before_submitting_and_warns(source, monkey
 
 
 @pytest.mark.parametrize("image_source,size", [("MOVIE", (1, 32)), ("SEQUENCE", (32, 16)), ("FILE", (1, 32))])
-def test_invalid_input_is_rejected_before_setup(image_source, size, monkeypatch):
+def test_direct_execution_rejects_invalid_input(image_source, size, monkeypatch):
     setup = Mock()
     monkeypatch.setattr(convert_to_panorama, "invoke_ai_setup_if_needed", setup)
     obj = SimpleNamespace(data=SimpleNamespace(source=image_source, size=size))
     shading = SimpleNamespace(type="SOLID", use_scene_world=False)
     context = SimpleNamespace(object=obj, space_data=SimpleNamespace(type="VIEW_3D", shading=shading))
-    assert convert_to_panorama.ConvertToPanorama.execute(SimpleNamespace(report=Mock()), context) == {"CANCELLED"}
+    with pytest.raises(ValueError):
+        next(convert_to_panorama.ConvertToPanorama.run(SimpleNamespace(report=Mock()), context))
     assert shading.type == "SOLID" and not shading.use_scene_world
     setup.assert_not_called()
 
 
 @pytest.fixture
-def artifacts(tmp_path, source):
+def artifacts(tmp_path, source, monkeypatch):
     rgba = np.ones((16, 32, 4), np.float32)
     rgba[..., :3] = 3
     write_float_exr(rgba, tmp_path / "depth.exr")
@@ -102,22 +105,20 @@ def artifacts(tmp_path, source):
     normal.paste((128, 128, 255, 255), (0, 0, 8, 16))
     normal.save(tmp_path / "object-normal.png")
     files = {"depth": "depth.exr", "object_normal": "object-normal.png"}
-    result = SimpleNamespace(directory=tmp_path, file=lambda key: tmp_path / files[key])
-    operator = SimpleNamespace(bl_label=convert_to_panorama.ConvertToPanorama.bl_label,
-                               _scene=bpy.context.scene, _source_object=source,
-                               _source_image=source.data, _color_format=ImageFormat.capture(source.data),
-                               _highlight_threshold=None,
-                               crop_bounds=panorama_crop_bounds(*source.data.size))
-    left, top, right, bottom = operator.crop_bounds
-    operator._color_path = write_material_color(tmp_path / "color", operator._color_format, image_rgba(source.data)[top:bottom, left:right])
-    return result, operator
+    monkeypatch.setattr(convert_to_panorama, "geometry_job_parameters", lambda _: {})
+    return SimpleNamespace(directory=tmp_path, file=lambda key: tmp_path / files[key])
+
+
+def start_panorama():
+    steps = image_job_state(convert_to_panorama.ConvertToPanorama, report=Mock()).run(bpy.context)
+    assert next(steps).name == "generate_panorama_geometry"
+    return steps
 
 
 @pytest.mark.parametrize("view_transform", ["AgX", "Standard"])
-def test_world_and_panorama_interpret_the_same_srgb_image(source, request, view_transform):
+def test_world_and_panorama_interpret_the_same_srgb_image(source, artifacts, view_transform):
     scene = bpy.context.scene
     scene.view_settings.view_transform = view_transform
-    artifacts = request.getfixturevalue("artifacts")
     assert source.data.colorspace_settings.name == "sRGB"
     world_source = source.copy()
     bpy.context.collection.objects.link(world_source)
@@ -130,11 +131,10 @@ def test_world_and_panorama_interpret_the_same_srgb_image(source, request, view_
     standalone = next(n.image for n in scene.world.node_tree.nodes if n.type == "TEX_ENVIRONMENT")
 
     bpy.context.view_layer.objects.active = source
-    result, operator = artifacts
     shading.type = "RENDERED"
     shading.use_scene_world_render = False
     with bpy.context.temp_override(area=area):
-        convert_to_panorama.ConvertToPanorama.response(operator, bpy.context, result)
+        finish_steps(resume_job(start_panorama(), artifacts))
     assert shading.type == "RENDERED" and shading.use_scene_world_render
     panorama = next(n.image for n in scene.world.node_tree.nodes if n.type == "TEX_ENVIRONMENT")
     assert standalone.colorspace_settings.name == panorama.colorspace_settings.name
@@ -143,7 +143,6 @@ def test_world_and_panorama_interpret_the_same_srgb_image(source, request, view_
 
 
 def test_result_replaces_source_with_zero_rotation_and_object_normal_material(source, artifacts, monkeypatch):
-    result, operator = artifacts
     from anyimage.common.node import load_node_group
     saved = load_node_group("O Depth Panorama")
     matrix = Matrix.Translation((2, -3, 4)) @ Matrix.Rotation(0.6, 4, "Y") @ Matrix.Diagonal((2, 3, 4, 1))
@@ -152,7 +151,7 @@ def test_result_replaces_source_with_zero_rotation_and_object_normal_material(so
     undo = Mock()
     monkeypatch.setattr(convert_to_panorama, "push_edit_undo", undo)
     source_name = source.name
-    assert convert_to_panorama.ConvertToPanorama.response(operator, bpy.context, result) == "Panorama is ready"
+    assert finish_steps(resume_job(start_panorama(), artifacts)) == "Panorama is ready"
     obj = bpy.data.objects[source_name]
     assert obj["o_image_object"] is True
     assert obj.visible_shadow is False
@@ -176,6 +175,7 @@ def test_result_replaces_source_with_zero_rotation_and_object_normal_material(so
     layer = next(n for n in nodes if n.type == "GROUP")
     shader = next(n for n in nodes if n.type == "BSDF_PRINCIPLED")
     assert layer.node_tree.name == "O Texture to Layer"
+    assert layer.inputs["Bump Scale"].default_value == 1.0
     assert layer.inputs["Object Space"].default_value
     assert shader.inputs["Emission Strength"].default_value == 1.0
     assert not shader.inputs["Emission Strength"].is_linked
@@ -216,7 +216,6 @@ def test_result_replaces_source_with_zero_rotation_and_object_normal_material(so
 
 @pytest.mark.parametrize("shared", [False, True])
 def test_panorama_preserves_hdr_pixels_color_space_and_alpha(source, artifacts, monkeypatch, shared):
-    result, operator = artifacts
     hdr = bpy.data.images.new("Original HDR", width=32, height=16, alpha=True, float_buffer=True)
     hdr.alpha_mode = "PREMUL"
     rgba = np.ones((16, 32, 4), np.float32)
@@ -224,9 +223,7 @@ def test_panorama_preserves_hdr_pixels_color_space_and_alpha(source, artifacts, 
     rgba[..., 3] = 0.5
     hdr.pixels.foreach_set(rgba.ravel())
     source.data = hdr
-    operator._source_image = hdr
-    operator._color_format = ImageFormat.capture(hdr)
-    operator._color_path = write_material_color(operator._color_path.with_name("color"), operator._color_format, image_rgba(hdr))
+    steps = start_panorama()
     if shared:
         other = source.copy()
         bpy.context.collection.objects.link(other)
@@ -236,7 +233,7 @@ def test_panorama_preserves_hdr_pixels_color_space_and_alpha(source, artifacts, 
     source_name = source.name
     original_space, original_alpha = hdr.colorspace_settings.name, hdr.alpha_mode
     monkeypatch.setattr(convert_to_panorama, "push_edit_undo", Mock())
-    convert_to_panorama.ConvertToPanorama.response(operator, bpy.context, result)
+    finish_steps(resume_job(steps, artifacts))
     obj = bpy.data.objects[source_name]
     if shared:
         assert bpy.context.object == other and other.select_get() and not obj.select_get()
@@ -246,7 +243,7 @@ def test_panorama_preserves_hdr_pixels_color_space_and_alpha(source, artifacts, 
     assert (color.colorspace_settings.name, color.alpha_mode) == (original_space, original_alpha)
     np.testing.assert_allclose(color.pixels[:], rgba.ravel(), atol=1e-6)
     assert (hdr.colorspace_settings.name, hdr.alpha_mode) == (original_space, original_alpha)
-    library = result.directory / "hdr-copy.blend"
+    library = artifacts.directory / "hdr-copy.blend"
     bpy.data.libraries.write(str(library), {color})
     with bpy.data.libraries.load(str(library)) as (saved, loaded):
         loaded.images = saved.images
@@ -257,11 +254,10 @@ def test_panorama_preserves_hdr_pixels_color_space_and_alpha(source, artifacts, 
 
 
 @pytest.mark.parametrize("failure", ["modifier", "depth_ratio", "depth_size", "stale", "replaced_image", "world", "finalize"])
-def test_failed_response_keeps_source_and_cleans_owned_data(source, artifacts, monkeypatch, failure):
-    result, operator = artifacts
+def test_failed_panorama_keeps_source_and_cleans_owned_data(source, artifacts, monkeypatch, failure):
+    steps = start_panorama()
     previous_world = bpy.data.worlds.new("Existing World")
     bpy.context.scene.world = previous_world
-    before = {name: set(getattr(bpy.data, name)) for name in ("images", "objects", "meshes", "materials", "worlds")}
     if failure == "modifier":
         monkeypatch.setattr(convert_to_panorama, "set_modifier_input", Mock(side_effect=RuntimeError("Failed modifier")))
     elif failure == "finalize":
@@ -270,14 +266,15 @@ def test_failed_response_keeps_source_and_cleans_owned_data(source, artifacts, m
         from anyimage.common import panorama
         monkeypatch.setattr(panorama, "load_node_group", Mock(side_effect=RuntimeError("Failed world")))
     elif failure == "stale":
-        operator._source_object = object()
+        bpy.context.collection.objects.unlink(source)
     elif failure == "replaced_image":
-        operator._source_image = object()
+        source.data = source.data.copy()
     else:
         width = 8 if failure == "depth_ratio" else 16
-        write_float_exr(np.ones((8, width, 4), np.float32), result.file("depth"))
+        write_float_exr(np.ones((8, width, 4), np.float32), artifacts.file("depth"))
+    before = {name: set(getattr(bpy.data, name)) for name in ("images", "objects", "meshes", "materials", "worlds")}
     with pytest.raises((RuntimeError, ValueError), match="2:1" if failure == "depth_ratio" else None):
-        convert_to_panorama.ConvertToPanorama.response(operator, bpy.context, result)
+        finish_steps(resume_job(steps, artifacts))
     for name, values in before.items():
         assert set(getattr(bpy.data, name)) == values
     assert bpy.context.scene.world == previous_world
@@ -287,17 +284,18 @@ def test_panorama_conversion_undo_restores_empty(source, artifacts, monkeypatch)
     from anyimage.runtime import runtime
 
     monkeypatch.setattr(runtime, "can_submit", lambda: True)
-    result, operator = artifacts
     name = source.name
     image_name = source.data.name
     source.data.pack()
     original_space = source.data.colorspace_settings.name
     bpy.context.scene.world = bpy.data.worlds.new("Original World")
     bpy.context.preferences.edit.use_global_undo = True
-    def execute(self, context):
-        convert_to_panorama.ConvertToPanorama.response(operator, context, result)
-        return {"FINISHED"}
-    with patch.object(convert_to_panorama.ConvertToPanorama, "execute", execute):
+
+    def call(self, name, parameters):
+        yield 0.5, "Generating panorama"
+        return artifacts
+
+    with patch.object(convert_to_panorama.ConvertToPanorama, "call", call):
         bpy.utils.register_class(convert_to_panorama.ConvertToPanorama)
         try:
             bpy.ops.ed.undo_push(message="Before Panorama")
@@ -329,10 +327,9 @@ def test_depth_mask_default_removes_background_dome(source, artifacts, monkeypat
     rgba = np.ones((16, 32, 4), np.float32)
     rgba[..., :3] = 3
     rgba[:8, :, 3] = 0
-    result, operator = artifacts
-    write_float_exr(rgba, result.file("depth"))
+    write_float_exr(rgba, artifacts.file("depth"))
     monkeypatch.setattr(convert_to_panorama, "push_edit_undo", Mock())
-    convert_to_panorama.ConvertToPanorama.response(operator, bpy.context, result)
+    finish_steps(resume_job(start_panorama(), artifacts))
     obj = bpy.context.object
     modifier = obj.modifiers[0]
     identifier = modifier_input_identifier(modifier.node_group, "Depth Mask")

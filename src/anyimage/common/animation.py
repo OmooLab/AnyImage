@@ -1,16 +1,19 @@
 """External media and Blender playback settings."""
 
 import re
-from tempfile import TemporaryDirectory
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from pathlib import Path
 
 import bpy
 
 from .image import (
-    MOVIE_EXTENSIONS, ImageFormat, image_base_name, image_rgba, image_size, image_user_settings,
+    MOVIE_EXTENSIONS, ImageFormat, byte_pixels, image_base_name, image_rgba, image_size, image_user_settings,
     is_animated_image, media_path, owner_image, playback_frame, set_edit_settings,
 )
+
+SEQUENCE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".exr"}
+SEQUENCE_MARKER = ".anyimage"
+session_sequences = set()
 
 
 @contextmanager
@@ -67,9 +70,12 @@ def frame_range(first, last, offset, duration):
     return max(first, min(1 + offset, last - count + 1)), count
 
 
+SAVE_REQUIRED = "Save the Blender file before processing a video or image sequence"
+
+
 def animation_needs_save(operator, image):
     if is_animated_image(image) and not bpy.data.is_saved:
-        operator.report({"WARNING"}, "Save the Blender file before processing a video or image sequence")
+        operator.report({"WARNING"}, SAVE_REQUIRED)
         return True
     return False
 
@@ -92,7 +98,7 @@ def validate_playback(owner):
 
 def sequence_range(path):
     match = re.search(r"[0-9]+$", path.stem)
-    if not match or path.suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp", ".exr"}:
+    if not match or path.suffix.lower() not in SEQUENCE_EXTENSIONS:
         raise ValueError("Expected a numbered PNG, JPEG, WebP or EXR sequence")
     digits = len(match.group())
     prefix = path.stem[:-digits]
@@ -104,6 +110,9 @@ def sequence_range(path):
 
 def animation_source(image, owner, *, size=None):
     path = media_path(image)
+    if not bpy.data.is_saved:
+        raise ValueError(SAVE_REQUIRED)
+    session_sequences.add(path.parent)
     playback = image_user_settings(owner)
     _, offset, duration, _ = playback
     linear = image.source == "SEQUENCE" and path.suffix.lower() == ".exr"
@@ -122,8 +131,8 @@ def animation_source(image, owner, *, size=None):
         raise ValueError("Unsupported video format")
     start, count = frame_range(first, last, offset, duration)
     name = image_base_name(image)
-    if digits and image.name == path.name:
-        name = path.stem[:-digits].rstrip("._-") or path.stem
+    if digits and Path(image.name).suffix.lower() in SEQUENCE_EXTENSIONS:
+        name = re.sub(r"[._-]*[0-9]+$", "", name) or name
     return dict(project=bpy.data.filepath, name=bpy.path.clean_name(name), path=str(path), digits=digits, start=start, count=count,
                 size=list(size or image_size(image)), format=ImageFormat(expected_space, image.alpha_mode, linear),
                 playback=playback, refresh=owner.image_user.use_auto_refresh)
@@ -166,24 +175,28 @@ def sequence_frame(source, index):
         yield image
 
 
-def media_frames(source):
+def media_frames(source, indices=None):
+    if indices is None:
+        indices = range(source["count"])
     if source["digits"]:
-        for index in range(source["count"]):
+        for index in indices:
             with sequence_frame(source, index) as image:
                 rgba = image_rgba(image)
             yield rgba
     else:
-        yield from movie_frames(source)
+        yield from movie_frames(source, indices)
 
 
-def movie_frames(source):
+def movie_frames(source, indices=None):
     """Decode the selected frames on a disposable Blender Image, one per iteration."""
+    if indices is None:
+        indices = range(source["count"])
     reader = bpy.data.images.load(source["path"], check_existing=False)
     try:
         width, height = source["size"]
         if reader.source != "MOVIE" or tuple(reader.size) != (width, height) or reader.is_float:
             raise ValueError("Expected a readable SDR movie")
-        for index in range(source["count"]):
+        for index in indices:
             number = source["start"] + index
             # A same-size scale selects the requested buffer and marks it dirty.
             reader.scale(width, height, frame=number)
@@ -194,59 +207,89 @@ def movie_frames(source):
         bpy.data.images.remove(reader)
 
 
-def commit_sequence(target, first, timing, *, show_alpha=False):
+def load_sequence(first, source_image):
     image = bpy.data.images.load(str(first), check_existing=False)
     try:
         image.filepath_raw = bpy.path.relpath(str(first))
         image.source = "SEQUENCE"
-        set_edit_settings(image, target.image)
+        set_edit_settings(image, source_image)
     except Exception:
         bpy.data.images.remove(image)
         raise
+    return image
+
+
+def commit_sequence(target, first, timing, *, show_alpha=False):
+    image = load_sequence(first, target.image)
     target.commit(image, timing=timing, show_alpha=show_alpha)
+
+
+def sequence_manifest(project, paths):
+    """Identify the owning project and exact frame names without trusting paths from disk."""
+    return "\n".join([project.name, *sorted(path.name for path in paths)]).encode()
+
+
+def referenced_sequences():
+    """Include images, linked data and video editor strips across all scenes."""
+    return {Path(path).parent for path in bpy.utils.blend_paths(absolute=True) if path}
+
+
+def start_sequence_session(_filepath):
+    """Protect the initial project state and all subsequent outputs until reload."""
+    session_sequences.clear()
+    if bpy.data.is_saved:
+        session_sequences.update(referenced_sequences())
+
+
+start_sequence_session._bpy_persistent = True
+
+
+def extract_frames(target, source):
+    from PIL import Image
+
+    count = source["count"]
+    label = bpy.app.translations.pgettext_iface("Extracting Frames")
+    with sequence_output(source, extension="png") as paths:
+        for index, rgba in enumerate(movie_frames(source)):
+            Image.fromarray(byte_pixels(rgba)).save(paths[index], compress_level=1)
+            yield (index + 1) / count, f"{label} {index + 1}/{count}"
+        target.validate_binding()
+        timing = result_playback(target.owner, source)
+        commit_sequence(target, paths[0], timing)
 
 
 @contextmanager
 def sequence_output(source, operation=None, *, extension):
-    """Stage frames beside their destination so pending jobs never overwrite each other."""
+    """Reserve a fresh directory so undo and redo can reuse earlier files."""
+    project = Path(source["project"])
+    root = project.with_name("AnyImage")
+    root.mkdir(exist_ok=True)
     name = source["name"]
-    directory = Path(source["project"]).with_name("AnyImage") / (f"{name}_{operation}" if operation else name)
-    directory.parent.mkdir(parents=True, exist_ok=True)
+    base = f"{name}_{operation}" if operation else name
+    if not base or base in {".", ".."} or Path(base).name != base:
+        raise ValueError("Invalid sequence name")
+    directory = root / base
+    version = 0
+    while True:
+        try:
+            directory.mkdir()
+            break
+        except FileExistsError:
+            version += 1
+            directory = root / f"{base}.{version:03d}"
+
     start, count = source["start"], source["count"]
     padding = max(4, len(str(start + count - 1)))
-    with TemporaryDirectory(dir=directory.parent, prefix=".frames-") as temp:
-        paths = [Path(temp) / f"frame.{number:0{padding}d}.{extension}" for number in range(start, start + count)]
-        yield directory, paths
-
-
-@contextmanager
-def publish_sequence(directory, paths):
-    """Replace only the requested frames and restore them if Blender rejects the edit."""
-    outputs = set()
-    backups = set()
-    with ExitStack() as rollback:
-        if not directory.exists():
-            directory.mkdir()
-            rollback.callback(directory.rmdir)
+    paths = [directory / f"frame.{number:0{padding}d}.{extension}" for number in range(start, start + count)]
+    marker = directory / SEQUENCE_MARKER
+    session_sequences.add(directory)
+    try:
+        marker.write_bytes(sequence_manifest(project, paths))
+        yield paths
+    except BaseException:
         for path in paths:
-            output = directory / path.name
-            outputs.add(output)
-            existing = output.is_file()
-            if existing:
-                # Preserve the backup if the OS blocks restoration.
-                backup = output.rename(directory / f"{path.parent.name}-{path.name}.bak")
-                backups.add(backup)
-                rollback.callback(backup.replace, output)
-            path.replace(output)
-            if not existing:
-                rollback.callback(output.unlink, missing_ok=True)
-        yield directory / paths[0].name
-        rollback.pop_all()
-
-    for path in directory.iterdir():
-        obsolete = path not in outputs and re.fullmatch(r"frame\.[0-9]{4,}\.(png|exr)", path.name)
-        if path in backups or (obsolete and path.is_file()):
-            try:
-                path.unlink()
-            except OSError as error:
-                print(f"Any Image: Could not remove old frame {path}: {error}")
+            path.unlink(missing_ok=True)
+        marker.unlink(missing_ok=True)
+        directory.rmdir()
+        session_sequences.discard(directory)
+        raise

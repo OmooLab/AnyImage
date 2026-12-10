@@ -5,7 +5,7 @@ description = "Fast image-guided structure building tools for Blender"
 readme = "README.md"
 requires-python = ">=3.11,<3.12"
 license = "GPL-3.0-or-later"
-dependencies = ["blendjob==0.1.32", "numpy>=1.26,<2.0", "scipy==1.17.1", "materialyoucolor==3.0.4", "pillow==12.1.1"]
+dependencies = ["blendjob==0.2.0", "numpy>=1.26,<2.0", "scipy==1.17.1", "materialyoucolor==3.0.4", "pillow==12.1.1"]
 
 [dependency-groups]
 dev = [
@@ -45,9 +45,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/anyimage", "tools", "nodes"]
-
-[tool.anyimage]
-full-only-dependencies = ["blendjob"]
 
 [tool.pytest.ini_options]
 # Keep native asserts: bpy 4.5 can crash at shutdown after assertion rewriting.

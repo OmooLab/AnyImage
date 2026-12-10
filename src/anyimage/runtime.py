@@ -4,7 +4,6 @@ import bpy
 from blendjob import JobRuntime
 from .preferences import server_location
 from .server import model_catalog
-from .common.frame_progress import PROGRESS_WIDTH
 
 
 ENVIRONMENT = {
@@ -13,8 +12,6 @@ ENVIRONMENT = {
         "numpy==2.4.2",
         "scipy==1.17.1",
         "pillow==12.1.1",
-        # Part of the installed BlendJob environment fingerprint until the next environment upgrade.
-        "trimesh==4.11.2",
     ],
     "platform_packages": {
         "windows": ["onnxruntime-directml==1.24.4"],
@@ -24,9 +21,7 @@ ENVIRONMENT = {
 
 
 def prepare_models(runtime):
-    runtime.submit("download_required_models", {
-        "models": list(model_catalog.DEFAULT_MODEL_KEYS), "online": bpy.app.online_access,
-    })
+    runtime.submit("download_required_models", {"online": bpy.app.online_access})
 
 
 runtime = JobRuntime(
@@ -34,7 +29,6 @@ runtime = JobRuntime(
     root=server_location,
     environment=ENVIRONMENT,
     post_setup=prepare_models,
-    config={"progress_width": PROGRESS_WIDTH},
 )
 
 

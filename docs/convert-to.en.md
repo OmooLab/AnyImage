@@ -2,7 +2,9 @@
 
 Turn an entire reference image into a textured mesh. Choose a plane, depth plane, relief, or panorama to suit your scene.
 
-Select a still reference image (Image Empty), right-click to open **Any Image**, and choose one of the conversions below. After conversion, you can keep adjusting the shape in its modifiers.
+Select a reference image (Image Empty), right-click to open **Any Image**, and choose one of the conversions below. After conversion, you can keep adjusting the shape in its modifiers.
+
+For video or image sequences, save the project before using **Convert to Plane**. It writes the playback range as a linear EXR sequence. The other conversions use the current frame.
 
 ## Convert to Plane
 

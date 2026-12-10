@@ -1,6 +1,6 @@
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import bpy
 import numpy as np
@@ -11,7 +11,7 @@ from anyimage.operators.remove_background import BackgroundInput
 from anyimage.common.image import image_rgba
 from anyimage.common.image_target import ImageEditTarget
 from anyimage.operators import remove_background
-from tests.support.image_texture import finish_steps, image_job_state, hdr_texture, texture, texture_context
+from tests.support.image_texture import image_job_state, next_call, resume_job, hdr_texture, texture, texture_context
 
 
 @pytest.mark.parametrize("move_image", [True, False], ids=["image-empty", "other-object"])
@@ -35,16 +35,15 @@ def test_undo_move_after_removing_rgb_background(tmp_path, move_image):
     np.save(alpha_path, mask[None])
     try:
         bpy.ops.ed.undo_push(message="Original image")
-        target, rgba = ImageEditTarget.capture(bpy.context)
-        operator = image_job_state(
-            remove_background.RemoveImageBackground, _image_target=target,
-            _background_input=BackgroundInput.prepare(owner.data, rgba, path=tmp_path / "input.npy"),
-        )
-        result = SimpleNamespace(file=lambda _: alpha_path)
+        rgba = image_rgba(owner.data)
+        operator = image_job_state(remove_background.RemoveImageBackground)
+        steps = operator.run(bpy.context)
         try:
-            list(remove_background.RemoveImageBackground.response(operator, bpy.context, result))
+            with patch.object(remove_background, "model_job_parameters", return_value={}):
+                next_call(steps)
+            list(resume_job(steps, SimpleNamespace(file=lambda _: alpha_path)))
         finally:
-            remove_background.RemoveImageBackground.cleanup(operator)
+            steps.close()
         np.testing.assert_array_equal(image_rgba(owner.data)[..., 3], mask)
 
         moved = owner if move_image else other
@@ -89,20 +88,20 @@ def test_hdr_background_undo_redo(hdr_texture, tmp_path, owner_kind, shared):
         owner = current_owner()
         return owner.data if owner_kind == "empty" else owner.image
 
-    def execute(operator, context):
-        owner = current_owner()
-        target_context = SimpleNamespace(object=owner, space_data=None) if owner_kind == "empty" else texture_context(owner)
-        operator._image_target, rgba = ImageEditTarget.capture(target_context)
-        operator._background_input = BackgroundInput.prepare(operator._image_target.image, rgba, path=tmp_path / "input.npy")
-        try:
-            list(operator.response(context, SimpleNamespace(file=lambda key: alpha_path)))
-        finally:
-            operator.cleanup()
-        return {"FINISHED"}
+    def predict(operator, name, parameters):
+        yield 0.5, "Removing background"
+        return SimpleNamespace(file=lambda _: alpha_path)
 
+    owner = current_owner()
+    target_context = SimpleNamespace(object=owner, space_data=None) if owner_kind == "empty" else texture_context(owner)
     operation = remove_background.RemoveImageBackground
     bpy.context.preferences.edit.use_global_undo = True
-    with patch.object(operation, "execute", execute), patch.object(operation, "poll", classmethod(lambda cls, context: True), create=True):
+    with (
+        patch.object(ImageEditTarget, "bind", return_value=ImageEditTarget.bind(target_context)),
+        patch.object(remove_background, "model_job_parameters", return_value={}),
+        patch.object(operation, "call", predict),
+        patch.object(operation, "poll", classmethod(lambda cls, context: True)),
+    ):
         bpy.utils.register_class(operation)
         try:
             bpy.ops.ed.undo_push(message="Before HDR removal")
@@ -124,33 +123,22 @@ def test_hdr_submission_failure_releases_preview_and_snapshot(hdr_texture, outco
     target = ImageEditTarget.bind(texture_context(hdr_texture))
     paths = []
     operation = remove_background.RemoveImageBackground
-    original_cleanup = operation.cleanup
-    original_execute = operation.execute
-    context = SimpleNamespace(window_manager=Mock(), window=None)
+    original_call = operation.call
 
-    def execute(operator, _context):
-        result = original_execute(operator, context)
-        if result == {"RUNNING_MODAL"}:
-            runtime._tick()
-            return operator.modal(context, SimpleNamespace(type="TIMER"))
-        return result
-
-    def cleanup(operator):
-        paths.append(operator._background_input.path)
-        assert paths[-1].is_file()
-        original_cleanup(operator)
+    def call(operator, name, parameters):
+        paths.append(Path(parameters["inputs"][0]).parent)
+        assert paths[-1].is_dir()
+        return original_call(operator, name, parameters)
 
     from anyimage.runtime import runtime
     with (
         patch.object(ImageEditTarget, "bind", return_value=target),
         patch.object(runtime, "can_submit", return_value=outcome == "raise"),
-        patch.object(runtime, "enable"),
         patch.object(runtime.server, "poll"),
         patch.object(runtime.server, "submit", side_effect=RuntimeError("Submission failed")),
-        patch.object(operation, "execute", execute),
         patch.object(operation, "poll", classmethod(lambda cls, context: True)),
         patch.object(remove_background, "model_job_parameters", return_value={}),
-        patch.object(operation, "cleanup", cleanup),
+        patch.object(operation, "call", call),
     ):
         bpy.utils.register_class(operation)
         try:
@@ -159,20 +147,22 @@ def test_hdr_submission_failure_releases_preview_and_snapshot(hdr_texture, outco
                 bpy.ops.anyimage.remove_image_background("EXEC_DEFAULT")
         finally:
             bpy.utils.unregister_class(operation)
-    assert len(paths) == 1 and not paths[0].parent.exists()
+    assert len(paths) == 1 and not paths[0].exists()
     assert not runtime.jobs
 
 
 def test_hdr_request_uses_alpha_output_and_current_still(hdr_texture):
     operation = remove_background.RemoveImageBackground
     operator = image_job_state(operation)
+    steps = operator.run(texture_context(hdr_texture))
     try:
         with patch.object(remove_background, "model_job_parameters", return_value={}):
-            parameters = finish_steps(operation.request(operator, texture_context(hdr_texture)))
+            parameters = next_call(steps).parameters
         assert Path(parameters["inputs"][0]).is_file()
         assert "start_frame" not in parameters and "video_frames" not in parameters
     finally:
-        operator.cleanup()
+        steps.close()
+    assert not Path(parameters["inputs"][0]).exists()
 
 
 @pytest.mark.parametrize("mode", ["STRAIGHT", "NONE"])

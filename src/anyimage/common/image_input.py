@@ -1,6 +1,7 @@
 """Prepare model inputs in the job directory."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 import tempfile
 
@@ -79,17 +80,19 @@ def save_ai_input(rgba, path):
     return Path(path)
 
 
-def prepare_edit_inputs(parameters, source):
-    """Set job inputs and return the temporary directory owned by the operator."""
+@contextmanager
+def edit_inputs(parameters, source):
+    """Keep snapshots alive through the server call and result writeback."""
     if source and not source["format"].is_float:
         parameters["inputs"] = [str(frame_path(source, i)) for i in range(source["count"])]
         if source["format"].alpha_mode != "STRAIGHT":
             parameters["alpha_mode"] = source["format"].alpha_mode
-        return None
-    temporary = tempfile.TemporaryDirectory(prefix="anyimage-input-")
-    directory = Path(temporary.name)
-    if source:
-        parameters["inputs"] = [str(directory / f"{i + 1:06}.npy") for i in range(source["count"])]
-    else:
-        parameters["inputs"] = [str(directory / "input.npy")]
-    return temporary
+        yield
+        return
+    with tempfile.TemporaryDirectory(prefix="anyimage-input-") as folder:
+        directory = Path(folder)
+        if source:
+            parameters["inputs"] = [str(directory / f"{i + 1:06}.npy") for i in range(source["count"])]
+        else:
+            parameters["inputs"] = [str(directory / "input.npy")]
+        yield directory

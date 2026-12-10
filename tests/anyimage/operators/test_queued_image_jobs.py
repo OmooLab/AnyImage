@@ -9,7 +9,7 @@ from PIL import Image
 
 from anyimage.operators.remove_background import BackgroundInput
 from anyimage.common.image import image_rgba
-from anyimage.common.image_input import prepare_ai_input, prepare_edit_inputs
+from anyimage.common.image_input import prepare_ai_input, edit_inputs
 from anyimage.common.image_target import ImageEditTarget
 from anyimage.runtime import runtime
 from tests.support.image_texture import write_result
@@ -39,22 +39,15 @@ def test_queued_edits_capture_inputs_and_apply_in_order(tmp_path, same_target, s
     inputs = []
 
     class Edit(runtime.JobOperator):
-        job_type = "remove_background"
-
-        def request(self, context):
-            self.target, rgba = ImageEditTarget.capture(context)
+        def run(self, context):
+            target, rgba = ImageEditTarget.capture(context)
             parameters = {}
-            self.temporary = prepare_edit_inputs(parameters, None)
-            self.source = BackgroundInput.prepare(self.target.image, rgba, path=parameters["inputs"][0])
-            inputs.append(self.source.path)
-            return {"input": str(self.source.path)}
-
-        def response(self, context, result):
-            self.source.apply(self.target, result.file("alpha"))
-            completed.append(self.target.owner)
-
-        def cleanup(self):
-            self.temporary.cleanup()
+            with edit_inputs(parameters, None):
+                source = BackgroundInput.prepare(target.image, rgba, path=parameters["inputs"][0])
+                inputs.append(source.path)
+                result = yield from self.call("remove_background", {"input": str(source.path)})
+                source.apply(target, result.file("alpha"))
+                completed.append(target.owner)
 
     states = {}
 
@@ -74,7 +67,7 @@ def test_queued_edits_capture_inputs_and_apply_in_order(tmp_path, same_target, s
 
     with (
         patch.object(runtime, "can_submit", return_value=True),
-        patch.object(runtime, "redraw_ui"), patch.object(runtime, "enable"),
+        patch.object(runtime, "_redraw_ui"), patch.object(runtime, "_ensure_timer"),
         patch.object(runtime.server, "submit"), patch.object(runtime.server, "poll"),
         patch.object(runtime.server, "mark_job_complete"),
         patch.object(runtime.server, "status", side_effect=states.__getitem__),

@@ -125,10 +125,12 @@ def image_user_settings(source_object):
     )
 
 
-def playback_frame(timing):
+def playback_frame(timing, scene_frame=None):
     """Map the scene frame to the one-based media frame."""
     start, offset, duration, cyclic = timing
-    position = bpy.context.scene.frame_current - start
+    if scene_frame is None:
+        scene_frame = bpy.context.scene.frame_current
+    position = scene_frame - start
     if duration > 0:
         position = position % duration if cyclic else min(max(position, 0), duration - 1)
     return offset + position + 1

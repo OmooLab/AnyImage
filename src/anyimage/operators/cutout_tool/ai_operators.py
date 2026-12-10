@@ -18,11 +18,10 @@ from ...properties import (
     cutout_edge_length_property,
 )
 from ...runtime import JobOperator
+from ...common.viewport import report_image_edit_exception
 from ...common.image_input import prepare_ai_input
 from ...common.ai import ai_ready, invoke_ai_setup_if_needed, geometry_job_parameters
 from ...common.depth_geometry import load_geometry_image
-from ...common.viewport import report_image_edit_exception
-from ...common.selection import ImageEditWarning
 from .object import CutoutSource, create_cutout_shape
 from .operators import (
     CreateCutoutShape, SelectCutoutSelection as SharedSelection,
@@ -38,10 +37,8 @@ class CutoutSelectionToShape(JobOperator, bpy.types.Operator):
     bl_label = "Cutout Selection to Shape"
     bl_description = "Build the image selection as a Cutout shape"
     bl_options = {"INTERNAL"}
-    job_type = "generate_cutout_artifacts"
     starting_message = "Generating Cutout artifacts"
 
-    _temporary = None
     source_object_name: bpy.props.StringProperty(options=_HIDDEN)
     selection_path_json: bpy.props.StringProperty(options=_HIDDEN)
     shape: bpy.props.StringProperty(default="SOLID", options=_HIDDEN)
@@ -56,38 +53,44 @@ class CutoutSelectionToShape(JobOperator, bpy.types.Operator):
         options=_HIDDEN,
     )
 
-    def execute(self, context):
+    _selection_input = None
+
+    def invoke(self, context, event):
         try:
-            source, rgba, selection = read_cutout_selection(self, CUTOUT_NODE_GROUP_NAMES)
-            setup_result = invoke_ai_setup_if_needed(self)
-            if setup_result is not None:
-                return setup_result
-            self.boundary_padding = configured_cutout_boundary_padding(context)
-            self._source_object, self._input_rgba, self._selection = source, rgba, selection
-        except (ImageEditWarning, OSError, RuntimeError, TypeError, ValueError) as error:
+            selection = read_cutout_selection(self, CUTOUT_NODE_GROUP_NAMES)
+        except (OSError, RuntimeError, TypeError, ValueError) as error:
             report_image_edit_exception(self, error)
             return {"CANCELLED"}
-        return super().execute(context)
+        setup = invoke_ai_setup_if_needed(self)
+        if setup is not None:
+            return setup
+        self._selection_input = selection
+        return self.execute(context)
 
-    def request(self, context):
+    def run(self, context):
+        source, rgba, selection = self._selection_input or read_cutout_selection(self, CUTOUT_NODE_GROUP_NAMES)
+        self._selection_input = None
+        self.boundary_padding = configured_cutout_boundary_padding(context)
         parameters = geometry_job_parameters(context)
-        self._cutout = CutoutSource.capture(context, self._source_object, self._selection.bounds, self._input_rgba)
-        left, top, right, bottom = self._selection.bounds
-        self._temporary = TemporaryDirectory(prefix="anyimage-input-", ignore_cleanup_errors=True)
-        input_path = prepare_ai_input(
-            self._source_object.data, self._input_rgba, bounds=self._selection.bounds,
-            path=Path(self._temporary.name) / "input.npy", max_input_size=configured_max_ai_input_size(context),
-        )
-        self._input_rgba = self._source_object = None
-        return {
-            **parameters,
-            "input": str(input_path),
-            "output_size": (right - left, bottom - top),
-            "generate_depth": self.shape in DEPTH_CUTOUT_SHAPES,
-        }
+        cutout = CutoutSource.capture(context, source, selection.bounds, rgba)
+        left, top, right, bottom = selection.bounds
+        with TemporaryDirectory(prefix="anyimage-input-", ignore_cleanup_errors=True) as folder:
+            input_path = prepare_ai_input(
+                source.data, rgba, bounds=selection.bounds,
+                path=Path(folder) / "input.npy", max_input_size=configured_max_ai_input_size(context),
+            )
+            del rgba, source
+            parameters = {
+                **parameters,
+                "input": str(input_path),
+                "output_size": (right - left, bottom - top),
+                "generate_depth": self.shape in DEPTH_CUTOUT_SHAPES,
+            }
 
-    def response(self, context, result):
-        source = self._cutout
+            result = yield from self.call("generate_cutout_artifacts", parameters)
+        return self.create_shape(context, cutout, selection, result)
+
+    def create_shape(self, context, source, selection, result):
         if source.collection != context.scene.collection and source.collection not in context.scene.collection.children_recursive:
             raise RuntimeError("The cutout collection is no longer available")
         normal_image = None
@@ -104,7 +107,7 @@ class CutoutSelectionToShape(JobOperator, bpy.types.Operator):
                     result.file("depth"), f"{source.image_name}_depth.exr", packed_alpha=True, pack=False,
                 )
             create_cutout_shape(
-                context, source, self.shape, self.edge_length, self._selection,
+                context, source, self.shape, self.edge_length, selection,
                 depth_image=depth_image, intrinsics=intrinsics,
                 normal_image=normal_image, alpha_threshold=self.alpha_threshold,
                 fine_outline=self.fine_outline, boundary_padding=self.boundary_padding,
@@ -118,12 +121,6 @@ class CutoutSelectionToShape(JobOperator, bpy.types.Operator):
                     bpy.data.images.remove(image, do_unlink=True)
             raise
         return f"{self.shape.replace('_', ' ').title()} is ready"
-
-    def cleanup(self):
-        if self._temporary is not None:
-            self._temporary.cleanup()
-            self._temporary = None
-        self._input_rgba = self._selection = self._source_object = self._cutout = None
 
 
 class SelectCutoutSelection(SharedSelection):

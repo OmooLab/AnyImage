@@ -198,7 +198,7 @@ class Preferences(PreferencesLite):
         else:
             storage_actions = location_row.row(align=True)
             storage_actions.operator("anyimage.migrate_storage", icon="FILE_FOLDER")
-            storage_actions.operator("anyimage.clear_storage", icon="TRASH")
+            storage_actions.operator("anyimage.clear_storage", text="", icon="TRASH")
             server.label(text="Installed", icon="CHECKMARK")
             draw_ai_setup(server, status)
 

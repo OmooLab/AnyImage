@@ -1,6 +1,6 @@
 # 转为立体全景
 
-`operators/convert_to_panorama.py` 将静态等距柱状 Image Empty 转换为径向深度表面。Operator 选取最大的居中 2:1 区域并提交任务，收到结果后创建对象并烘焙地形法线。`common/panorama.py` 为立体全景和独立的“转为世界环境”操作创建环境光照。
+`operators/convert_to_panorama.py` 将等距柱状 Image Empty 的当前帧 转换为径向深度表面。Operator 选取最大的居中 2:1 区域并提交任务，收到结果后创建对象并烘焙地形法线。`common/panorama.py` 为立体全景和独立的“转为世界环境”操作创建环境光照。
 
 ```mermaid
 flowchart TD

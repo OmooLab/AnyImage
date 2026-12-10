@@ -14,17 +14,14 @@ from anyimage.operators import depth_plane as conversion
 def test_native_server_controls_are_disabled_during_migration():
     from anyimage.runtime import runtime
 
-    classes = runtime.operator_classes()
-    for operator in classes:
-        bpy.utils.register_class(operator)
+    runtime.register()
     try:
         with patch.object(runtime, "state", return_value="MIGRATING"):
             for action in ("start_server", "stop_server", "restart_server"):
                 assert not getattr(bpy.ops.anyimage, action).poll()
             assert bpy.ops.anyimage.open_server_log.poll()
     finally:
-        for operator in reversed(classes):
-            bpy.utils.unregister_class(operator)
+        runtime.unregister()
 
 
 @pytest.mark.parametrize("module,operator,plane_type", [
@@ -39,7 +36,7 @@ def test_geometry_job_caps_hdr_before_submission_and_cleans_failed_input(module,
     reason = "Geometry generation failed"
     inputs = []
 
-    def reject(job_type, parameters, **kwargs):
+    def reject(self, name, parameters):
         path = Path(parameters["input"])
         assert (path.parent / "color.exr").is_file()
         assert "max_input_size" not in parameters
@@ -55,7 +52,7 @@ def test_geometry_job_caps_hdr_before_submission_and_cleans_failed_input(module,
         inputs.append(path)
         raise RuntimeError(reason)
 
-    monkeypatch.setattr(runtime, "submit", reject)
+    monkeypatch.setattr(operator, "call", reject)
     monkeypatch.setattr(ai, "require_environment", lambda: None)
     monkeypatch.setattr(ai, "require_model", lambda model: None)
     monkeypatch.setattr(module, "configured_max_ai_input_size", lambda context: 3)
@@ -94,14 +91,11 @@ def test_native_setup_operator_preserves_plain_error(capfd):
         patch.object(ai_setup.runtime, "state", return_value="UNAVAILABLE"),
         patch.object(ai_setup.runtime, "setup", side_effect=RuntimeError("Setup unavailable")),
     ):
-        classes = (*ai_setup.runtime.operator_classes(), ai_setup.SetupAIServer)
-        for cls in classes:
-            bpy.utils.register_class(cls)
+        bpy.utils.register_class(ai_setup.SetupAIServer)
         try:
             with pytest.raises(RuntimeError) as error:
                 bpy.ops.anyimage.setup_ai_server(location="D:/", use_mirror=False)
             assert str(error.value).strip() == "Error: Setup unavailable"
             assert "Traceback" not in capfd.readouterr().err
         finally:
-            for cls in reversed(classes):
-                bpy.utils.unregister_class(cls)
+            bpy.utils.unregister_class(ai_setup.SetupAIServer)

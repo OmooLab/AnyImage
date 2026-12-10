@@ -8,14 +8,12 @@ from ..ai_preferences import configured_device, configured_model
 from ..preferences import addon_preferences
 from ..runtime import JobOperator, ai_status, model_files_installed, require_environment, runtime
 from .animation import (
-    animation_needs_save, commit_sequence, result_playback,
-    publish_sequence, sequence_frame, sequence_output,
+    animation_needs_save, animation_source, commit_sequence, extract_frames, result_playback, sequence_output,
 )
 from .color_image import save_float_png
 from .hdr_image import save_hdr_image
 from .image import load_image_edit_result
-from .image_input import save_ai_input
-from .image_target import editable_ai_image
+from .image_target import editable_ai_image, push_edit_undo
 from ..server import model_catalog as shared_model_catalog
 
 
@@ -87,55 +85,34 @@ def geometry_job_parameters(context):
 class ImageEditJob(JobOperator):
     """Run an image edit on a still, or prepare and commit a sequence one frame at a time."""
 
-    _source = None
-    _temporary = None
-
     def invoke(self, context, _event):
         if animation_needs_save(self, editable_ai_image(context)):
             return {"CANCELLED"}
         setup = invoke_ai_setup_if_needed(self)
         return setup if setup is not None else self.execute(context)
 
-    def execute(self, context):
-        image = editable_ai_image(context)
-        if animation_needs_save(self, image):
-            return {"CANCELLED"}
-        if getattr(image, "source", None) == "MOVIE":
-            status = bpy.ops.anyimage.extract_frames(after_extract=self.job_type)
-            return {"FINISHED"} if "RUNNING_MODAL" in status else status
-        return JobOperator.execute(self, context)
+    def prepare_sequence(self, target, *, size=None):
+        if target.image.source == "MOVIE":
+            yield from extract_frames(target, animation_source(target.image, target.owner, size=size))
+            push_edit_undo("Extract Frames")
+        if target.image.source == "SEQUENCE":
+            return animation_source(target.image, target.owner, size=size)
 
-    def cleanup(self):
-        if self._temporary:
-            self._temporary.cleanup()
-        self._temporary = self._image_target = self._source = None
-
-    def prepare_frames(self, inputs):
-        label = bpy.app.translations.pgettext_iface("Preparing frames")
-        for index, path in enumerate(inputs):
-            with sequence_frame(self._source, index) as image:
-                save_ai_input(self.prepare_frame(image), path)
-            yield (index + 1) / len(inputs), f"{label} {index + 1}/{len(inputs)}"
-
-    def save_frames(self, path, operation, *, show_alpha=False):
+    def save_frames(self, target, source, frames, operation, *, show_alpha=False):
         from PIL import Image
 
-        target, source = self._image_target, self._source
         count = source["count"]
-        frames = load_result_frames(path, count)
         target.validate_binding()
         result_playback(target.owner, source)
         label = bpy.app.translations.pgettext_iface("Saving frames")
         linear = source["format"].is_float
         extension = "exr" if linear else "png"
-        with sequence_output(source, operation, extension=extension) as (directory, paths):
-            for index, frame in enumerate(frames):
-                pixels = self.result_frame(index, frame)
+        with sequence_output(source, operation, extension=extension) as paths:
+            for index, (path, pixels) in enumerate(zip(paths, frames, strict=True)):
                 if linear:
-                    save_hdr_image(pixels, paths[index])
+                    save_hdr_image(pixels, path)
                 else:
-                    Image.fromarray(pixels).save(paths[index], compress_level=1)
+                    Image.fromarray(pixels).save(path, compress_level=1)
                 yield (index + 1) / count, f"{label} {index + 1}/{count}"
             timing = result_playback(target.owner, source)
-            with publish_sequence(directory, paths) as first:
-                commit_sequence(target, first, timing, show_alpha=show_alpha)
+            commit_sequence(target, paths[0], timing, show_alpha=show_alpha)

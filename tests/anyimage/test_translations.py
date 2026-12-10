@@ -49,7 +49,7 @@ class TranslationsTest(BlenderTestCase):
         message = "Generating panorama view {index}/{total}"
         args = {"index": 3, "total": 12}
         job = Job(runtime, "work", {}, progress=0.25, message=message, message_args=args)
-        with patch.object(runtime, "jobs", [job]), patch.object(runtime, "redraw_ui"):
+        with patch.object(runtime, "jobs", [job]), patch.object(runtime, "_redraw_ui"):
             runtime.draw_jobs(layout)
             self.assertEqual(layout.progress.call_args.kwargs["text"], "Generating panorama view 3/12")
             with patch.object(self.fake_bpy.app.translations, "pgettext_iface",
@@ -81,7 +81,7 @@ class TranslationsTest(BlenderTestCase):
             ("Unknown diagnostic: {path}", {}, "Unknown diagnostic: {path}"),
             ("Downloading packages (mirror) {count}", {"count": "4/10"}, "依赖包下载中（镜像） 4/10"),
         )
-        with patch.object(runtime, "redraw_ui"):
+        with patch.object(runtime, "_redraw_ui"):
             for source, args, expected in cases:
                 job = Job(runtime, "work", {}, message=source, message_args=args)
                 with patch.object(self.fake_bpy.app.translations, "pgettext_iface",

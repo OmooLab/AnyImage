@@ -15,7 +15,7 @@ from anyimage.operators import upscale
 from anyimage.operators import depth_plane
 from anyimage.operators import remove_background as background
 from anyimage.runtime import runtime
-from tests.support.image_texture import finish_steps, image_job_state, texture, texture_context
+from tests.support.image_texture import image_job_state, next_call, resume_job, texture, texture_context
 
 
 def test_ai_input_limit_preserves_aspect_and_never_enlarges():
@@ -37,26 +37,21 @@ def test_three_jobs_submit_the_same_half_transparent_color(texture, monkeypatch,
     context = texture_context(texture)
     for module in (background, upscale):
         monkeypatch.setattr(module, "model_job_parameters", lambda _: {})
+    context.object = SimpleNamespace(type="EMPTY", empty_display_type="IMAGE", data=image)
     monkeypatch.setattr(depth_plane, "geometry_job_parameters", lambda _: {})
-    operations = (
-        (background.RemoveImageBackground, image_job_state(background.RemoveImageBackground)),
-        (upscale.UpscaleImage, image_job_state(upscale.UpscaleImage)),
-        (depth_plane.DepthPlaneJob, SimpleNamespace(_source_object=texture, _source_image=image, plane_type="DEPTH", _temporary=None)),
-    )
     snapshots = []
-    try:
-        for operation, state in operations:
-            request = operation.request(state, context)
-            if operation is not depth_plane.DepthPlaneJob:
-                request = finish_steps(request)
-            path = request["input"] if operation is depth_plane.DepthPlaneJob else request["inputs"][0]
+    for operation in (background.RemoveImageBackground, upscale.UpscaleImage, depth_plane.ConvertToDepthPlane):
+        steps = image_job_state(operation).run(context)
+        try:
+            request = next_call(steps).parameters
+            path = request["input"] if operation is depth_plane.ConvertToDepthPlane else request["inputs"][0]
             snapshots.append(np.load(path))
-            np.testing.assert_array_equal(np.load(path)[0, 0], (128, 64, 26, 128))
-        for snapshot in snapshots[1:]:
-            np.testing.assert_array_equal(snapshot, snapshots[0])
-    finally:
-        for operation, state in operations:
-            operation.cleanup(state)
+            np.testing.assert_array_equal(snapshots[-1][0, 0], (128, 64, 26, 128))
+        finally:
+            steps.close()
+        assert not Path(path).exists()
+    for snapshot in snapshots[1:]:
+        np.testing.assert_array_equal(snapshot, snapshots[0])
 
 
 def test_inverse_material_edits_roundtrip_source_samples(texture, tmp_path, monkeypatch):
@@ -70,15 +65,16 @@ def test_inverse_material_edits_roundtrip_source_samples(texture, tmp_path, monk
     state = image_job_state(upscale.UpscaleImage)
     monkeypatch.setattr(upscale, "model_job_parameters", lambda _: {})
     try:
-        request = finish_steps(upscale.UpscaleImage.request(state, context))
+        steps = state.run(context)
+        request = next_call(steps).parameters
         submitted = np.load(request["inputs"][0])
         np.testing.assert_array_equal(submitted, original)
         doubled = submitted.repeat(2, axis=0).repeat(2, axis=1)
         output = tmp_path / "upscale.npy"
         np.save(output, doubled[None])
-        list(state.response(bpy.context, SimpleNamespace(file=lambda key: output)))
+        list(resume_job(steps, SimpleNamespace(file=lambda key: output)))
     finally:
-        upscale.UpscaleImage.cleanup(state)
+        steps.close()
     image.reload()
     assert image.colorspace_settings.name == "AgX Base sRGB" and image.alpha_mode == "STRAIGHT"
     np.testing.assert_array_equal(np.rint(image_rgba(image) * 255), doubled)
@@ -120,8 +116,7 @@ def test_job_submits_visible_pixels_after_external_overwrite(module, tmp_path, m
     monkeypatch.setattr(ai, "require_model", lambda _model: None)
     submitted = []
 
-    def submit(job_type, steps, **kwargs):
-        parameters = finish_steps(steps)
+    def submit(self, name, parameters):
         path = Path(parameters["inputs"][0])
         snapshot = np.load(path)
         assert path.suffix == ".npy" and snapshot.shape == (16, 16, 4)
@@ -129,8 +124,8 @@ def test_job_submits_visible_pixels_after_external_overwrite(module, tmp_path, m
         submitted.append(path)
         raise RuntimeError("End of submission check")
 
-    monkeypatch.setattr(runtime, "submit", submit)
     cls = upscale.UpscaleImage if module is upscale else background.RemoveImageBackground
+    monkeypatch.setattr(cls, "call", submit)
     bpy.utils.register_class(cls)
     try:
         action = getattr(bpy.ops.anyimage, cls.bl_idname.split(".")[1])
@@ -154,7 +149,7 @@ def test_missing_model_stops_before_image_capture(operation, monkeypatch):
     monkeypatch.setattr(ai, "require_environment", lambda: None)
     monkeypatch.setattr(ai, "require_model", Mock(side_effect=RuntimeError("Download model first")))
     with pytest.raises(RuntimeError, match="Download model first"):
-        finish_steps(operation.request(image_job_state(operation), bpy.context))
+        next(image_job_state(operation).run(bpy.context))
     bind.assert_not_called()
 
 
@@ -177,7 +172,8 @@ def test_upscale_preserves_16bit_sdr_and_checks_hdr_edit_space(tmp_path, monkeyp
     operation = image_job_state(upscale.UpscaleImage)
     try:
         assert image.is_float and upscale.UpscaleImage.poll(bpy.context)
-        parameters = finish_steps(upscale.UpscaleImage.request(operation, bpy.context))
+        steps = operation.run(bpy.context)
+        parameters = next_call(steps).parameters
         snapshot = np.load(parameters["inputs"][0])
         assert snapshot.dtype == np.uint8
         np.testing.assert_array_equal(snapshot[0, 0], (gray, gray, gray, 255))
@@ -185,22 +181,23 @@ def test_upscale_preserves_16bit_sdr_and_checks_hdr_edit_space(tmp_path, monkeyp
         doubled = snapshot.repeat(2, axis=0).repeat(2, axis=1)
         output = tmp_path / "upscale.npy"
         np.save(output, doubled[None])
-        list(operation.response(bpy.context, SimpleNamespace(file=lambda key: output)))
+        list(resume_job(steps, SimpleNamespace(file=lambda key: output)))
         image.reload()
         assert image.is_float and image.colorspace_settings.name == space
-        upscale.UpscaleImage.cleanup(operation)
-        again = finish_steps(upscale.UpscaleImage.request(operation, bpy.context))
+        steps = operation.run(bpy.context)
+        again = next_call(steps).parameters
         np.testing.assert_array_equal(np.load(again["inputs"][0]), doubled)
         image.pixels[0] = 2
         image.update()
-        upscale.UpscaleImage.cleanup(operation)
+        steps.close()
+        steps = operation.run(bpy.context)
         if space == "Linear Rec.709":
-            assert np.load(finish_steps(upscale.UpscaleImage.request(operation, bpy.context))["inputs"][0]).dtype == np.float32
+            assert np.load(next_call(steps).parameters["inputs"][0]).dtype == np.float32
         else:
             with pytest.raises(ValueError, match="HDR upscale requires"):
-                finish_steps(upscale.UpscaleImage.request(operation, bpy.context))
+                next_call(steps).parameters
     finally:
-        upscale.UpscaleImage.cleanup(operation)
+        steps.close()
         bpy.data.objects.remove(owner, do_unlink=True)
         bpy.data.images.remove(image)
 
@@ -283,15 +280,15 @@ def test_linear_upscale_restores_signed_colors_and_alpha(tmp_path, monkeypatch, 
     monkeypatch.setattr(upscale, "model_job_parameters", lambda _: {})
     state = image_job_state(upscale.UpscaleImage)
     try:
-        request = finish_steps(upscale.UpscaleImage.request(state, SimpleNamespace(object=owner)))
+        steps = state.run(SimpleNamespace(object=owner))
+        request = next_call(steps).parameters
         assert "linear_hdr" not in request
         encoded = np.load(request["inputs"][0])
         np.testing.assert_allclose(encoded[..., :3], linear_rgb_to_srgb((rgba[..., :3] + .25) / 4.25))
         np.testing.assert_array_equal(encoded[..., 3], rgba[..., 3])
         output = tmp_path / "upscale.npy"
         np.save(output, encoded.repeat(2, 0).repeat(2, 1)[None])
-        list(state.response(bpy.context, SimpleNamespace(file=lambda key: output)))
-        state.cleanup()
+        list(resume_job(steps, SimpleNamespace(file=lambda key: output)))
         assert not Path(request["inputs"][0]).exists()
         image.reload()
         assert image.is_float and image.packed_file and image.file_format == "OPEN_EXR"
@@ -299,6 +296,6 @@ def test_linear_upscale_restores_signed_colors_and_alpha(tmp_path, monkeypatch, 
         actual = source_encoded_rgba(image, image_rgba(image))
         np.testing.assert_allclose(actual, rgba.repeat(2, 0).repeat(2, 1), atol=2e-6)
     finally:
-        upscale.UpscaleImage.cleanup(state)
+        steps.close()
         bpy.data.objects.remove(owner, do_unlink=True)
         bpy.data.images.remove(image)

@@ -7,6 +7,7 @@ from .common.image_target import editable_ai_image, is_image_object
 from .menus import SeamlessGroupMenu, draw_color_actions
 from .operators.convert_to_plane import ConvertToPlane
 from .operators.extract_frames import ExtractFrames
+from .operators.clean_sequences import CleanUnusedSequences
 from .operators.convert_to_world import ConvertToWorld
 from .operators.bake_mesh import BakeMesh
 from .operators.ai_setup import OpenAIEnvironmentSettings, SetupAIServer, UnloadModels, draw_ai_setup
@@ -162,6 +163,7 @@ class DangerZonePanel(bpy.types.Panel):
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw(self, _context):
-        row = self.layout.row()
-        row.operator_context = "INVOKE_DEFAULT"
-        row.operator("anyimage.clear_job_files", icon="TRASH")
+        column = self.layout.column()
+        column.operator_context = "INVOKE_DEFAULT"
+        column.operator("anyimage.clear_job_files", icon="TRASH")
+        column.operator(CleanUnusedSequences.bl_idname, icon="TRASH")

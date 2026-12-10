@@ -433,6 +433,7 @@ def modifier_value(modifier, identifier):
 def test_job_creates_cutout_after_source_is_deleted(tmp_path, monkeypatch, switch_selection):
     from types import SimpleNamespace
     from anyimage.operators.cutout_tool import ai_operators
+    from tests.support.image_texture import image_job_state, resume_job
     from PIL import Image
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -444,11 +445,12 @@ def test_job_creates_cutout_after_source_is_deleted(tmp_path, monkeypatch, switc
     owner.location = (2, 3, 4)
     bpy.context.collection.objects.link(owner)
     bpy.context.view_layer.update()
-    op = SimpleNamespace(_source_image=image, _source_object=owner, _input_rgba=image_data.image_rgba(image),
-                         _selection=cutout_geometry.cutout_selection_mask(image_data.image_rgba(image),
-                             SelectionPath(((4, 4), (28, 4), (28, 28), (4, 28)))),
+    rgba = image_data.image_rgba(image)
+    selection = cutout_geometry.cutout_selection_mask(rgba, SelectionPath(((4, 4), (28, 4), (28, 28), (4, 28))))
+    op = image_job_state(ai_operators.CutoutSelectionToShape,
                          shape="FLAT", edge_length=.1, alpha_threshold=.25, fine_outline=False,
                          boundary_padding=0, gesture="LASSO", report=lambda *_: None)
+    monkeypatch.setattr(ai_operators, "read_cutout_selection", lambda *_: (owner, rgba, selection))
     monkeypatch.setattr(ai_operators, "geometry_job_parameters", lambda _: {})
     monkeypatch.setattr(image_data, "pixel_digest", lambda _: pytest.fail("Cutout scanned the image for validation"))
     origin = next(area for area in bpy.context.screen.areas if area.type == "VIEW_3D")
@@ -456,7 +458,8 @@ def test_job_creates_cutout_after_source_is_deleted(tmp_path, monkeypatch, switc
     other.type = "VIEW_3D"
     with bpy.context.temp_override(area=origin):
         op._window, op._area, op._region = bpy.context.window, origin, bpy.context.region
-        ai_operators.CutoutSelectionToShape.request(op, bpy.context)
+        steps = op.run(bpy.context)
+        assert next(steps).name == "generate_cutout_artifacts"
     assert origin.spaces.active.shading.type == "SOLID"
     try:
         bpy.data.objects.remove(owner, do_unlink=True)
@@ -470,8 +473,8 @@ def test_job_creates_cutout_after_source_is_deleted(tmp_path, monkeypatch, switc
         Image.new("RGB", (24, 24), (128, 128, 255)).save(normal)
         bpy.ops.ed.undo_push(message="Source deleted")
         with bpy.context.temp_override(area=other):
-            with ai_operators.JobOperator._response_context(op, bpy.context) as context:
-                ai_operators.CutoutSelectionToShape.response(op, context, SimpleNamespace(file=lambda _: normal))
+            with op._step_context(bpy.context):
+                list(resume_job(steps, SimpleNamespace(file=lambda _: normal)))
             assert other.spaces.active.shading.type == "SOLID"
             assert origin.spaces.active.shading.type == "MATERIAL"
         obj = bpy.data.objects["Cutout placement"]
@@ -484,4 +487,4 @@ def test_job_creates_cutout_after_source_is_deleted(tmp_path, monkeypatch, switc
         assert bpy.ops.ed.undo() == {"FINISHED"}
         assert "Cutout placement" not in bpy.data.objects
     finally:
-        ai_operators.CutoutSelectionToShape.cleanup(op)
+        steps.close()

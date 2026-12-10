@@ -115,3 +115,32 @@ class FrameToolTest(BlenderTestCase):
         )
 
         self.assertEqual(self.image_frame.selected_frame_sources(context), (video, active))
+
+    def test_drag_dispatches_independent_frame_job(self):
+        module = self.image_frame
+        operator = module.FrameImages()
+        active = Mock()
+        operator._sources = (active,)
+        operator._start = (0, 0)
+        window = Mock()
+        context = SimpleNamespace(window=window, workspace=window.workspace, window_manager=Mock(), area=Mock())
+        # Blender restores the original header when the drag hint is cleared.
+        window.workspace.status_text_set.side_effect = lambda _: self.assertFalse(self.status_bar_draws)
+        release = SimpleNamespace(type="LEFTMOUSE", value="RELEASE", mouse_region_x=20, mouse_region_y=20)
+
+        start = Mock(return_value={"RUNNING_MODAL"})
+        frames = ((index / 2, "Frame Images") for index in (0, 1, 2))
+        with (
+            patch.object(module, "tool_cancelled", return_value=False),
+            patch.object(module, "selected_frame_sources", return_value=(active,)),
+            patch.object(module, "animation_needs_save", return_value=False),
+            patch.object(module, "apply_frame", return_value=frames),
+            patch.object(module.bpy, "ops", SimpleNamespace(anyimage=SimpleNamespace(composite_frame=start)), create=True),
+        ):
+            self.assertEqual(operator.modal(context, release), {"FINISHED"})
+            task = module.CompositeFrame()
+            task.bounds = (0, 0, 20, 20)
+            self.assertEqual(list(task.run(context)), [(0, "Frame Images"), (.5, "Frame Images"), (1, "Frame Images")])
+        start.assert_called_once_with("EXEC_DEFAULT", True, bounds=(0, 0, 20, 20))
+        window.workspace.status_text_set.assert_called_once_with(None)
+        context.window_manager.modal_handler_add.assert_not_called()

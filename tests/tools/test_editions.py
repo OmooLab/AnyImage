@@ -113,7 +113,7 @@ lite.register()
 settings = bpy.context.scene.anyimage_settings
 assert settings.cutout_edge_length > 0
 assert not hasattr(settings, 'cutout_generate_normal')
-assert not hasattr(lite.PreferencesLite, 'root')
+assert not hasattr(lite.PreferencesLite, 'storage_root')
 assert lite.runtime.server is None
 assert 'cancel_job' in dir(bpy.ops.anyimage)
 assert 'setup_server' not in dir(bpy.ops.anyimage)

@@ -41,12 +41,12 @@ class ServerLocationTest(BlenderTestCase):
 
     def test_save_failure_restores_previous_preference(self):
         preferences = self.fake_bpy.context.preferences.addons["anyimage"].preferences
-        previous = preferences.root
+        previous = preferences.storage_root
         ops = SimpleNamespace(wm=SimpleNamespace(save_userpref=Mock(return_value={"CANCELLED"})))
         with patch.object(self.fake_bpy, "ops", ops, create=True):
             with self.assertRaisesRegex(RuntimeError, "save"):
                 self.anyimage.preferences.server_location(self.target)
-        self.assertEqual(preferences.root, previous)
+        self.assertEqual(preferences.storage_root, previous)
 
     def test_save_persists_new_location(self):
         ops = SimpleNamespace(wm=SimpleNamespace(save_userpref=Mock(return_value={"FINISHED"})))

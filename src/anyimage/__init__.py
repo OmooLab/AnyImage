@@ -4,7 +4,7 @@ import bpy
 from .runtime import JobOperator, runtime
 
 from . import keymaps
-from .ai_preferences import Preferences, migrate_root_preference
+from .ai_preferences import Preferences
 from .common.color_reference import register_color_references, unregister_color_references
 
 from .operators.clipboard_image import PasteClipboardImage
@@ -174,7 +174,6 @@ def register():
     bpy.app.translations.register(__package__, TRANSLATIONS)
     for cls in CLASSES:
         bpy.utils.register_class(cls)
-    migrate_root_preference()
     bpy.types.Scene.anyimage_settings = bpy.props.PointerProperty(
         type=Settings)
     for tool, options in TOOLS:

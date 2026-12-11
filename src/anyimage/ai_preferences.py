@@ -37,16 +37,6 @@ def model_items(models):
     )
 
 
-def migrate_root_preference():
-    """Move the saved server location to the renamed Blender property once."""
-    preferences = addon_preferences()
-    if not isinstance(preferences, Preferences) or "storage_root" not in preferences:
-        return
-    if not preferences.is_property_set("root"):
-        preferences.root = preferences["storage_root"]
-    del preferences["storage_root"]
-
-
 def configured_model(property_name, preferences):
     models, default, _ = MODEL_PROPERTIES[property_name]
     model = getattr(preferences, property_name, default)
@@ -119,7 +109,7 @@ def geometry_model_items(_owner, _context):
 class Preferences(PreferencesLite):
     bl_idname = ADDON_PACKAGE
 
-    root: bpy.props.StringProperty(
+    storage_root: bpy.props.StringProperty(
         name="Server Root Folder",
         description=(
             "Choose where Any Image stores its AI environment, downloaded models, and job files."

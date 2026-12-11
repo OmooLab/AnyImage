@@ -33,15 +33,15 @@ def server_location(path=None):
     """Read the Server location or persist a new one in Blender preferences."""
     preferences = addon_preferences()
     if path is not None:
-        previous = preferences.root
-        preferences.root = str(path)
+        previous = preferences.storage_root
+        preferences.storage_root = str(path)
         try:
             if "FINISHED" not in bpy.ops.wm.save_userpref():
                 raise RuntimeError("Unable to save the Server location")
         except Exception:
-            preferences.root = previous
+            preferences.storage_root = previous
             raise
-    configured = getattr(preferences, "root", "")
+    configured = getattr(preferences, "storage_root", "")
     return Path(bpy.path.abspath(configured)) if configured else DEFAULT_ROOT
 
 

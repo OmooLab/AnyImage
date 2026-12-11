@@ -182,9 +182,9 @@ class PreferencesTest(BlenderTestCase):
         return operators
 
 
-def test_root_preference_upgrade(tmp_path):
+def test_saved_storage_root_is_used_directly(tmp_path):
     import bpy
-    from anyimage.ai_preferences import Preferences, migrate_root_preference
+    from anyimage.ai_preferences import Preferences
     from anyimage.preferences import server_location
 
     addons = bpy.context.preferences.addons
@@ -193,19 +193,10 @@ def test_root_preference_upgrade(tmp_path):
     try:
         addon.module = Preferences.bl_idname
         preferences = addon.preferences
-        default = server_location()
-        migrate_root_preference()
-        assert server_location() == default
-        previous = tmp_path / "custom" / ".anyimage"
-        preferences["storage_root"] = str(previous)
-        migrate_root_preference()
-        assert server_location() == previous
-        assert "storage_root" not in preferences
-        preferences["storage_root"] = str(tmp_path / "older")
-        migrate_root_preference()
-        assert server_location() == previous
-        assert "storage_root" not in preferences
-        assert not previous.exists()
+        custom = tmp_path / "custom" / ".anyimage"
+        preferences.storage_root = str(custom)
+        assert server_location() == custom
+        assert not custom.exists()
     finally:
         addons.remove(addon)
         bpy.utils.unregister_class(Preferences)

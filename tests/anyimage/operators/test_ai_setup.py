@@ -127,7 +127,7 @@ class AiSetupTest(BlenderTestCase):
             operator = self.ai_setup.SetupAIServer()
             operator.location = directory
             operator.use_mirror = True
-            self.fake_bpy.context.preferences.addons["anyimage"].preferences.root = str(Path(directory) / "current")
+            self.fake_bpy.context.preferences.addons["anyimage"].preferences.storage_root = str(Path(directory) / "current")
             original = self.anyimage.preferences.server_location()
             parameters = operator.setup_parameters()
             self.assertEqual(Path(parameters["target"]), Path(directory).resolve() / ".anyimage")

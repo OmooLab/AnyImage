@@ -47,6 +47,8 @@ def create_image_material(
         if highlight_threshold is None:
             highlight_threshold = estimate_highlight_threshold(color_image, panorama=panorama)
         material_inputs.inputs["Highlight Threshold"].default_value = highlight_threshold
+        if panorama:
+            material_inputs.inputs["Bump Scale"].default_value = 1.0
         if timing is not None:
             color_image.source = "SEQUENCE"
             set_playback(color_texture, timing)

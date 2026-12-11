@@ -116,7 +116,7 @@ def test_texture_layer_controls():
     roughness = inputs["Roughness Scale"]
     assert (roughness.default_value, roughness.max_value, roughness.subtype) == (1, 1, "FACTOR")
     assert (inputs["Bump Scale"].min_value, inputs["Bump Scale"].max_value) == (-10, 10)
-    assert inputs["Bump Scale"].default_value == 1
+    assert inputs["Bump Scale"].default_value == 0
     assert inputs["Alpha Scale"].subtype == "FACTOR"
     assert tuple(inputs["Normal Texture"].default_value) == (0.5, 0.5, 1, 1)
     assert inputs["Normal Scale"].default_value == 1

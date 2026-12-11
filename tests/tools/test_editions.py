@@ -28,7 +28,7 @@ def test_editions_share_every_non_entry_source():
 
 
 def test_lite_contents_and_dependencies(tmp_path):
-    wheel = tmp_path / "blendjob-0.2.0-py3-none-any.whl"
+    wheel = tmp_path / "blendjob-0.2.1-py3-none-any.whl"
     wheel.write_bytes(b"wheel")
     with patch.object(pack, "DIST_DIR", tmp_path):
         full = pack._build_extension("windows-x64", [wheel], "full")

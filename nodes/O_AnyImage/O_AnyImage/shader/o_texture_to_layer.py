@@ -15,7 +15,7 @@ class OTextureToLayer(CustomShaderGroup):
         roughness_scale = tree.inputs.float("Roughness Scale", 1.0, description="Adjust the overall surface roughness.", min_value=0.0, max_value=1.0, subtype="FACTOR")
         alpha_scale = tree.inputs.float("Alpha Scale", 1.0, description="Adjust opacity derived from color and texture alpha.", min_value=0.0, max_value=1.0, subtype="FACTOR")
         normal_scale = tree.inputs.float("Normal Scale", 1.0, description="Control the strength of surface detail from the normal map.", min_value=0.0, max_value=2.0)
-        bump_scale = tree.inputs.float("Bump Scale", 1.0, description="Control bump detail derived from image brightness. Negative values reverse the bumps. Zero disables the effect.", min_value=-10.0, max_value=10.0)
+        bump_scale = tree.inputs.float("Bump Scale", 0.0, description="Control bump detail derived from image brightness. Negative values reverse the bumps. Zero disables the effect.", min_value=-10.0, max_value=10.0)
         with tree.inputs.panel("Options", default_closed=True):
             highlight_threshold = tree.inputs.float("Highlight Threshold", 1.0, description="Increase emission from this brightness to four times it.", min_value=0.0001, max_value=2.0)
             roughness_contrast = tree.inputs.float("Roughness Contrast", -1.0, description="Positive values smooth dark areas; negative values smooth bright areas.", min_value=-1.0, max_value=1.0, subtype="FACTOR")

@@ -86,7 +86,7 @@ def test_plane_material_uses_default_specular():
     )
     assert np.isclose(shader.inputs["IOR"].default_value, 1.2)
     image_layer = _group_node(material_data.load_node_group(material_data.IMAGE_MATERIAL_NODE_GROUP_NAME), material.node_tree)
-    assert image_layer.inputs["Bump Scale"].default_value == 1.0
+    assert image_layer.inputs["Bump Scale"].default_value == 0.0
     assert not shader.inputs["Specular IOR Level"].is_linked
 
 

@@ -7,16 +7,16 @@ from tests.support.blender import BlenderTestCase
 
 def test_ai_environment_is_recognized_offline(tmp_path):
     import json
-    from blendjob.environment import environment_digest, environment_python
+    from blendjob.environment import environment_python, resolved_packages
     from anyimage.runtime import ENVIRONMENT, runtime
 
     python = environment_python(tmp_path)
     python.parent.mkdir(parents=True, exist_ok=True)
     python.touch()
     manifest = tmp_path / "manifest.json"
-    manifest.write_text(json.dumps({"environment_hash": "outdated"}))
+    manifest.write_text(json.dumps({"python": "3.12", "packages": []}))
     assert not runtime.inspect_installation(tmp_path)["environment_ready"]
-    manifest.write_text(json.dumps({"environment_hash": environment_digest(ENVIRONMENT)}))
+    manifest.write_text(json.dumps({"python": "3.12", "packages": [*resolved_packages(ENVIRONMENT), "extra==1"]}))
     assert runtime.inspect_installation(tmp_path)["environment_ready"]
 
 

@@ -142,7 +142,6 @@ BACKGROUND_REMOVAL = {
     'Remove Background': '移除背景',
     'Remove the image background with the selected AI model': '使用所选 AI 模型移除图像背景',
     'Preparing frames': '正在准备序列帧',
-    'Saving frames': '正在保存序列帧',
     'Starting image background removal': '背景移除启动中',
     'Removing background': '背景移除中',
     'Writing transparent PNG': '透明 PNG 写入中',

@@ -7,7 +7,7 @@ from ..preferences import addon_preferences
 from ..ai_preferences import configured_max_ai_input_size, configured_model
 from ..server.model_catalog import UPSCALE_MODELS
 from ..common.ai import ImageEditJob, load_float_edit_result, load_result_frames, model_job_parameters
-from ..common.animation import sequence_frame
+from ..common.animation import save_frames, sequence_frame, sequence_source
 from ..common.hdr_image import is_hdr_source, source_encoded_rgba
 from ..common.image import create_image_edit_result, image_size, image_rgba, is_animated_image
 from ..common.image_input import edit_inputs, prepare_ai_input, save_ai_input
@@ -123,7 +123,7 @@ class UpscaleImage(ImageEditJob, bpy.types.Operator):
             raise ValueError(bpy.app.translations.pgettext_rpt(
                 "Image long edge must be smaller than Maximum AI Input Size ({size} px)"
             ).format(size=max_input_size))
-        source = yield from self.prepare_sequence(target, size=size)
+        source = sequence_source(image, target.owner, size=size)
         with edit_inputs(parameters, source) as directory:
             inputs = parameters["inputs"]
             ranges = None
@@ -134,7 +134,7 @@ class UpscaleImage(ImageEditJob, bpy.types.Operator):
             result = yield from self.call("upscale_image", parameters)
             if source:
                 frames = upscaled_frames(target.image, source, result.file("upscale"), ranges)
-                yield from self.save_frames(target, source, frames, "upscale")
+                yield from save_frames(target, source, frames, "upscale")
             else:
                 target.validate_binding()
                 output = load_upscale_result(

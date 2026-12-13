@@ -8,8 +8,8 @@ import bpy
 
 from ... import JobOperator
 from ...common.animation import (
-    animation_needs_save, animation_source, current_frame, load_sequence, media_frames,
-    result_playback, sequence_output,
+    animation_needs_save, current_frame, load_sequence, sequence_input_ready,
+    result_playback, sequence_output, sequence_pixels, sequence_source,
 )
 from ...common.color_image import save_color_png
 from ...common.hdr_image import save_hdr_image
@@ -106,7 +106,7 @@ def apply_frame(context, source_objects, frame_quad):
         source.update(active=obj == active, name=obj.name)
         sources.append(source)
         if animated and is_animated_image(obj.data):
-            animations[obj] = animation_source(obj.data, obj)
+            animations[obj] = sequence_source(obj.data, obj)
             continue
         key = obj if is_animated_image(obj.data) else obj.data
         if key not in buffers:
@@ -153,7 +153,7 @@ def _composite_sequence(active, objects, sources, animations, quad, size, matrix
             for obj, source in zip(objects, sources):
                 if obj in animations:
                     clip = animations[obj]
-                    frames = media_frames(clip, _frame_indices(clip, scene_frames))
+                    frames = sequence_pixels(clip, _frame_indices(clip, scene_frames))
                     layers.append((source, clip["format"], stack.enter_context(closing(frames))))
             for index, path in enumerate(paths):
                 deadline = perf_counter() + 0.03
@@ -248,6 +248,12 @@ class FrameImages(bpy.types.Operator):
     def invoke(self, context, event):
         try:
             self._sources = selected_frame_sources(context)
+            if is_animated_image(self._sources[-1].data):
+                movie = next((obj for obj in self._sources if obj.data.source == "MOVIE"), None)
+                if movie is not None:
+                    with context.temp_override(object=movie):
+                        sequence_input_ready(self, movie.data, selected_movies=True)
+                    return {"CANCELLED"}
         except (TypeError, ValueError) as error:
             report_image_edit_exception(self, error)
             return {"CANCELLED"}

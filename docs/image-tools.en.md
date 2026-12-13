@@ -14,7 +14,7 @@ If the last selected image is a still, videos and sequences contribute their cur
 
 ## Extract video frames
 
-Save the project, select a video, then right-click and choose **Any Image > Extract Frames**. The tool saves the playback range as a PNG sequence and plays it in place. Extract Frames, Frame Images, and Convert to Plane are included in Lite. The status bar shows progress.
+Save the project, select a video, then right-click and choose **Any Image > Extract Frames**. The tool saves the playback range as a PNG sequence and plays it in place. When processing a whole clip from another tool, confirm extraction and run that tool again once the frames are ready. Extract Frames, Frame Images, and Convert to Plane are included in Lite. The status bar shows progress.
 
 Each output gets its own folder under `AnyImage/` next to the project. Copy these folders when moving your project. After reopening the project, go to **Any Image > Danger Zone > Clean Unused Sequences** in the 3D View sidebar to review the count and size of unused sequences. Deletion is permanent. Check whether other projects or backups still need the files first.
 

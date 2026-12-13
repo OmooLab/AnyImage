@@ -8,12 +8,13 @@ import numpy as np
 from PIL import Image
 import pytest
 
-from anyimage.common.animation import animation_source, extract_frames, frame_range, sequence_frame
+from anyimage.common.animation import animation_source, frame_range, sequence_frame
 from anyimage.common.color_image import linear_color_rgba, create_material_color_image
 from anyimage.common.color_space import srgb_to_linear_rgb
 from anyimage.common.image import image_rgba, image_user_settings, set_playback
 from anyimage.common.image_target import ImageEditTarget, object_image_texture
 from anyimage.operators.convert_to_plane import ConvertToPlane
+from anyimage.operators.color_match import MatchColorReference
 from anyimage.operators.extract_frames import ExtractFrames
 from anyimage.operators.clipboard_image import operators as clipboard_ops
 from anyimage.operators.upscale import UpscaleImage
@@ -23,6 +24,7 @@ from blendjob.server import JobCancelled
 from server.jobs import remove_background, upscale
 from server.models import onnx_ben2, onnx_upscale
 from tests.anyimage.server.support import FakeJobContext
+from tests.support.color_reference import create_rgba_image, registered_color_reference
 from tests.support.image_texture import finish_steps, image_job_state, next_call, resume_job, texture, texture_context
 
 
@@ -267,7 +269,7 @@ def test_animated_input_limit(request, fixture, width, monkeypatch):
     with pytest.raises(ValueError, match="Maximum AI Input Size"):
         next_call(job.run(context)).parameters
     if fixture == "movie_texture":
-        assert image_job_state(ExtractFrames).execute(context) == {"FINISHED"}
+        assert image_job_state(ExtractFrames, report=Mock()).execute(context) == {"FINISHED"}
     background = image_job_state(RemoveImageBackground)
     parameters = next_call(background.run(context)).parameters
     assert "max_input_size" not in parameters
@@ -373,14 +375,13 @@ def test_extract_frames_keeps_original_empty_when_selection_changes(movie_textur
 @pytest.mark.parametrize("existing", [False, True])
 def test_interrupted_extraction(movie_texture, tmp_path, existing):
     obj = active_reference("Clip", movie_texture.image)
-    target = ImageEditTarget.bind(bpy.context)
     media = animation_source(obj.data, obj)
     old = tmp_path / "AnyImage" / media["name"] / "frame.9999.png"
     if existing:
         old.parent.mkdir(parents=True)
         old.write_bytes(b"old")
     for cancel in (True, False):
-        frames = extract_frames(target, media)
+        frames = image_job_state(ExtractFrames).run(bpy.context)
         next(frames)
         if cancel:
             frames.close()
@@ -403,6 +404,7 @@ def test_remove_background_on_plane_and_movie(movie_texture, tmp_path, movie_fir
     set_playback(movie, (7, 5, 3, False))
     source = active_reference("Plane", movie.data)
     set_playback(source, (7, 5, 3, False))
+    assert image_job_state(ExtractFrames, report=Mock()).execute(bpy.context) == {"FINISHED"}
     assert image_job_state(ConvertToPlane, report=Mock()).execute(bpy.context) == {"FINISHED"}
     plane = bpy.context.object
     node = object_image_texture(plane)
@@ -410,14 +412,11 @@ def test_remove_background_on_plane_and_movie(movie_texture, tmp_path, movie_fir
     if not movie_first:
         jobs.append(sequence_job())
     bpy.context.view_layer.objects.active = movie
-    movie_job = image_job_state(RemoveImageBackground)
-    movie_job.steps = movie_job.run(bpy.context)
-    with patch("anyimage.operators.remove_background.model_job_parameters", return_value={}):
-        next(movie_job.steps)
+    assert image_job_state(ExtractFrames, report=Mock()).execute(bpy.context) == {"FINISHED"}
+    movie_job = sequence_job()
     if movie_first:
         bpy.context.view_layer.objects.active = plane
         jobs.append(sequence_job())
-    movie_job.parameters = next_call(movie_job.steps).parameters
     jobs.append(movie_job)
     assert bpy.context.object == (plane if movie_first else movie)
     for index, job in enumerate(reversed(jobs) if movie_first else jobs):
@@ -436,6 +435,7 @@ def test_movie_texture(movie_texture, tmp_path):
     original = texture.image
     obj = active_reference("Movie", texture.image)
     set_playback(obj, (7, 5, 3, False))
+    assert image_job_state(ExtractFrames, report=Mock()).execute(bpy.context) == {"FINISHED"}
     assert image_job_state(ConvertToPlane, report=Mock()).execute(bpy.context) == {"FINISHED"}
     node = object_image_texture(bpy.context.object)
     assert node.image.source == "SEQUENCE" and node.image != texture.image
@@ -446,11 +446,11 @@ def test_movie_texture(movie_texture, tmp_path):
     assert image_user_settings(texture) == (7, 5, 3, False)
     context = texture_context(texture)
     assert ExtractFrames.poll(context)
-    assert image_job_state(ExtractFrames).execute(context) == {"FINISHED"}
+    assert image_job_state(ExtractFrames, report=Mock()).execute(context) == {"FINISHED"}
     edit = sequence_job(context=context)
     assert not texture.image.is_dirty
     extracted = Path(edit.parameters["inputs"][0])
-    assert extracted.parent == tmp_path / "AnyImage/movie"
+    assert extracted.parent == tmp_path / "AnyImage/movie.001"
     result = remove(edit, tmp_path / "job")
     finish_steps(resume_job(edit.steps, result))
     assert extracted.is_file()
@@ -461,31 +461,58 @@ def test_movie_texture(movie_texture, tmp_path):
             assert abs(image.getpixel((0, 0))[0] - (i + 4) * 20) < 5
 
 
-@pytest.mark.parametrize("operation", [RemoveImageBackground, UpscaleImage])
-@pytest.mark.parametrize("cancel", [True, False])
-def test_movie_extraction_then_edit(movie_texture, operation, cancel, tmp_path):
+@pytest.mark.parametrize("operation", [RemoveImageBackground, UpscaleImage, ConvertToPlane, MatchColorReference])
+def test_movie_batch_requests_extraction(movie_texture, operation, tmp_path):
+    owner = active_reference("Movie", movie_texture.image)
+    job = image_job_state(operation, report=Mock(), execute=Mock())
+    with patch("anyimage.common.animation.bpy.ops") as ops:
+        assert job.invoke(bpy.context, None) == {"CANCELLED"}
+        ops.anyimage.extract_frames.assert_called_once_with(
+            "INVOKE_DEFAULT", True, tool_label=operation.bl_label, selected_movies=False,
+        )
+    job.execute.assert_not_called()
+    assert owner.data.source == "MOVIE" and not (tmp_path / "AnyImage").exists()
+
+
+def test_extract_frames_direct_invoke_skips_confirmation(movie_texture):
     context = texture_context(movie_texture)
-    job = image_job_state(operation)
-    steps = job.run(context)
-    with patch(f"{operation.__module__}.model_job_parameters", return_value={}):
-        assert next(steps)[0] == 1 / 3
-    assert len(list((tmp_path / "AnyImage").glob("*/frame.*.png"))) == 1
-    if cancel:
-        steps.close()
-        assert not list((tmp_path / "AnyImage").iterdir())
-        assert movie_texture.image.source == "MOVIE"
-    else:
-        other = movie_texture.id_data.nodes.new("ShaderNodeTexImage")
-        movie_texture.id_data.nodes.active = other
-        call = next_call(steps)
-        assert call.name == ("remove_background" if operation is RemoveImageBackground else "upscale_image")
-        assert movie_texture.image.source == "SEQUENCE"
-        assert image_user_settings(movie_texture) == (7, 5, 3, True)
-        assert other.image is None
-        assert movie_texture.id_data.nodes.active == other
-        assert [Path(path).name for path in call.parameters["inputs"]] == [f"frame.{i:04}.png" for i in (6, 7, 8)]
-        steps.close()
-        assert len(list((tmp_path / "AnyImage").glob("*/frame.*.png"))) == 3
+    context.window_manager = Mock()
+    extract = image_job_state(ExtractFrames, tool_label="", execute=Mock(return_value={"RUNNING_MODAL"}))
+
+    assert extract.invoke(context, None) == {"RUNNING_MODAL"}
+    extract.execute.assert_called_once_with(context)
+    context.window_manager.invoke_confirm.assert_not_called()
+
+
+def test_frame_tool_confirms_selected_movies_once(movie_texture, tmp_path):
+    from anyimage.operators.frame_tool import FrameImages
+
+    clip = active_reference("First", movie_texture.image)
+    second = active_reference("Second", movie_texture.image)
+    for obj in (clip, second):
+        obj.select_set(True)
+        set_playback(obj, (7, 5, 3, False))
+    tool = image_job_state(FrameImages)
+    with patch("anyimage.operators.frame_tool.operators.selected_frame_sources", return_value=(clip, second)), \
+            patch("anyimage.common.animation.bpy.ops") as ops:
+        assert tool.invoke(bpy.context, None) == {"CANCELLED"}
+        ops.anyimage.extract_frames.assert_called_once_with(
+            "INVOKE_DEFAULT", True, tool_label=FrameImages.bl_label, selected_movies=True,
+        )
+    manager = Mock()
+    manager.invoke_confirm.return_value = {"RUNNING_MODAL"}
+    context = SimpleNamespace(object=second, selected_objects=(clip, second), window_manager=manager)
+    extract = image_job_state(ExtractFrames, tool_label=FrameImages.bl_label, selected_movies=True)
+    assert extract.invoke(context, None) == {"RUNNING_MODAL"}
+    manager.invoke_confirm.assert_called_once_with(
+        extract, None, title=FrameImages.bl_label, icon="NONE",
+        message="Extract frames, then run the tool again.", confirm_text="Extract Frames",
+    )
+    assert not (tmp_path / "AnyImage").exists()
+    context.selected_objects = ()
+    finish_steps(extract.run(context))
+    assert clip.data.source == second.data.source == "SEQUENCE"
+    assert len(list((tmp_path / "AnyImage").glob("*/frame.*.png"))) == 6
 
 
 def test_sequence_undo_redo_and_parallel_result(empty, tmp_path):
@@ -635,6 +662,7 @@ def test_convert_to_plane_keeps_new_selection(request, media):
     if media == "movie_texture":
         item = active_reference("Video", item.image)
         set_playback(item, (7, 5, 3, False))
+        assert image_job_state(ExtractFrames, report=Mock()).execute(bpy.context) == {"FINISHED"}
     name = item.name
     item.select_set(True)
     context = SimpleNamespace(object=item, window=None, window_manager=Mock(), scene=bpy.context.scene,
@@ -867,22 +895,68 @@ def test_current_sequence_frame(empty, tmp_path, scene_frame, red):
 
 
 def test_current_movie_frame(movie_texture, tmp_path):
+    from anyimage.operators.color_match import SetColorReference
+
     bpy.context.scene.frame_set(8)
     before = set(bpy.data.images)
-    target, rgba = ImageEditTarget.capture(texture_context(movie_texture))
+    context = texture_context(movie_texture)
+    target, rgba = ImageEditTarget.capture(context)
     assert abs(rgba[0, 0, 0] * 255 - 120) < 5
     assert target.image == movie_texture.image and target.image.source == "MOVIE"
     assert set(bpy.data.images) == before and not (tmp_path / "AnyImage").exists()
 
-    from anyimage.operators.color_match import SetColorReference, MatchColorReference
-
-    context = texture_context(movie_texture)
-    op = Mock()
-    assert SetColorReference.execute(op, context) == {"FINISHED"}, op.report.call_args
+    assert SetColorReference.poll(context)
+    assert SetColorReference.execute(Mock(), context) == {"FINISHED"}
+    reference = context.scene.anyimage_settings.color_reference
     bpy.context.scene.frame_set(9)
-    assert MatchColorReference.execute(op, context) == {"FINISHED"}, op.report.call_args
-    assert movie_texture.image.source not in {"MOVIE", "SEQUENCE"} and movie_texture.image.packed_file
+    assert reference.source not in {"MOVIE", "SEQUENCE"} and reference.packed_file
+    np.testing.assert_allclose(image_rgba(reference), rgba, atol=1 / 255)
+    assert set(bpy.data.images) == before | {reference}
+    assert movie_texture.image == target.image and image_user_settings(movie_texture) == (7, 5, 3, False)
     assert not (tmp_path / "AnyImage").exists()
+
+
+@pytest.mark.parametrize("media", ["movie_texture", "linear_sequence"])
+def test_match_color_batch(request, media, registered_color_reference, tmp_path):
+    from anyimage.operators.color_match import MatchColorSequence
+
+    owner = request.getfixturevalue(media)
+    movie = media == "movie_texture"
+    if movie:
+        owner = active_reference("Clip", owner.image)
+        set_playback(owner, (7, 5, 3, False))
+        assert image_job_state(ExtractFrames, report=Mock()).execute(bpy.context) == {"FINISHED"}
+    original = owner.data
+    reference = create_rgba_image("Reference", np.full((4, 4, 4), (.8, .2, .1, 1)))
+    bpy.context.scene.anyimage_settings.color_reference = reference
+    images = set(bpy.data.images)
+    identity_mapping = "[[[0,0,0]], [[0,0]], [0], [0]]"
+    steps = MatchColorSequence.run(SimpleNamespace(mapping=identity_mapping, color=.5, lightness=0), bpy.context)
+    assert next(steps)[0] == (1 / 3 if movie else .5)
+    steps.close()
+    assert owner.data == original and set(bpy.data.images) == images
+    assert not list((tmp_path / "AnyImage").glob("*_match*"))
+
+    original_path = original.filepath
+    bpy.ops.ed.undo_push(message="Before color match")
+    assert bpy.ops.anyimage.match_color_reference("EXEC_DEFAULT", True) == {"FINISHED"}
+    assert owner.data.source == "SEQUENCE"
+    assert image_user_settings(owner) == ((7, 5, 3, True) if movie else (76, 0, 2, True))
+    source = animation_source(owner.data, owner)
+    assert Path(source["path"]).suffix == (".png" if movie else ".exr")
+    for index in range(source["count"]):
+        with sequence_frame(source, index) as frame:
+            pixels = image_rgba(frame)
+            if movie:
+                assert pixels[0, 0, 0] > pixels[0, 0, 1]
+            else:
+                assert pixels[1, 1, 0] > 1
+                np.testing.assert_allclose(pixels[1, 1, 3], .5)
+    result_path = owner.data.filepath
+    assert bpy.ops.ed.undo() == {"FINISHED"}
+    assert bpy.data.objects["Clip"].data.filepath == original_path
+    assert bpy.ops.ed.redo() == {"FINISHED"}
+    assert bpy.data.objects["Clip"].data.filepath == result_path
 
 
 def test_current_frame_reference_and_mask(empty, tmp_path):
@@ -945,8 +1019,10 @@ def test_unsaved_sequence_match_color_and_world(tmp_path):
         bpy.context.scene.frame_set(2)
         assert MatchColorReference.poll(context)
         op = Mock()
-        assert MatchColorReference.execute(op, context) == {"FINISHED"}, op.report.call_args
-        assert obj.data != source and obj.data.packed_file and other.data == source
+        assert MatchColorReference.invoke(op, context, None) == {"CANCELLED"}
+        assert MatchColorReference.execute(op, context) == {"CANCELLED"}
+        op.report.assert_called_with({"WARNING"}, "Save the Blender file before processing a video or image sequence")
+        assert obj.data == other.data == source
         assert source.source == "SEQUENCE"
         bpy.context.view_layer.objects.active = other
         assert ConvertToWorld.poll(bpy.context)

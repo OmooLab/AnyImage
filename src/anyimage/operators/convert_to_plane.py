@@ -2,7 +2,7 @@ import bpy
 
 from .. import JobOperator
 from ..common.animation import (
-    animation_needs_save, animation_source, media_frames, result_playback, sequence_output,
+    result_playback, sequence_input_ready, sequence_output, sequence_pixels, sequence_source,
 )
 from ..common.image import image_base_name, image_empty_bounds, is_animated_image, is_image_empty
 from ..common.material import create_image_material
@@ -35,7 +35,7 @@ class ConvertToPlane(JobOperator, bpy.types.Operator):
 
     def invoke(self, context, event):
         owner = context.object
-        if animation_needs_save(self, owner.data):
+        if not sequence_input_ready(self, owner.data):
             return {"CANCELLED"}
         return self.execute(context)
 
@@ -47,11 +47,11 @@ class ConvertToPlane(JobOperator, bpy.types.Operator):
             apply_material_preview(context)
             return
         original = owner.data
-        source = animation_source(original, owner)
+        source = sequence_source(original, owner)
         count = source["count"]
         label = bpy.app.translations.pgettext_iface("Converting to Plane")
         with sequence_output(source, "plane", extension="exr") as paths:
-            for index, rgba in enumerate(media_frames(source)):
+            for index, rgba in enumerate(sequence_pixels(source)):
                 write_material_color(paths[index], source["format"], rgba)
                 yield (index + 1) / count, f"{label} {index + 1}/{count}"
             if not is_image_empty(owner) or owner.data != original or owner.name not in context.scene.objects:

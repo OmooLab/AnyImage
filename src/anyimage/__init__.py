@@ -9,7 +9,7 @@ from .common.color_reference import register_color_references, unregister_color_
 
 from .operators.clipboard_image import PasteClipboardImage
 from .operators.bake_mesh import BakeMesh
-from .operators.color_match import MatchColorReference, SetColorReference
+from .operators.color_match import MatchColorReference, MatchColorSequence, SetColorReference
 from .operators.convert_to_plane import ConvertToPlane
 from .operators.extract_frames import ExtractFrames
 from .operators.clean_sequences import CleanUnusedSequences
@@ -92,6 +92,7 @@ CLASSES = (
     PasteClipboardImage,
     BakeMesh,
     SetColorReference,
+    MatchColorSequence,
     MatchColorReference,
     ConvertToPlane,
     ExtractFrames,

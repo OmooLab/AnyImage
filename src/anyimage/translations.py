@@ -3,6 +3,9 @@
 
 # 公共界面与图像目标
 COMMON = {
+    'Extract frames, then run the tool again.': '请先提取视频帧，再运行工具。',
+    'Extract Frames before processing a video': '请先提取视频帧，再运行工具',
+    'Saving frames': '正在保存序列帧',
     'Danger Zone': '危险操作',
     'Clean Unused Sequences': '清理未使用的序列',
     'Delete unused Any Image sequences from previous sessions': '删除以往会话生成且当前工程未使用的 Any Image 序列',
@@ -73,7 +76,9 @@ CLIPBOARD = {
     'Cannot read the video': '无法读取视频',
     'Extract Frames': '提取帧',
     'Extracting Frames': '正在提取帧',
-    'Save the playback range as a PNG sequence and use it on this Image Empty': '将播放范围保存为 PNG 序列并用于当前图像空物体',
+    'Replace the video with a PNG sequence of its playback range': '将视频替换为播放范围内的 PNG 序列',
+    'Video frames extracted': '视频帧已提取',
+    'Expected a video': '需要视频输入',
 }
 
 

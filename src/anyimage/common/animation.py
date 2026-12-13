@@ -6,6 +6,7 @@ from pathlib import Path
 
 import bpy
 
+from .hdr_image import save_hdr_image
 from .image import (
     MOVIE_EXTENSIONS, ImageFormat, byte_pixels, image_base_name, image_rgba, image_size, image_user_settings,
     is_animated_image, media_path, owner_image, playback_frame, set_edit_settings,
@@ -78,6 +79,18 @@ def animation_needs_save(operator, image):
         operator.report({"WARNING"}, SAVE_REQUIRED)
         return True
     return False
+
+
+def sequence_input_ready(operator, image, *, selected_movies=False):
+    """Check the project and offer frame extraction before starting a batch tool."""
+    if animation_needs_save(operator, image):
+        return False
+    if getattr(image, "source", None) == "MOVIE":
+        bpy.ops.anyimage.extract_frames(
+            "INVOKE_DEFAULT", True, tool_label=operator.bl_label, selected_movies=selected_movies,
+        )
+        return False
+    return True
 
 
 def validate_playback(owner):
@@ -175,32 +188,34 @@ def sequence_frame(source, index):
         yield image
 
 
-def media_frames(source, indices=None):
-    if indices is None:
-        indices = range(source["count"])
-    if source["digits"]:
-        for index in indices:
-            with sequence_frame(source, index) as image:
-                rgba = image_rgba(image)
-            yield rgba
-    else:
-        yield from movie_frames(source, indices)
+def sequence_source(image, owner, *, size=None):
+    if image.source == "MOVIE":
+        raise ValueError("Extract Frames before processing a video")
+    if image.source == "SEQUENCE":
+        return animation_source(image, owner, size=size)
 
 
-def movie_frames(source, indices=None):
-    """Decode the selected frames on a disposable Blender Image, one per iteration."""
+def sequence_pixels(source, indices=None):
     if indices is None:
         indices = range(source["count"])
+    for index in indices:
+        with sequence_frame(source, index) as image:
+            rgba = image_rgba(image)
+        yield rgba
+
+
+def movie_frames(source):
+    """Decode the playback range on a disposable Blender Image, one frame at a time."""
     reader = bpy.data.images.load(source["path"], check_existing=False)
     try:
         width, height = source["size"]
         if reader.source != "MOVIE" or tuple(reader.size) != (width, height) or reader.is_float:
             raise ValueError("Expected a readable SDR movie")
-        for index in indices:
+        for index in range(source["count"]):
             number = source["start"] + index
             # A same-size scale selects the requested buffer and marks it dirty.
             reader.scale(width, height, frame=number)
-            pixels = image_rgba(reader)
+            pixels = byte_pixels(image_rgba(reader))
             reader.buffers_free()
             yield pixels
     finally:
@@ -219,9 +234,26 @@ def load_sequence(first, source_image):
     return image
 
 
-def commit_sequence(target, first, timing, *, show_alpha=False):
-    image = load_sequence(first, target.image)
-    target.commit(image, timing=timing, show_alpha=show_alpha)
+def save_frames(target, source, frames, operation=None, *, show_alpha=False, progress_label="Saving frames"):
+    """Save byte RGBA or linear float frames and commit the completed sequence."""
+    from PIL import Image
+
+    count = source["count"]
+    target.validate_binding()
+    result_playback(target.owner, source)
+    label = bpy.app.translations.pgettext_iface(progress_label)
+    linear = source["format"].is_float
+    extension = "exr" if linear else "png"
+    with sequence_output(source, operation, extension=extension) as paths:
+        for index, (path, pixels) in enumerate(zip(paths, frames, strict=True)):
+            if linear:
+                save_hdr_image(pixels, path)
+            else:
+                Image.fromarray(pixels).save(path, compress_level=1)
+            yield (index + 1) / count, f"{label} {index + 1}/{count}"
+        target.validate_binding()
+        timing = result_playback(target.owner, source)
+        target.commit(load_sequence(paths[0], target.image), timing=timing, show_alpha=show_alpha)
 
 
 def sequence_manifest(project, paths):
@@ -242,20 +274,6 @@ def start_sequence_session(_filepath):
 
 
 start_sequence_session._bpy_persistent = True
-
-
-def extract_frames(target, source):
-    from PIL import Image
-
-    count = source["count"]
-    label = bpy.app.translations.pgettext_iface("Extracting Frames")
-    with sequence_output(source, extension="png") as paths:
-        for index, rgba in enumerate(movie_frames(source)):
-            Image.fromarray(byte_pixels(rgba)).save(paths[index], compress_level=1)
-            yield (index + 1) / count, f"{label} {index + 1}/{count}"
-        target.validate_binding()
-        timing = result_playback(target.owner, source)
-        commit_sequence(target, paths[0], timing)
 
 
 @contextmanager

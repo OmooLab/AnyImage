@@ -57,6 +57,7 @@ class AddonRegistrationTest(BlenderTestCase):
         self.assertNotIn(frame_tool, self.anyimage.CLASSES)
         self.assertEqual(frame_tool.bl_operator, frame_operator.bl_idname)
         for addon in (self.anyimage, self.lite_addon):
+            self.assertIn(addon.MatchColorSequence, addon.CLASSES)
             self.assertIn(addon.CompositeFrame, addon.CLASSES)
             self.assertEqual(addon.CompositeFrame.bl_options, {"INTERNAL", "UNDO"})
         rectify_tool = self.tools.RectifyTool

@@ -12,7 +12,7 @@ Press **N** in the 3D View to open the sidebar, then go to **Any Image > Color M
 
 Select the reference image object or Any Image image model you want to adjust, then right-click and choose **Any Image > Match Color Reference**. For a material texture, select an **Image Texture** node with an image in the Shader Editor, then run the tool from the context menu.
 
-Choose different images for the reference and target. Setting a video or sequence as the reference saves a still copy of its current frame. Matching an animated target also uses only the current frame.
+Choose different images for the reference and target. Setting a video or sequence as the reference saves a still copy of its current frame. For a sequence, preview the match on a representative frame. Confirm to apply its color mapping and strengths throughout the playback range. For a video, confirm frame extraction first, then run Match Color Reference again.
 
 Use the following controls during the preview.
 

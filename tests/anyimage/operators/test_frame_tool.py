@@ -66,8 +66,8 @@ class FrameToolTest(BlenderTestCase):
         )
 
     def test_frame_modal_can_start_outside_source_projection(self):
-        active = SimpleNamespace(name="Active")
-        other = SimpleNamespace(name="Other")
+        active = image_empty("Active")
+        other = image_empty("Other")
         redraw = Mock()
         status = Mock()
         modal_handler_add = Mock()

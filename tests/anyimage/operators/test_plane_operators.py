@@ -7,11 +7,12 @@ from tests.support.blender import BlenderTestCase
 
 class PlaneOperatorsTest(BlenderTestCase):
     def test_plane_rejects_missing_animated_media(self):
-        for kind in ("MOVIE", "SEQUENCE"):
+        for kind, message in (("MOVIE", "Extract Frames before processing a video"),
+                              ("SEQUENCE", "Animated image requires a readable external file")):
             for duration in (1, 24):
                 source = SimpleNamespace(data=SimpleNamespace(source=kind, frame_duration=duration))
                 operator = self.convert_to_plane.ConvertToPlane()
-                with self.assertRaisesRegex(ValueError, "Animated image requires a readable external file"):
+                with self.assertRaisesRegex(ValueError, message):
                     next(operator.run(SimpleNamespace(object=source)))
 
     def test_depth_plane_requests_ai_setup_for_movie_and_still(self):

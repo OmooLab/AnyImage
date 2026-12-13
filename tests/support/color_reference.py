@@ -6,7 +6,7 @@ import pytest
 from anyimage import properties
 from anyimage.common import color_reference as reference_cache
 from anyimage.common.image import CLIPBOARD_HASH_PROPERTY
-from anyimage.operators.color_match import MatchColorReference, SetColorReference
+from anyimage.operators.color_match import MatchColorReference, MatchColorSequence, SetColorReference
 
 
 def create_rgba_image(name, rgba, *, floating=False):
@@ -59,7 +59,7 @@ def registered_color_reference():
             type=properties.SettingsLite,
         )
     registered_operators = []
-    for operator in (MatchColorReference, SetColorReference):
+    for operator in (MatchColorSequence, MatchColorReference, SetColorReference):
         try:
             bpy.utils.register_class(operator)
             registered_operators.append(operator)

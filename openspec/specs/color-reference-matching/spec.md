@@ -17,11 +17,19 @@
 - **THEN** 新 Image 成为唯一颜色参考，旧 Image 不再作为后续匹配来源
 
 #### Scenario: An animated image is selected as reference
-- **WHEN** 当前目标为 Movie、Sequence 或其他动画图片
-- **THEN** `Set Color Reference` 不可执行，当前颜色参考保持不变
+- **WHEN** 用户在视频或编号序列上执行 `Set Color Reference`
+- **THEN** 当前 Scene 的颜色参考指向当前显示帧的静态副本
 
 ### Requirement: Matching requires one valid reference and target
-系统 SHALL 仅在当前 Scene 存在有效静态颜色参考且当前上下文可解析不同的有效静态目标 Image 时允许执行 `Match Color Reference`。系统 MUST NOT 在参考缺失或失效时回退到其他图片。
+系统 SHALL 在当前 Scene 存在有效静态颜色参考且当前上下文可解析不同的有效目标 Image 时启用 `Match Color Reference`。静态图与编号序列可直接匹配，视频先由用户确认提帧。
+
+#### Scenario: A video is selected for matching
+- **WHEN** 用户从匹配工具确认提取视频帧
+- **THEN** 插件将播放范围提取为 PNG 序列，用户再次运行匹配工具时进入预览
+
+#### Scenario: A sequence preview is confirmed
+- **WHEN** 用户在当前帧预览并确认颜色匹配
+- **THEN** 播放范围内每帧共用预览帧的颜色映射、色彩强度与亮度强度，结果作为新序列提交
 
 #### Scenario: No reference exists
 - **WHEN** 当前 Scene 尚未设置颜色参考
@@ -40,14 +48,14 @@
 - **THEN** `Match Color Reference` 不可执行
 
 ### Requirement: Matching applies one fixed complete color transform
-系统 SHALL 使用内置 NumPy 平滑 HM–MKL–HM 算法计算完整匹配结果，并以单一 Mix 在原图与该结果之间混合。两次 HM SHALL 平滑累计分布映射曲线并限制其为单调有限斜率，不得模糊图片或使用空间邻域。相同输入 SHALL 产生确定性结果，保持目标尺寸、Alpha 和像素位置。系统 MUST NOT 提供算法模式或独立 Tone/Color/Lightness 参数。
+系统 SHALL 根据参考图和当前目标帧生成 OKLab 色度映射与亮度分位数曲线，并按用户选定的色彩和亮度强度应用到每个像素。相同输入 SHALL 产生确定性结果，保持目标尺寸、Alpha 和像素位置。
 
 #### Scenario: A target is matched
 - **WHEN** 用户使用有效参考匹配目标
-- **THEN** 系统依次执行平滑 HM、MKL、平滑 HM，并按当前 Mix 提交结果
+- **THEN** 系统按当前色彩和亮度强度应用映射并提交结果
 
 #### Scenario: The same inputs are matched again
-- **WHEN** 输入像素、参考准备规则和 Mix 相同
+- **WHEN** 输入像素、映射和两项调整强度相同
 - **THEN** 输出像素等价且不引入随机内容
 
 ### Requirement: Reference Alpha defines feature extraction

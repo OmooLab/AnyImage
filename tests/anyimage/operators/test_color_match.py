@@ -4,12 +4,13 @@ from unittest.mock import Mock
 import bpy
 import numpy as np
 import pytest
+from PIL import Image
 
 from tests.support.color_reference import create_clipboard_image, create_image_empty, registered_color_reference, isolate_reference_cache
 from anyimage.common import color_reference as reference_cache
 from anyimage.common.color_match import build_color_mapping, build_color_match, apply_color_match
 from anyimage.common.color_space import image_rgba_to_linear, linear_rgba_to_image
-from anyimage.common.image import image_rgba
+from anyimage.common.image import image_rgba, image_user_settings, set_playback
 from anyimage.operators import color_match
 from anyimage.operators.color_match import (
     MatchColorReference,
@@ -140,6 +141,83 @@ def test_match_preview_and_full_size_result_preserve_color_settings(space):
     assert (owner.data.colorspace_settings.name, owner.data.alpha_mode) == (space, "CHANNEL_PACKED")
     np.testing.assert_array_equal(image_rgba(owner.data), expected)
     assert not reports
+
+
+@pytest.mark.parametrize("direct", [False, True])
+def test_sequence_reuses_preview_frame_mapping(registered_color_reference, tmp_path, direct):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    backgrounds = [(30, 40, 60), (30, 170, 50), (20, 40, 180), (150, 70, 40)]
+    for number, rgb in enumerate(backgrounds, 1):
+        frame = Image.new("RGBA", (8, 4), (*rgb, 128))
+        frame.putpixel((0, 0), (70, 90, 120, 128))
+        frame.save(tmp_path / f"clip.{number:04}.png")
+    source = bpy.data.images.load(str(tmp_path / "clip.0001.png"))
+    source.source = "SEQUENCE"
+    owner = create_image_empty("Owner", source)
+    bpy.context.view_layer.objects.active = owner
+    set_playback(owner, (10, 1, 3, False))
+    bpy.context.scene.frame_set(11)
+    reference = create_clipboard_image("Reference", np.full((4, 8, 4), (.8, .2, .1, 1)))
+    bpy.context.scene.anyimage_settings.color_reference = reference
+    bpy.ops.wm.save_as_mainfile(filepath=str(tmp_path / "project.blend"))
+    context = _modal_context(owner, reference)
+    output = tmp_path / "AnyImage"
+    operator, reports = _modal_operator()
+    assert MatchColorReference.invoke(operator, context, _event("LEFTMOUSE")) == {"RUNNING_MODAL"}
+    if not direct:
+        operator._last_preview_time = 0
+        MatchColorReference.modal(operator, context, _event("MOUSEMOVE", x=180, y=200))
+    preview = image_rgba(owner.data)
+    assert not output.exists()
+    if direct:
+        assert MatchColorReference.modal(operator, context, _event("ESC")) == {"CANCELLED"}
+        assert owner.data == source and not output.exists()
+        assert image_user_settings(owner) == (10, 1, 3, False)
+        assert bpy.ops.anyimage.match_color_reference() == {"FINISHED"}
+    else:
+        assert MatchColorReference.modal(operator, context, _event("RET")) == {"FINISHED"}
+    assert not reports and owner.data.source == "SEQUENCE"
+    assert image_user_settings(owner) == (10, 1, 3, True)
+    paths = sorted(output.rglob("*.png"))
+    assert [p.name for p in paths] == [f"frame.{n:04}.png" for n in (2, 3, 4)]
+    for number, path in enumerate(paths, 2):
+        with Image.open(path) as frame:
+            rgba = np.array(frame) / 255
+        np.testing.assert_allclose(rgba[..., 3], 128 / 255)
+        np.testing.assert_array_equal(np.rint(rgba[0, 0] * 255), np.rint(preview[0, 0] * 255))
+        assert not np.allclose(rgba[1, 1, :3], np.array(backgrounds[number - 1]) / 255)
+        if number == 3:
+            np.testing.assert_allclose(rgba, preview, atol=1 / 255)
+
+
+def test_exr_sequence_preview_preserves_highlights(registered_color_reference, tmp_path):
+    from anyimage.common.animation import current_frame
+    from anyimage.common.hdr_image import save_hdr_image
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    for number in (1, 2):
+        rgba = np.full((4, 8, 4), (number * 3., .2, .1, 1), np.float32)
+        save_hdr_image(rgba, tmp_path / f"scene.{number:04}.exr")
+    source = bpy.data.images.load(str(tmp_path / "scene.0001.exr"))
+    source.source = "SEQUENCE"
+    owner = create_image_empty("Owner", source)
+    bpy.context.view_layer.objects.active = owner
+    set_playback(owner, (1, 0, 2, True))
+    bpy.context.scene.frame_set(2)
+    reference = create_clipboard_image("Reference", np.full((4, 8, 4), (.7, .2, .1, 1)))
+    bpy.context.scene.anyimage_settings.color_reference = reference
+    bpy.ops.wm.save_as_mainfile(filepath=str(tmp_path / "project.blend"))
+    context = _modal_context(owner, reference)
+    operator, reports = _modal_operator()
+    assert MatchColorReference.invoke(operator, context, _event("LEFTMOUSE")) == {"RUNNING_MODAL"}
+    assert owner.data.is_float
+    operator._last_preview_time = 0
+    MatchColorReference.modal(operator, context, _event("MOUSEMOVE", x=150))
+    preview = image_rgba(owner.data)
+    assert preview[0, 0, 0] > 1
+    assert MatchColorReference.modal(operator, context, _event("RET")) == {"FINISHED"}, reports
+    with current_frame(owner) as frame:
+        np.testing.assert_allclose(image_rgba(frame), preview, atol=1e-5)
 
 
 def test_match_isolates_an_image_shared_with_another_empty():

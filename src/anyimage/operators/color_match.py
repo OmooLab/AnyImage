@@ -1,13 +1,19 @@
 """Apply one scene color reference to image targets."""
 
+import json
 import time
 
 import bpy
 import numpy as np
 
+from .. import JobOperator
+from ..common.animation import (
+    animation_needs_save, current_frame, save_frames, sequence_input_ready, sequence_pixels, sequence_source,
+)
 from ..common.color_match import (
     COLOR_LIMITS,
     LIGHTNESS_LIMITS,
+    ColorMapping,
     apply_color_match,
     build_color_mapping,
     build_color_match,
@@ -15,9 +21,9 @@ from ..common.color_match import (
 )
 from ..common.color_reference import get_color_reference, invalidate_color_reference
 from ..common.color_space import image_rgba_to_linear, linear_rgba_to_image
-from ..common.animation import current_frame
 from ..common.image import (
     assign_owner_image,
+    byte_pixels,
     image_content_signature,
     TEMPORARY_IMAGE_PREVIEW_PROPERTY,
     create_image_edit_result,
@@ -73,11 +79,52 @@ def _prepare_match_reference(reference, target_image):
     return prepared
 
 
-def _commit_color_match(target, linear, mapping, color, lightness):
-    image = target.image
-    match = build_color_match(mapping, linear, target_float=image.is_float)
-    matched = apply_color_match(match, color=color, lightness=lightness)
-    target.commit(create_linear_image_edit_result(image, matched))
+def _match_pixels(image, linear, mapping, color, lightness):
+    matched = np.empty_like(linear)
+    rows = max(1, 65536 // linear.shape[1])
+    for top in range(0, len(linear), rows):
+        block = linear[top:top + rows]
+        match = build_color_match(mapping, block, target_float=image.is_float, match_lightness=bool(lightness))
+        matched[top:top + rows] = apply_color_match(match, color=color, lightness=lightness)
+    return matched
+
+
+def _matched_frames(source, mapping, color, lightness):
+    fmt = source["format"]
+    for rgba in sequence_pixels(source):
+        linear = image_rgba_to_linear(fmt, rgba)
+        matched = _match_pixels(fmt, linear, mapping, color, lightness)
+        yield matched if fmt.is_float else byte_pixels(linear_rgba_to_image(fmt, matched))
+
+
+class MatchColorSequence(JobOperator, bpy.types.Operator):
+    bl_idname = "anyimage.match_color_sequence"
+    bl_label = "Match Color Reference"
+    bl_options = {"INTERNAL", "UNDO"}
+    cancel_on_escape = True
+
+    mapping: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+    color: bpy.props.FloatProperty(default=0.5, options={"HIDDEN", "SKIP_SAVE"})
+    lightness: bpy.props.FloatProperty(default=0.0, options={"HIDDEN", "SKIP_SAVE"})
+
+    def run(self, context):
+        target = ImageEditTarget.bind(context)
+        source = sequence_source(target.image, target.owner)
+        anchors, deltas, source_lightness, reference_lightness = json.loads(self.mapping)
+        mapping = ColorMapping(
+            np.asarray(anchors, dtype=np.float32), np.asarray(deltas, dtype=np.float32),
+            np.asarray(source_lightness), np.asarray(reference_lightness),
+        )
+        frames = _matched_frames(source, mapping, self.color, self.lightness)
+        yield from save_frames(target, source, frames, "match")
+
+
+def _start_sequence_match(mapping, color, lightness):
+    status = bpy.ops.anyimage.match_color_sequence(
+        "EXEC_DEFAULT", True, mapping=json.dumps([values.tolist() for values in mapping]),
+        color=color, lightness=lightness,
+    )
+    return {"CANCELLED"} if "CANCELLED" in status else {"FINISHED"}
 
 
 class SetColorReference(bpy.types.Operator):
@@ -131,11 +178,19 @@ class MatchColorReference(bpy.types.Operator):
     def execute(self, context):
         """Apply the default full-resolution match for direct execution."""
         try:
-            target, rgba = ImageEditTarget.capture(context)
+            target = ImageEditTarget.bind(context)
+            if animation_needs_save(self, target.image):
+                return {"CANCELLED"}
+            if target.image.source == "MOVIE":
+                raise ValueError("Extract Frames before processing a video")
             reference = _prepare_match_reference(current_color_reference(context), target.image)
-            linear = image_rgba_to_linear(target.image, rgba)
+            with current_frame(target.owner) as frame:
+                linear = image_rgba_to_linear(frame, image_rgba(frame))
             mapping = build_color_mapping(reference.transfer, linear)
-            _commit_color_match(target, linear, mapping, 0.5, 0.0)
+            if is_animated_image(target.image):
+                return _start_sequence_match(mapping, 0.5, 0.0)
+            matched = _match_pixels(target.image, linear, mapping, 0.5, 0.0)
+            target.commit(create_linear_image_edit_result(target.image, matched))
         except (ReferenceError, RuntimeError, TypeError, ValueError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
@@ -143,6 +198,9 @@ class MatchColorReference(bpy.types.Operator):
 
     def invoke(self, context, event):
         """Start an interactive proxy preview."""
+        image = editable_ai_image(context)
+        if not sequence_input_ready(self, image):
+            return {"CANCELLED"}
         self._preview_image = None
         space = context.space_data
         self._preview_world = space.id if getattr(space, "shader_type", None) == "WORLD" else None
@@ -154,19 +212,21 @@ class MatchColorReference(bpy.types.Operator):
         self._timer = None
         self._window_manager = context.window_manager
         try:
-            self._target, rgba = ImageEditTarget.capture(context)
+            self._target = ImageEditTarget.bind(context)
             self._reference = _prepare_match_reference(current_color_reference(context), self._target.image)
-            self._preview_signature = image_content_signature(self._target.image, rgba)
-            linear = image_rgba_to_linear(self._target.image, rgba)
-            self._mapping = build_color_mapping(self._reference.transfer, linear)
-            self._preview_match = build_color_match(
-                self._mapping, resize_rgba_proxy(linear), target_float=self._target.image.is_float,
-            )
             self._color = 0.5
             self._lightness = 0.0
+            with current_frame(self._target.owner) as frame:
+                rgba = image_rgba(frame)
+                self._preview_signature = image_content_signature(frame, rgba)
+                linear = image_rgba_to_linear(frame, rgba)
+                self._mapping = build_color_mapping(self._reference.transfer, linear)
+                self._preview_match = build_color_match(
+                    self._mapping, resize_rgba_proxy(linear), target_float=frame.is_float,
+                )
+                self._update_preview(frame)
             self._mouse_x = event.mouse_x
             self._mouse_y = event.mouse_y
-            self._update_preview()
             self._last_preview_time = time.perf_counter()
             self._preview_dirty = False
             self._area = getattr(context, "area", None)
@@ -192,8 +252,7 @@ class MatchColorReference(bpy.types.Operator):
         if event.value == "PRESS" and event.type in {"LEFTMOUSE", "RET", "NUMPAD_ENTER"}:
             try:
                 self._restore_preview()
-                self._confirm_preview(context)
-                return {"FINISHED"}
+                return self._confirm_preview(context)
             except (ReferenceError, RuntimeError, TypeError, ValueError) as error:
                 self.report({"ERROR"}, str(error))
                 return {"CANCELLED"}
@@ -219,7 +278,7 @@ class MatchColorReference(bpy.types.Operator):
         now = time.perf_counter()
         if self._preview_dirty and now - self._last_preview_time >= self._PREVIEW_INTERVAL:
             try:
-                self._update_preview()
+                self._update_preview(self._preview_image)
             except (ReferenceError, RuntimeError, TypeError, ValueError) as error:
                 self._finish()
                 self.report({"ERROR"}, str(error))
@@ -231,12 +290,12 @@ class MatchColorReference(bpy.types.Operator):
         self._tag_redraw()
         return {"RUNNING_MODAL"}
 
-    def _update_preview(self):
+    def _update_preview(self, frame):
         target = self._target
         matched = apply_color_match(
             self._preview_match, color=self._color, lightness=self._lightness,
         )
-        rgba = linear_rgba_to_image(target.image, matched)
+        rgba = linear_rgba_to_image(frame, matched)
         if self._preview_image is not None:
             self._preview_image.pixels.foreach_set(rgba[::-1].ravel())
             self._preview_image.update()
@@ -244,7 +303,7 @@ class MatchColorReference(bpy.types.Operator):
                 self._preview_image.update_tag()
                 self._preview_world.update_tag()
             return
-        self._preview_image = create_image_edit_result(target.image, rgba)
+        self._preview_image = create_image_edit_result(frame, rgba)
         self._preview_image[TEMPORARY_IMAGE_PREVIEW_PROPERTY] = True
         owner = target.owner
         if target.object_owner is not None and material_has_other_object_user(target.material, target.object_owner):
@@ -300,12 +359,18 @@ class MatchColorReference(bpy.types.Operator):
         image = self._target.image
         with current_frame(self._target.owner) as frame:
             rgba = image_rgba(frame)
-        if image_content_signature(image, rgba) != self._preview_signature:
-            raise RuntimeError("The source image content or settings have changed")
+            if image_content_signature(frame, rgba) != self._preview_signature:
+                raise RuntimeError("The source image content or settings have changed")
         if self._color == 0.0 and self._lightness == 0.0:
-            return
+            return {"FINISHED"}
+        if is_animated_image(image):
+            if ImageEditTarget.bind(context) != self._target:
+                raise RuntimeError("The source image target is no longer available or has changed")
+            return _start_sequence_match(self._mapping, self._color, self._lightness)
         linear = image_rgba_to_linear(image, rgba)
-        _commit_color_match(self._target, linear, self._mapping, self._color, self._lightness)
+        matched = _match_pixels(image, linear, self._mapping, self._color, self._lightness)
+        self._target.commit(create_linear_image_edit_result(image, matched))
+        return {"FINISHED"}
 
     def _draw_overlay(self):
         if self._preview_image is None or not drawing_in_region(

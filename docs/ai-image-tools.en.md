@@ -12,7 +12,7 @@ In the 3D View, select a reference image or image model and open the **Any Image
 
 Save the Blender project first. Set the clip length with **Frames**, the timeline position with **Start**, and the source offset with **Offset**. For example, Start 76, Offset 20 and Frames 2 place source frames 21 and 22 at timeline frames 76 and 77.
 
-For video, Any Image first extracts the clip as a PNG sequence. Check progress in the status bar. To cancel a task, open **AI Server** in the 3D View sidebar.
+For a video, confirm extraction to a PNG sequence, then run the tool again. Check progress in the status bar. To cancel a task, open **AI Server** in the 3D View sidebar.
 
 Any Image saves PNG or EXR frames in `AnyImage/` next to the project. Each run creates a new folder, adding `.001`, `.002`, and so on when the name is already in use. Copy the sequences with the project when moving it.
 

@@ -10,7 +10,7 @@ Server 将结果写入 Job 目录，在结果字典中返回相对文件名和�
 | `generate_cutout_artifacts` | `object-normal.png`，深度预设另有 `depth.exr` | **立体裁切** |
 | `generate_panorama_geometry` | `depth.exr`、`object-normal.png` | **立体全景** |
 
-N 为实际处理帧数，静态图取 1。动图结果按素材帧号命名，例如 `frame.0021.png`。提取帧写入工程旁的 `AnyImage/<素材名>/`，去背景、高清化、面片转换和重设画框分别使用 `_removebg`、`_upscale`、`_plane` 和 `_frame` 目录后缀。Start 沿用原值，Offset 为首文件编号减一，结果开启循环与自动刷新。
+N 为实际处理帧数，静态图取 1。动图结果按素材帧号命名，例如 `frame.0021.png`。提取帧写入工程旁的 `AnyImage/<素材名>/`，去背景、高清化、色彩匹配、面片转换和重设画框分别使用 `_removebg`、`_upscale`、`_match`、`_plane` 和 `_frame` 目录后缀。Start 沿用原值，Offset 为首文件编号减一，结果开启循环与自动刷新。
 
 `common/animation.py` 的 `sequence_output()` 为每次输出新建目录，重名时依次添加 `.001`、`.002`。旧目录保留供 Undo 和 Redo 使用。写入失败或取消时清理本次未完成的输出。成功后，`.anyimage` 保存工程和序列文件清单。
 

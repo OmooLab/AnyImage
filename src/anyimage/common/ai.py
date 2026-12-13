@@ -7,13 +7,11 @@ import bpy
 from ..ai_preferences import configured_device, configured_model
 from ..preferences import addon_preferences
 from ..runtime import JobOperator, ai_status, model_files_installed, require_environment, runtime
-from .animation import (
-    animation_needs_save, animation_source, commit_sequence, extract_frames, result_playback, sequence_output,
-)
+from .animation import sequence_input_ready
 from .color_image import save_float_png
 from .hdr_image import save_hdr_image
 from .image import load_image_edit_result
-from .image_target import editable_ai_image, push_edit_undo
+from .image_target import editable_ai_image
 from ..server import model_catalog as shared_model_catalog
 
 
@@ -86,33 +84,8 @@ class ImageEditJob(JobOperator):
     """Run an image edit on a still, or prepare and commit a sequence one frame at a time."""
 
     def invoke(self, context, _event):
-        if animation_needs_save(self, editable_ai_image(context)):
+        image = editable_ai_image(context)
+        if not sequence_input_ready(self, image):
             return {"CANCELLED"}
         setup = invoke_ai_setup_if_needed(self)
         return setup if setup is not None else self.execute(context)
-
-    def prepare_sequence(self, target, *, size=None):
-        if target.image.source == "MOVIE":
-            yield from extract_frames(target, animation_source(target.image, target.owner, size=size))
-            push_edit_undo("Extract Frames")
-        if target.image.source == "SEQUENCE":
-            return animation_source(target.image, target.owner, size=size)
-
-    def save_frames(self, target, source, frames, operation, *, show_alpha=False):
-        from PIL import Image
-
-        count = source["count"]
-        target.validate_binding()
-        result_playback(target.owner, source)
-        label = bpy.app.translations.pgettext_iface("Saving frames")
-        linear = source["format"].is_float
-        extension = "exr" if linear else "png"
-        with sequence_output(source, operation, extension=extension) as paths:
-            for index, (path, pixels) in enumerate(zip(paths, frames, strict=True)):
-                if linear:
-                    save_hdr_image(pixels, path)
-                else:
-                    Image.fromarray(pixels).save(path, compress_level=1)
-                yield (index + 1) / count, f"{label} {index + 1}/{count}"
-            timing = result_playback(target.owner, source)
-            commit_sequence(target, paths[0], timing, show_alpha=show_alpha)

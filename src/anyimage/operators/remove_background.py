@@ -13,7 +13,7 @@ from ..common.ai import ImageEditJob, load_float_edit_result, load_result_frames
 from ..common.hdr_image import is_hdr_source, source_encoded_rgba
 from ..common.image import ImageFormat, byte_pixels, create_image_edit_result, image_rgba
 from ..common.image_input import edit_inputs, build_hdr_recognition_rgba, prepare_ai_input, save_ai_input
-from ..common.animation import frame_path, sequence_frame
+from ..common.animation import frame_path, save_frames, sequence_frame, sequence_source
 from ..common.image_target import ImageEditTarget, editable_ai_image, push_edit_undo
 
 
@@ -92,7 +92,7 @@ class RemoveImageBackground(ImageEditJob, bpy.types.Operator):
     def run(self, context):
         parameters = model_job_parameters(configured_model("background_model", addon_preferences(context)))
         target = ImageEditTarget.bind(context)
-        source = yield from self.prepare_sequence(target)
+        source = sequence_source(target.image, target.owner)
         with edit_inputs(parameters, source):
             inputs = parameters["inputs"]
             if not source:
@@ -102,7 +102,7 @@ class RemoveImageBackground(ImageEditJob, bpy.types.Operator):
             result = yield from self.call("remove_background", parameters)
             alpha = result.file("alpha")
             if source:
-                yield from self.save_frames(target, source, masked_frames(source, alpha), "removebg", show_alpha=True)
+                yield from save_frames(target, source, masked_frames(source, alpha), "removebg", show_alpha=True)
             else:
                 background_input.apply(target, alpha, prepare_undo=True)
         push_edit_undo(self.bl_label)

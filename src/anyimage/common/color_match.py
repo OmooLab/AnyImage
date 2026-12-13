@@ -42,7 +42,7 @@ class ColorMatch(NamedTuple):
     rgba: np.ndarray
     lab: np.ndarray
     chroma_delta: np.ndarray
-    lightness_delta: np.ndarray
+    lightness_delta: np.ndarray | float
     target_float: bool
 
 
@@ -178,7 +178,7 @@ def build_color_mapping(reference, target_rgba):
     return ColorMapping(anchors, delta, lightness[keep], reference.lightness[keep])
 
 
-def build_color_match(mapping, target_rgba, *, target_float=False):
+def build_color_match(mapping, target_rgba, *, target_float=False, match_lightness=True):
     """Evaluate a color mapping on the supplied pixels."""
     rgba = _require_rgba(target_rgba)
     anchors = mapping.anchors
@@ -200,7 +200,9 @@ def build_color_match(mapping, target_rgba, *, target_float=False):
 
     source, destination = mapping.source_lightness, mapping.reference_lightness
     values = lab[..., 0]
-    if len(source) == 1:
+    if not match_lightness:
+        lightness_delta = 0.0
+    elif len(source) == 1:
         lightness_delta = np.full_like(values, destination[0] - source[0])
     else:
         curve = PchipInterpolator(source, destination, extrapolate=False)
@@ -209,7 +211,7 @@ def build_color_match(mapping, target_rgba, *, target_float=False):
         mapped = np.where(values > source[-1], values + destination[-1] - source[-1], mapped)
         lightness_delta = mapped - values
     return ColorMatch(
-        rgba.copy(), lab, chroma_delta.reshape(lab.shape[:2] + (2,)),
+        rgba, lab, chroma_delta.reshape(lab.shape[:2] + (2,)),
         lightness_delta, target_float,
     )
 

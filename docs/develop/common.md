@@ -4,7 +4,7 @@
 
 | 模块 | 职责与主要入口 |
 | --- | --- |
-| `ai.py` | 模型校验、任务参数，以及 `ImageEditJob` 的环境检查、视频提帧和序列写回 |
+| `ai.py` | 模型校验、任务参数，以及 `ImageEditJob` 的输入和环境检查 |
 | `image.py` | `image_rgba()`、Image User 帧设置读取、像素采样与摘要、真实引用检查、结果 Image 和 `replace_image()` |
 | `image_input.py` | 按任务指定路径写入像素快照，准备序列输入 |
 | `animation.py` | 计算素材帧区间、解码视频、读取序列帧、分配输出目录并提交序列 |
@@ -28,7 +28,7 @@
 
 `image_rgba()` 读取从上到下排列的 RGBA 数组，`create_image_edit_result()` 从数组形状获取尺寸，写入时转换为 Blender 的行序。`image_pixels()` 保留 Blender 原始行序，供内容快照与恢复使用。预乘采样用于投影插值；文件或 Packed 图像的业务读取保留隐藏 RGB。`ImageEditTarget` 确认目标仍绑定原 Image 后，通过 `replace_image()` 提交静态图或序列。未共享的 Image 原地替换内容；其他 Empty、材质或纹理仍引用源图时，为当前目标使用独立 Image，共享材质也按当前对象隔离。失败时回滚源数据。同一静态图目标的排队任务跟随成功提交更新基线，同一 Image 在等待期间的像素编辑允许被结果覆盖。移除背景与高清化在回填时记录 Undo，有未保存像素时先保存其撤销状态。
 
-动图任务保存工程路径、目标绑定、媒体路径和播放设置。`ImageEditJob.prepare_sequence()` 将视频提取为 PNG 序列并记录一次 Undo。`edit_inputs()` 管理单次调用的临时输入。Server 按片段推理，`ImageEditJob.save_frames()` 消费业务 Operator 生成的像素，逐帧保存并上报进度。提交前重新核对工程、绑定与播放设置。
+动图任务保存工程路径、目标绑定、媒体路径和播放设置。`ExtractFrames` 独立提取视频播放范围并记录 Undo。`edit_inputs()` 管理单次调用的临时输入。Server 按片段推理，提帧、色彩匹配、移除背景和放大共用 `animation.save_frames()` 写出像素、上报进度并提交序列。提交前重新核对工程、绑定与播放设置。
 
 静态图去背景、2倍高清和 MoGe 共用 `prepare_ai_input()`。它读取 Blender 当前 RGBA，将颜色按源色彩空间转为 sRGB，Non-Color 保留数据值，Alpha 单独保存。HDR 识别先按线性亮度压缩高光，再编码为 sRGB。整图与裁剪使用相同的亮度映射。
 

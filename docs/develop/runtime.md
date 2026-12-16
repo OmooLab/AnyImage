@@ -48,12 +48,9 @@ Any Image 通过 `runtime.state()` 读取统一状态，通过 `runtime.draw_ser
 
 AI 任务按钮使用 `runtime.can_submit()`。服务器停止、启动中、空闲或处理中都可以继续提交。安装和卸载分别判断 `UNAVAILABLE` 与 `IDLE`，未安装时保留配置引导。
 
-```python
-row.enabled = runtime.can_submit()
-runtime.draw_jobs(layout)
-```
+完整版和 Lite 共用 3D 视图侧边栏的 `JobsPanel`。有未完成的任务时，面板调用 `runtime.draw_jobs(layout)` 绘制任务列表。每行的 **×** 取消对应任务。BlendJob 按提交顺序选择最早提交且仍在运行的任务，状态栏显示它的进度，**Esc** 也只取消这一项。交互工具自行处理预览期间的取消。
 
-BlendJob 自动在状态栏显示第一个正在运行的任务，结束后切换到下一个。`runtime.draw_jobs(layout)` 可放在任意布局，Any Image 将完整任务列表放在服务器侧边栏，每行显示进度译文和取消按钮，任务结束后移除。停止或迁移 Server 时，BlendJob 取消依赖 Server 的任务，纯本地任务可以继续运行。
+停止或迁移 Server 时，BlendJob 取消依赖 Server 的任务，纯本地任务可以继续运行。
 
 静态图像编辑在首次推进 `run()` 时绑定目标并保留输入快照。重复提交时，每次写回都检查绑定，目标删除或改绑会终止写回。立体裁切使用选区快照创建新物体，写回前检查目标集合。
 

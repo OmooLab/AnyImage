@@ -10,11 +10,13 @@ Want to keep just part of an image? Choose **Frame Images**, drag out a rectangl
 
 You can also arrange several images in the scene, select them together, adjust the view, and draw a frame. Images inside the frame are combined from the current viewpoint into one image, replacing the selected images. The last selected image must overlap the frame.
 
-If the last selected image is a still, videos and sequences contribute their current frame. For animated output, save the project and select a video or sequence last. Its playback range sets the output length. Other images are sampled at the corresponding scene frames. Press **Esc** to cancel compositing.
+If the last selected image is a still, videos and sequences contribute their current frame. For animated output, save the project and select a video or sequence last. Its playback range sets the output length. Other images are sampled at the corresponding scene frames.
 
 ## Extract video frames
 
-Save the project, select a video, then right-click and choose **Any Image > Extract Frames**. The tool saves the playback range as a PNG sequence and plays it in place. When processing a whole clip from another tool, confirm extraction and run that tool again once the frames are ready. Extract Frames, Frame Images, and Convert to Plane are included in Lite. The status bar shows progress.
+Save the project, select a video, then right-click and choose **Any Image > Extract Frames**. The tool saves the playback range as a PNG sequence and plays it in place. When processing a whole clip from another tool, confirm extraction and run that tool again once the frames are ready. Extract Frames, Frame Images, and Convert to Plane are included in Lite.
+
+While jobs are queued or running, open **Any Image > Jobs** in the 3D View sidebar. Click **×** to cancel a specific job. **Esc** cancels only the running job shown in the status bar. If several jobs are running, the one submitted first appears there.
 
 Each output gets its own folder under `AnyImage/` next to the project. Copy these folders when moving your project. After reopening the project, go to **Any Image > Danger Zone > Clean Unused Sequences** in the 3D View sidebar to review the count and size of unused sequences. Deletion is permanent. Check whether other projects or backups still need the files first.
 

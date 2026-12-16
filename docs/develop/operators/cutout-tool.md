@@ -28,9 +28,9 @@ flowchart TD
 
 `geometry.py` 组合源 Alpha 与 Selection，提取连通轮廓与孔洞，按**边长**生成 `BaseShape`。**边长**是世界空间的网格目标边长，**最小相对边长**会按内容范围提高其下界。
 
-`mesh.py` 处理遮罩和边界支撑，`contours.py` 提取并简化轮廓。`mesh.py` 整理边界约束，通过 `tangle.py` 生成 Delaunay 三角网格并检查拓扑。**精细轮廓**展开时保留小孔与细节轮廓，关闭时填洞并简化。
+`mesh.py` 按四邻域合并遮罩中相邻行的连续区间，筛选连通区域和孔洞。开启**精细轮廓**时保留小孔与细节轮廓，关闭时填洞并简化。`contours.py` 提取并平滑轮廓，使用 Blender 的 KDTree 筛选近邻，再用原始坐标判断顶点是否重合。`mesh.py` 整理边界约束，通过 `tangle.py` 生成 Delaunay 三角网格并检查拓扑。
 
-`balloon.py` 负责 **体块鼓起算法**，按 Preferences 选择 Poisson 或 Teddy，生成所有预设共用的 POINT 属性 `o_balloon`。`boundary_padding.py` 按**边界扩展**沿结构内法线重采样轮廓附近的颜色与深度。
+`balloon.py` 按**体块鼓起算法**设置选择 Poisson 或 Teddy，生成所有预设共用的 POINT 属性 `o_balloon`。两种算法共用三角网格的边与邻点求和逻辑。Poisson 使用共轭梯度法求解内部顶点高度，边界高度固定为零。`boundary_padding.py` 根据**边界扩展**宽度限制距离计算范围，沿轮廓内法线重采样颜色与深度。
 
 ## AI 与对象创建
 

@@ -18,6 +18,7 @@
 | `color_reference.py` | 参考图候选集合、内容摘要、色板和缩略图缓存 |
 | `color_match.py`、`color_space.py` | 色板锚点匹配、亮度曲线、代表色提取与颜色转换 |
 | `image_preview.py` | GPU 预览纹理、显示编码、布局和 HUD 绘制 |
+| `sampling.py` | 按坐标或规则网格分块执行双线性采样，供图像投影、调色预览、深度与遮罩处理复用 |
 | `projective_image.py` | 透视变换与预乘 Alpha 插值 |
 | `polygon.py` | 屏幕多边形、**画笔**轮廓、扫描线区间和预览网格 |
 | `material.py` | `O Texture to Layer`、Normal、Alpha、**无光照**与全景材质 |
@@ -67,6 +68,6 @@ flowchart TD
 
 `linear_color_rgba()` 统一读取直通 Alpha 的线性 RGB，供高光阈值统计使用。`Highlight Threshold` 根据完整原图的亮度直方图和空间对比估计：普通物体比较四角与中心，全景比较下方与上方区域。统计包含透明区域保留的 RGB；Alpha 用于确认是否存在 `alpha > 0.1` 的有效区域。没有有效区域、数据非有限或亮度完全一致时返回 1。裁切材质沿用完整原图在相同颜色解释下算出的阈值。
 
-`O Texture to Layer` 在阈值 `t` 到 `4t` 之间平滑增加发光并抑制颜色 Bump。`Bump Scale` 默认 1、范围 -10 到 10，乘以 0.01 作为凹凸距离，正负控制方向；创建材质时直接沿用节点组默认值。Roughness 使用独立的亮度映射。
+`O Texture to Layer` 在阈值 `t` 到 `4t` 之间平滑增加发光。颜色凹凸由 `Bump Scale` 独立控制，默认 0，创建全景材质时设为 1。取值范围为 -10 到 10，乘以 0.01 作为凹凸距离，正负控制方向。Roughness 使用独立的亮度映射。
 
 Geometry Nodes 从 `src/anyimage/assets/O_AnyImage.blend` 按公开名称加载。构建与布局职责见[节点资产](node-assets.md)，深度字段见[Job 产物](outputs.md)。

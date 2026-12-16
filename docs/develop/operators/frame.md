@@ -1,6 +1,6 @@
 # 重设画框
 
-`FrameImages` 管理矩形拖拽和预览。松开鼠标后，它校验选区并将屏幕边界交给内部 Operator `CompositeFrame`。`CompositeFrame.run()` 通过 BlendJob 在主线程合成并上报进度，支持 Esc 取消。两个类型都在 `operators/frame_tool/operators.py` 定义。`projection.py` 负责视图投影和定位，`compositing.py` 负责像素深度排序与边界采样。
+`FrameImages` 管理矩形拖拽和预览。松开鼠标后，它校验选区并将屏幕边界交给内部 Operator `CompositeFrame`。`CompositeFrame.run()` 在主线程合成，进度和取消由 [BlendJob](../runtime.md) 管理。两个类型都在 `operators/frame_tool/operators.py` 定义。`projection.py` 负责视图投影和定位，`compositing.py` 负责像素深度排序与边界采样。
 
 ```mermaid
 flowchart TD

@@ -37,7 +37,9 @@ Blender Stub 共用 `tests/support/blender.py`；Server 和实际 Blender 几何
 
 节点库生成于 `dist/b45/O_AnyImage/`；测试与打包前，将其中的 `O_AnyImage.blend` 复制到 `src/anyimage/assets/`。完整流程见[节点资产](node-assets.md)。
 
-`tools/pack.py` 从 `pyproject.toml` 读取依赖，按平台与 Blender Python 版本解析 wheel，使用 Blender 提供的 NumPy。完整版和 Lite 都随包提供 BlendJob。产物分别命名为 `AnyImage.v<version>.<platform>.zip` 和 `AnyImage_Lite.v<version>.<platform>.zip`，写入 `dist/`。本地 BlendJob wheel 内容变化后运行 `uv lock --refresh`，并核对锁文件、Manifest 与打包测试。
+`tools/pack.py` 从 `pyproject.toml` 读取依赖，按平台与 Blender Python 版本解析 wheel。完整版和 Lite 都随包提供 BlendJob，使用 Blender 内置的 NumPy 和 mathutils。独立 Server 和开发测试环境各自安装 SciPy，测试用它校验采样、调色和几何计算结果。
+
+产物分别命名为 `AnyImage.v<version>.<platform>.zip` 和 `AnyImage_Lite.v<version>.<platform>.zip`，写入 `dist/`。本地 BlendJob wheel 内容变化后运行 `uv lock --refresh`，并核对锁文件、Manifest 与打包测试。
 
 `tools/models/cli.py` 根据模型目录选择上游 ONNX 或本地导出流程；`tools/models/realesrgan_export.py` 将 Real-ESRGAN general WDN 权重导出为 ONNX，MoGe-3、HAT 与 BiRefNet 使用各自的独立导出脚本。文件校验依据声明大小和 SHA-256，上传使用逐文件复制。`uv run --group models model prepare` 用于本地准备。
 
@@ -46,8 +48,8 @@ Blender Stub 共用 `tests/support/blender.py`；Server 和实际 Blender 几何
 ```mermaid
 flowchart TD
     A[main push 或 Pull Request] --> B[test.yml 构建节点资产并运行测试]
-    C[v 前缀 Tag] --> D[release.yml 核对版本、打包、测试并校验 ZIP]
-    D --> E[创建包含两个版本扩展包的草稿 Release]
+    C[v 前缀 Tag] --> D[release.yml 核对版本、打包并校验 ZIP]
+    D --> E[创建包含三个平台完整版和 Lite 包的草稿 Release]
 ```
 
 站点导航由 `mkdocs.yml` 显式维护，页面移动时同步导航和相对链接。节点资产的脚本职责及检查入口见[节点资产](node-assets.md)。

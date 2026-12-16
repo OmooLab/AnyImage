@@ -134,6 +134,15 @@ class PreferencesTest(BlenderTestCase):
             ["MOGE2_VITS_NORMAL", "BEN2_BASE", "HAT_GAN_X4_SHARPER"],
         )
 
+    def test_installed_model_shows_only_checkmark_and_label(self):
+        from unittest.mock import Mock
+
+        for name, expected in (("background_model", "Remove Background"), ("upscale_model", "Upscale Image")):
+            layout = Mock()
+            _, _, label = self.anyimage.ai_preferences.MODEL_PROPERTIES[name]
+            self.anyimage.Preferences._draw_model_status(layout, {"installed": True}, label)
+            layout.row.return_value.label.assert_called_once_with(text=expected, icon="CHECKMARK")
+
     def test_installed_invalid_model_draw_offers_local_repair(self):
         import tempfile
         import hashlib
@@ -161,7 +170,7 @@ class PreferencesTest(BlenderTestCase):
                 self.assertEqual(record["validation_error"], "Checksum mismatch")
                 layout = Mock()
                 operator = layout.row.return_value.row.return_value.operator.return_value
-                self.anyimage.Preferences._draw_model_status(layout, record, "AI Remove Background")
+                self.anyimage.Preferences._draw_model_status(layout, record, "Remove Background")
                 self.assertEqual(operator.model, spec.key)
                 self.assertEqual(layout.row.return_value.row.return_value.operator.call_args.kwargs["text"], "Download Again")
 

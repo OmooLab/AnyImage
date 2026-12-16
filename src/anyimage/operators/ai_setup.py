@@ -160,10 +160,7 @@ class SetupAIServer(bpy.types.Operator):
             model_download_size(model_key)
             for model_key in status["missing_models"]
         )
-        layout.label(
-            text="AI environment installed.",
-            icon="CHECKMARK",
-        )
+        layout.label(text="AI Environment", icon="CHECKMARK")
         layout.label(
             text=bpy.app.translations.pgettext_iface("Download: {models}").format(models=", ".join(labels)),
             translate=False,

@@ -25,8 +25,8 @@ DEVICE_LABELS = {
 }
 MODEL_PROPERTIES = {
     "geometry_model": (MOGE_MODELS, DEFAULT_GEOMETRY_MODEL_KEY, "Depth & Normal Model"),
-    "background_model": (BACKGROUND_MODELS, DEFAULT_BACKGROUND_MODEL_KEY, "AI Remove Background"),
-    "upscale_model": (UPSCALE_MODELS, DEFAULT_UPSCALE_MODEL_KEY, "AI Upscale Image"),
+    "background_model": (BACKGROUND_MODELS, DEFAULT_BACKGROUND_MODEL_KEY, "Remove Background"),
+    "upscale_model": (UPSCALE_MODELS, DEFAULT_UPSCALE_MODEL_KEY, "Upscale Image"),
 }
 
 
@@ -189,7 +189,7 @@ class Preferences(PreferencesLite):
             storage_actions = location_row.row(align=True)
             storage_actions.operator("anyimage.migrate_storage", icon="FILE_FOLDER")
             storage_actions.operator("anyimage.clear_storage", text="", icon="TRASH")
-            server.label(text="Installed", icon="CHECKMARK")
+            server.label(text="AI Environment", icon="CHECKMARK")
             draw_ai_setup(server, status)
 
         if status["environment_ready"]:
@@ -218,13 +218,7 @@ class Preferences(PreferencesLite):
         if error:
             row.label(text="Validation failed", icon="ERROR")
         elif model.get("installed"):
-            row.label(
-                text=bpy.app.translations.pgettext_iface("{label} (Installed)").format(
-                    label=bpy.app.translations.pgettext_iface(ready_label),
-                ),
-                translate=False,
-                icon="CHECKMARK",
-            )
+            row.label(text=ready_label, icon="CHECKMARK")
             return
         download_row = row.row(align=True)
         download_row.enabled = runtime.can_submit()

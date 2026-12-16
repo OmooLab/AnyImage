@@ -88,6 +88,7 @@ def test_geometry_job_caps_hdr_before_submission_and_cleans_failed_input(module,
 
 def test_native_setup_operator_preserves_plain_error(capfd):
     with (
+        patch.object(ai_setup, "bpy", SimpleNamespace(app=SimpleNamespace(online_access=True))),
         patch.object(ai_setup.runtime, "state", return_value="UNAVAILABLE"),
         patch.object(ai_setup.runtime, "setup", side_effect=RuntimeError("Setup unavailable")),
     ):

@@ -6,6 +6,35 @@ from tests.support.blender import BlenderTestCase
 
 
 class AiSetupTest(BlenderTestCase):
+    def test_offline_setup_only_shows_online_access_hint(self):
+        operator = self.ai_setup.SetupAIServer()
+        operator.report = Mock()
+        manager = Mock()
+        context = SimpleNamespace(window_manager=manager)
+        with (
+            patch.object(self.fake_bpy.app, "online_access", False),
+            patch.object(self.ai_setup, "server_location") as location,
+            patch.object(self.anyimage.runtime, "setup") as setup,
+        ):
+            self.assertEqual(operator.invoke(context, None), {"CANCELLED"})
+            manager.invoke_props_dialog.assert_not_called()
+            location.assert_not_called()
+            menu = Mock()
+            manager.popup_menu.call_args.args[0](menu, context)
+            menu.layout.label.assert_called_once_with(text=self.ai_setup.ONLINE_ACCESS_HINT, icon="ERROR")
+            self.assertEqual(operator.execute(context), {"CANCELLED"})
+            operator.report.assert_called_once_with({"WARNING"}, self.ai_setup.ONLINE_ACCESS_HINT)
+            setup.assert_not_called()
+
+    def test_online_setup_opens_install_dialog(self):
+        operator = self.ai_setup.SetupAIServer()
+        manager = Mock()
+        manager.invoke_props_dialog.return_value = {"RUNNING_MODAL"}
+        context = SimpleNamespace(window_manager=manager)
+        self.assertEqual(operator.invoke(context, None), {"RUNNING_MODAL"})
+        manager.invoke_props_dialog.assert_called_once()
+        manager.popup_menu.assert_not_called()
+
     def test_setup_checks_changed_location_before_starting(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         operator = self.ai_setup.SetupAIServer()
@@ -143,10 +172,38 @@ class AiSetupTest(BlenderTestCase):
             self.anyimage.CLASSES,
         )
 
-    def test_model_preparation_passes_offline_policy_to_server(self):
-        with patch.object(self.fake_bpy.app, "online_access", False), patch.object(self.ai_setup, "require_environment"):
-            parameters = next(self.ai_setup.DownloadRequiredModels().run(None)).parameters
-        self.assertFalse(parameters["online"])
+    def test_post_setup_passes_online_access_to_server_without_popup(self):
+        owner = Mock()
+        with (
+            patch.object(self.fake_bpy.app, "online_access", False),
+            patch.object(self.fake_bpy.context.window_manager, "popup_menu", create=True) as popup,
+        ):
+            self.runtime.prepare_models(owner)
+        owner.submit.assert_called_once_with("download_required_models", {"online": False})
+        popup.assert_not_called()
+
+    def test_offline_manual_downloads_only_show_online_access_hint(self):
+        context = self.fake_bpy.context
+        with (
+            patch.object(self.fake_bpy.app, "online_access", False),
+            patch.object(context.window_manager, "popup_menu", create=True) as popup,
+        ):
+            for operator in (self.ai_setup.DownloadModel, self.ai_setup.DownloadRequiredModels):
+                with self.subTest(operator=operator):
+                    popup.reset_mock()
+                    self.assertEqual(list(operator().run(context)), [])
+                    popup.assert_called_once()
+                    menu = Mock()
+                    popup.call_args.args[0](menu, context)
+                    menu.layout.label.assert_called_once_with(text=self.ai_setup.ONLINE_ACCESS_HINT, icon="ERROR")
+
+    def test_online_single_model_download_requests_selected_model(self):
+        operator = self.ai_setup.DownloadModel()
+        operator.model = "BIREFNET_LITE"
+        with patch.object(self.ai_setup, "require_environment"):
+            request = next(operator.run(self.fake_bpy.context))
+        self.assertEqual(request.name, "download_model")
+        self.assertEqual(request.parameters, {"model": operator.model})
 
     def test_post_setup_reports_download_dispatch_failure(self):
         owner = SimpleNamespace(submit=Mock(side_effect=RuntimeError("Unable to start")))

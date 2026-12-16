@@ -13,6 +13,7 @@ ENVIRONMENT = {
     'Choose .anyimage, a folder inside it, or a parent folder for a new installation': '选择 .anyimage 文件夹、其内部文件夹，或用于新安装的父文件夹',
     'Download Python and packages from China mirrors': '从中国镜像下载 Python 和依赖包',
     'Continue': '继续',
+    'Enable "Allow Online Access" in Edit > Preferences > System.': '请在「编辑 > 偏好设置 > 系统」中开启「允许联网」。',
     'Set up AI features for depth, background removal and upscaling.': '设置深度生成、背景移除和2倍高清等 AI 功能。',
     'Use existing AI Server installation.': '使用现有的 AI 服务器安装。',
     'Starting Environment': '运行环境启动中',

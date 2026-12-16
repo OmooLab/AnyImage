@@ -7,6 +7,22 @@ from ..runtime import JobOperator, ai_status, model_files_installed, require_env
 from ..server.model_catalog import DEFAULT_MODEL_KEYS, get_downloadable_model
 
 
+ONLINE_ACCESS_HINT = 'Enable "Allow Online Access" in Edit > Preferences > System.'
+
+
+def check_online_access(context):
+    if bpy.app.online_access:
+        return True
+    if bpy.app.background:
+        raise RuntimeError(ONLINE_ACCESS_HINT)
+
+    def draw(menu, _context):
+        menu.layout.label(text=ONLINE_ACCESS_HINT, icon="ERROR")
+
+    context.window_manager.popup_menu(draw)
+    return False
+
+
 def server_root(location):
     if not str(location).strip():
         raise ValueError("Choose a Server Location")
@@ -54,6 +70,9 @@ class SetupAIServer(bpy.types.Operator):
     bl_description = "Install the environment and required AI models"
 
     def execute(self, context):
+        if not bpy.app.online_access:
+            self.report({"WARNING"}, bpy.app.translations.pgettext_rpt(ONLINE_ACCESS_HINT))
+            return {"CANCELLED"}
         try:
             runtime.setup(**self.setup_parameters())
         except (OSError, RuntimeError, ValueError) as error:
@@ -78,6 +97,8 @@ class SetupAIServer(bpy.types.Operator):
         return runtime.state() == "UNAVAILABLE"
 
     def invoke(self, context, _event):
+        if not check_online_access(context):
+            return {"CANCELLED"}
         self._location_preview = None
         self.location = str(server_location().parent)
         return context.window_manager.invoke_props_dialog(
@@ -181,10 +202,10 @@ class DownloadModel(JobOperator, bpy.types.Operator):
 
     model: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})
 
-    def run(self, _context):
+    def run(self, context):
+        if not check_online_access(context):
+            return
         require_environment()
-        if not bpy.app.online_access:
-            raise RuntimeError("Online Access is disabled in Blender Preferences")
         get_downloadable_model(self.model)
         yield from self.call("download_model", {"model": self.model})
 
@@ -194,7 +215,9 @@ class DownloadRequiredModels(JobOperator, bpy.types.Operator):
     bl_label = "Download Required Models"
     starting_message = "Starting required model downloads"
 
-    def run(self, _context):
+    def run(self, context):
+        if not check_online_access(context):
+            return
         require_environment()
         yield from self.call("download_required_models", {"online": bpy.app.online_access})
 

@@ -3,8 +3,9 @@
 
 # 公共界面与图像目标
 COMMON = {
-    'Extract frames, then run the tool again.': '请先提取视频帧，再运行工具。',
-    'Extract Frames before processing a video': '请先提取视频帧，再运行工具',
+    'Save the Blender file first.': '请先保存 Blender 文件。',
+    'Right-click > Extract Frames first.': '请先执行右键菜单 > 提取帧。',
+    'Save the Blender file, then right-click > Extract Frames.': '请先保存 Blender 文件，再执行右键菜单 > 提取帧。',
     'Saving frames': '正在保存序列帧',
     'Jobs': '任务',
     'Danger Zone': '危险操作',
@@ -186,7 +187,6 @@ GEOMETRY = {
     'Panorama conversion requires an image at least 2 x 1 pixels': '全景转换需要至少 2 x 1 像素的图像',
     'Convert to World': '转为世界环境',
     'Use the Image Empty as the scene environment': '将图像空物体用作场景的世界环境',
-    'Save the Blender file before processing a video or image sequence': '处理视频或图像序列前，请先保存 Blender 工程',
     'Converting to Plane': '正在转为面片',
     'Convert to Plane': '转为面片',
     'Convert the complete Image Empty into a rectangular plane': '将完整的图像空物体转换为矩形平面',

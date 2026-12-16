@@ -58,9 +58,12 @@ def test_sequence_size_rejects_corrupt_frame(tmp_path):
         image_size(image)
 
 
-@pytest.mark.parametrize("source", ["MOVIE", "SEQUENCE"])
+@pytest.mark.parametrize("source, message", [
+    ("MOVIE", "Save the Blender file, then right-click > Extract Frames."),
+    ("SEQUENCE", "Save the Blender file first."),
+])
 @pytest.mark.parametrize("operator", [RemoveImageBackground, UpscaleImage])
-def test_unsaved_animation_stops_before_setup_or_submission(source, operator):
+def test_unsaved_animation_stops_before_setup_or_submission(source, message, operator):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     job = image_job_state(operator, report=Mock(), execute=Mock())
     with patch("anyimage.common.ai.editable_ai_image", return_value=SimpleNamespace(source=source)), \
@@ -68,7 +71,7 @@ def test_unsaved_animation_stops_before_setup_or_submission(source, operator):
         assert job.invoke(bpy.context, None) == {"CANCELLED"}
     setup.assert_not_called()
     job.execute.assert_not_called()
-    job.report.assert_called_with({"WARNING"}, "Save the Blender file before processing a video or image sequence")
+    job.report.assert_called_once_with({"WARNING"}, message)
 
 
 def active_reference(name, image):
@@ -327,6 +330,24 @@ def test_extract_frames_menu(source):
     assert not ExtractFrames.poll(context)
 
 
+def test_movie_texture_and_mesh_menus_offer_extraction(movie_texture):
+    from anyimage.ai_ui import ObjectMenu, TextureNodeMenu
+    from anyimage.menus import ObjectMenuLite, TextureNodeMenuLite
+
+    node_context = texture_context(movie_texture)
+    mesh = SimpleNamespace(type="MESH", active_material=node_context.space_data.id, get={"o_image_object": True}.get)
+    with patch("anyimage.ai_ui.draw_ai_setup", return_value={"ready": True}):
+        for context, menus in (
+            (node_context, (TextureNodeMenu, TextureNodeMenuLite)),
+            (SimpleNamespace(object=mesh), (ObjectMenu, ObjectMenuLite)),
+        ):
+            for menu in menus:
+                layout = Mock()
+                menu.draw(SimpleNamespace(layout=layout), context)
+                assert layout.operator_context == "INVOKE_DEFAULT"
+                assert [item.args[0] for item in layout.operator.call_args_list].count(ExtractFrames.bl_idname) == 1
+
+
 def test_paste_and_extract_movie(movie_texture, tmp_path):
     context = SimpleNamespace(area=SimpleNamespace(type="VIEW_3D"), mode="OBJECT", space_data=None,
                               scene=bpy.context.scene, collection=bpy.context.collection,
@@ -486,57 +507,59 @@ def test_movie_texture(movie_texture, tmp_path):
 
 
 @pytest.mark.parametrize("operation", [RemoveImageBackground, UpscaleImage, ConvertToPlane, MatchColorReference])
-def test_movie_batch_requests_extraction(movie_texture, operation, tmp_path):
+def test_movie_batch_reports_extraction_without_starting_it(movie_texture, operation, tmp_path):
     owner = active_reference("Movie", movie_texture.image)
     job = image_job_state(operation, report=Mock(), execute=Mock())
     with patch("anyimage.common.animation.bpy.ops") as ops:
         assert job.invoke(bpy.context, None) == {"CANCELLED"}
-        ops.anyimage.extract_frames.assert_called_once_with(
-            "INVOKE_DEFAULT", True, tool_label=operation.bl_label, selected_movies=False,
-        )
+        ops.anyimage.extract_frames.assert_not_called()
+    job.report.assert_called_once_with({"WARNING"}, "Right-click > Extract Frames first.")
     job.execute.assert_not_called()
     assert owner.data.source == "MOVIE" and not (tmp_path / "AnyImage").exists()
 
 
-def test_extract_frames_direct_invoke_skips_confirmation(movie_texture):
+def test_extract_frames_only_requires_saved_project(movie_texture):
     context = texture_context(movie_texture)
-    context.window_manager = Mock()
-    extract = image_job_state(ExtractFrames, tool_label="", execute=Mock(return_value={"RUNNING_MODAL"}))
-
+    extract = image_job_state(ExtractFrames, report=Mock(), execute=Mock(return_value={"RUNNING_MODAL"}))
+    with patch.object(animation, "bpy", data=SimpleNamespace(is_saved=False)):
+        assert extract.invoke(context, None) == {"CANCELLED"}
+    extract.report.assert_called_once_with({"WARNING"}, "Save the Blender file first.")
+    extract.execute.assert_not_called()
     assert extract.invoke(context, None) == {"RUNNING_MODAL"}
     extract.execute.assert_called_once_with(context)
-    context.window_manager.invoke_confirm.assert_not_called()
 
 
-def test_frame_tool_confirms_selected_movies_once(movie_texture, tmp_path):
-    from anyimage.operators.frame_tool import FrameImages
+def test_frame_tool_reports_selected_movies_only_after_valid_drag(movie_texture, tmp_path):
+    from anyimage.operators.frame_tool import operators as frame
 
     clip = active_reference("First", movie_texture.image)
-    second = active_reference("Second", movie_texture.image)
-    for obj in (clip, second):
+    path = tmp_path / "clip0001.png"
+    Image.new("RGBA", (4, 4)).save(path)
+    sequence = active_reference("Sequence", bpy.data.images.load(str(path)))
+    sequence.data.source = "SEQUENCE"
+    for obj in (clip, sequence):
         obj.select_set(True)
-        set_playback(obj, (7, 5, 3, False))
-    tool = image_job_state(FrameImages)
-    with patch("anyimage.operators.frame_tool.operators.selected_frame_sources", return_value=(clip, second)), \
-            patch("anyimage.common.animation.bpy.ops") as ops:
-        assert tool.invoke(bpy.context, None) == {"CANCELLED"}
-        ops.anyimage.extract_frames.assert_called_once_with(
-            "INVOKE_DEFAULT", True, tool_label=FrameImages.bl_label, selected_movies=True,
-        )
-    manager = Mock()
-    manager.invoke_confirm.return_value = {"RUNNING_MODAL"}
-    context = SimpleNamespace(object=second, selected_objects=(clip, second), window_manager=manager)
-    extract = image_job_state(ExtractFrames, tool_label=FrameImages.bl_label, selected_movies=True)
-    assert extract.invoke(context, None) == {"RUNNING_MODAL"}
-    manager.invoke_confirm.assert_called_once_with(
-        extract, None, title=FrameImages.bl_label, icon="NONE",
-        message="Extract frames, then run the tool again.", confirm_text="Extract Frames",
-    )
+    start = SimpleNamespace(mouse_region_x=0, mouse_region_y=0)
+    report = Mock()
+    with (
+        patch.object(frame, "set_tool_status"),
+        patch.object(frame, "start_tool_overlay", return_value={"RUNNING_MODAL"}),
+        patch.object(frame, "finish_tool_overlay"),
+        patch("anyimage.common.animation.bpy.ops") as ops,
+    ):
+        def drag(event):
+            tool = image_job_state(frame.FrameImages, report=report)
+            assert tool.invoke(bpy.context, start) == {"RUNNING_MODAL"}
+            report.assert_not_called()
+            assert tool.modal(bpy.context, event) == {"CANCELLED"}
+
+        drag(SimpleNamespace(type="ESC", value="PRESS"))
+        drag(SimpleNamespace(type="LEFTMOUSE", value="RELEASE", mouse_region_x=1, mouse_region_y=1))
+        drag(SimpleNamespace(type="LEFTMOUSE", value="RELEASE", mouse_region_x=20, mouse_region_y=20))
+        report.assert_called_once_with({"WARNING"}, "Right-click > Extract Frames first.")
+        ops.anyimage.composite_frame.assert_not_called()
+        ops.anyimage.extract_frames.assert_not_called()
     assert not (tmp_path / "AnyImage").exists()
-    context.selected_objects = ()
-    finish_steps(extract.run(context))
-    assert clip.data.source == second.data.source == "SEQUENCE"
-    assert len(list((tmp_path / "AnyImage").glob("*/frame.*.png"))) == 6
 
 
 def test_sequence_undo_redo_and_parallel_result(empty, tmp_path):
@@ -860,9 +883,9 @@ def test_unsaved_plane_keeps_source(tmp_path):
         owner = active_reference("Clip", source)
         operator = image_job_state(ConvertToPlane, report=Mock())
         assert operator.invoke(bpy.context, None) == {"CANCELLED"}
-        operator.report.assert_called_once_with({"WARNING"}, "Save the Blender file before processing a video or image sequence")
+        operator.report.assert_called_once_with({"WARNING"}, "Save the Blender file first.")
         assert operator.execute(bpy.context) == {"CANCELLED"}
-        operator.report.assert_called_with({"ERROR"}, "Save the Blender file before processing a video or image sequence")
+        operator.report.assert_called_with({"ERROR"}, "Save the Blender file first.")
         assert owner.data == source
     finally:
         bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -1055,7 +1078,7 @@ def test_unsaved_sequence_match_color_and_world(tmp_path):
         op = Mock()
         assert MatchColorReference.invoke(op, context, None) == {"CANCELLED"}
         assert MatchColorReference.execute(op, context) == {"CANCELLED"}
-        op.report.assert_called_with({"WARNING"}, "Save the Blender file before processing a video or image sequence")
+        op.report.assert_called_with({"WARNING"}, "Save the Blender file first.")
         assert obj.data == other.data == source
         assert source.source == "SEQUENCE"
         bpy.context.view_layer.objects.active = other

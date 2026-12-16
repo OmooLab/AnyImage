@@ -10,14 +10,13 @@ Lite 在 `__init_lite__.py` 创建 `JobRuntime("anyimage")`。完整版在 `runt
 - 需要推理时，`result = yield from self.call("remove_background", parameters)` 将可序列化的字典交给 Server。恢复执行后用 `result.file(...)` 读取产物，或从 `result.value` 读取返回值。
 - 写回前检查目标绑定。用 `with` 或 `try/finally` 管理临时文件，让取消和异常也能释放资源。生成器结束时可返回完成提示。
 
-`ExtractFrames.run()` 只推进本地提帧。**移除背景**和**2倍高清**共用 `ImageEditJob`，用户在提帧完成后再次执行工具，启动推理和写回任务。
+`common/animation.py` 的 `sequence_input_ready()` 统一检查工程保存状态和视频提帧要求。条件未满足时，工具用一次 `report` 提示全部待办步骤并结束本次操作。用户可从右键菜单执行**提取帧**，该操作只要求已保存工程。**移除背景**和**2倍高清**共用 `ImageEditJob`，在启动 AI 环境前完成检查。
 
 ```mermaid
 flowchart TD
-    A[绑定编辑目标] --> B{视频输入？}
-    B -->|是| C[本地提取帧并记录 Undo]
-    B -->|否| D[准备静态图或序列输入]
-    C -->|用户再次运行工具| D
+    A[运行图像处理工具] --> B{输入已就绪？}
+    B -->|否| C[提示保存工程或提取帧并停止]
+    B -->|是| D[绑定目标并准备静态图或序列输入]
     D --> E[调用 Server 函数并等待结果]
     E --> F[主线程生成结果并校验绑定]
     F --> G[提交图片或序列并记录 Undo]

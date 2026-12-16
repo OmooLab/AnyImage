@@ -7,7 +7,8 @@ from tests.support.blender import BlenderTestCase
 
 class PlaneOperatorsTest(BlenderTestCase):
     def test_plane_rejects_missing_animated_media(self):
-        for kind, message in (("MOVIE", "Extract Frames before processing a video"),
+        self.fake_bpy.data.is_saved = True
+        for kind, message in (("MOVIE", "Right-click > Extract Frames first."),
                               ("SEQUENCE", "Animated image requires a readable external file")):
             for duration in (1, 24):
                 source = SimpleNamespace(data=SimpleNamespace(source=kind, frame_duration=duration))

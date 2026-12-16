@@ -12,7 +12,7 @@ In the 3D View, select a reference image or image model and open the **Any Image
 
 Save the Blender project first. Set the clip length with **Frames**, the timeline position with **Start**, and the source offset with **Offset**. For example, Start 76, Offset 20 and Frames 2 place source frames 21 and 22 at timeline frames 76 and 77.
 
-For a video, confirm extraction to a PNG sequence, then run the tool again. Press **Esc** to cancel the running job shown in the status bar. To cancel a specific job, open **Any Image > Jobs** in the 3D View sidebar and click **×** next to it.
+For a video, right-click and choose **Any Image > Extract Frames**. Once the PNG sequence is ready, run the tool. Press **Esc** to cancel the running job shown in the status bar. To cancel a specific job, open **Any Image > Jobs** in the 3D View sidebar and click **×** next to it.
 
 Any Image saves PNG or EXR frames in `AnyImage/` next to the project. Each run creates a new folder, adding `.001`, `.002`, and so on when the name is already in use. Copy the sequences with the project when moving it.
 

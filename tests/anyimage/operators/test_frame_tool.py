@@ -119,8 +119,9 @@ class FrameToolTest(BlenderTestCase):
     def test_drag_dispatches_independent_frame_job(self):
         module = self.image_frame
         operator = module.FrameImages()
-        active = Mock()
-        operator._sources = (active,)
+        video = Mock(data=Mock(source="MOVIE"))
+        active = Mock(data=Mock(source="FILE"))
+        operator._sources = (video, active)
         operator._start = (0, 0)
         window = Mock()
         context = SimpleNamespace(window=window, workspace=window.workspace, window_manager=Mock(), area=Mock())
@@ -132,8 +133,7 @@ class FrameToolTest(BlenderTestCase):
         frames = ((index / 2, "Frame Images") for index in (0, 1, 2))
         with (
             patch.object(module, "tool_cancelled", return_value=False),
-            patch.object(module, "selected_frame_sources", return_value=(active,)),
-            patch.object(module, "animation_needs_save", return_value=False),
+            patch.object(module, "selected_frame_sources", return_value=(video, active)),
             patch.object(module, "apply_frame", return_value=frames),
             patch.object(module.bpy, "ops", SimpleNamespace(anyimage=SimpleNamespace(composite_frame=start)), create=True),
         ):

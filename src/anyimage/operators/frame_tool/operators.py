@@ -8,7 +8,7 @@ import bpy
 
 from ... import JobOperator
 from ...common.animation import (
-    animation_needs_save, current_frame, load_sequence, sequence_input_ready,
+    current_frame, load_sequence, sequence_input_ready,
     result_playback, sequence_output, sequence_pixels, sequence_source,
 )
 from ...common.color_image import save_color_png
@@ -247,12 +247,6 @@ class FrameImages(bpy.types.Operator):
     def invoke(self, context, event):
         try:
             self._sources = selected_frame_sources(context)
-            if is_animated_image(self._sources[-1].data):
-                movie = next((obj for obj in self._sources if obj.data.source == "MOVIE"), None)
-                if movie is not None:
-                    with context.temp_override(object=movie):
-                        sequence_input_ready(self, movie.data, selected_movies=True)
-                    return {"CANCELLED"}
         except (TypeError, ValueError) as error:
             report_image_edit_exception(self, error)
             return {"CANCELLED"}
@@ -281,7 +275,11 @@ class FrameImages(bpy.types.Operator):
             current = selected_frame_sources(context)
             if current[-1] != sources[-1] or set(current) != set(sources):
                 raise ValueError("The selected Image Empties changed during Frame")
-            if animation_needs_save(self, current[-1].data):
+            image = current[-1].data
+            # A still uses only the current frame of each video layer.
+            if image.source == "SEQUENCE":
+                image = next((obj.data for obj in current if obj.data.source == "MOVIE"), image)
+            if not sequence_input_ready(self, image):
                 return {"CANCELLED"}
             status = bpy.ops.anyimage.composite_frame("EXEC_DEFAULT", True, bounds=(*self._start, *self._cursor))
             return {"CANCELLED"} if "CANCELLED" in status else {"FINISHED"}

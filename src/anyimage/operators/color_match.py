@@ -8,7 +8,7 @@ import numpy as np
 
 from .. import JobOperator
 from ..common.animation import (
-    animation_needs_save, current_frame, save_frames, sequence_input_ready, sequence_pixels, sequence_source,
+    current_frame, save_frames, sequence_input_ready, sequence_pixels, sequence_source,
 )
 from ..common.color_match import (
     COLOR_LIMITS,
@@ -178,10 +178,8 @@ class MatchColorReference(bpy.types.Operator):
         """Apply the default full-resolution match for direct execution."""
         try:
             target = ImageEditTarget.bind(context)
-            if animation_needs_save(self, target.image):
+            if not sequence_input_ready(self, target.image):
                 return {"CANCELLED"}
-            if target.image.source == "MOVIE":
-                raise ValueError("Extract Frames before processing a video")
             reference = _prepare_match_reference(current_color_reference(context), target.image)
             with current_frame(target.owner) as frame:
                 linear = image_rgba_to_linear(frame, image_rgba(frame))

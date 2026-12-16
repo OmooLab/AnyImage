@@ -1,6 +1,6 @@
 # 重设画框
 
-`FrameImages` 管理矩形拖拽和预览。松开鼠标后，它校验选区并将屏幕边界交给内部 Operator `CompositeFrame`。`CompositeFrame.run()` 在主线程合成，进度和取消由 [BlendJob](../runtime.md) 管理。两个类型都在 `operators/frame_tool/operators.py` 定义。`projection.py` 负责视图投影和定位，`compositing.py` 负责像素深度排序与边界采样。
+`FrameImages` 管理矩形拖拽和预览。松开鼠标后，它先确认画框有效且所选对象未变，再调用 `sequence_input_ready()` 检查输入。检查通过后，内部 Operator `CompositeFrame` 接收屏幕边界并在主线程合成，进度和取消由 [BlendJob](../runtime.md) 管理。两个类型都在 `operators/frame_tool/operators.py` 定义。`projection.py` 负责视图投影和定位，`compositing.py` 负责像素深度排序与边界采样。
 
 ```mermaid
 flowchart TD
@@ -14,7 +14,7 @@ flowchart TD
     H --> I[删除其他参与图片对象并提交 Undo]
 ```
 
-最后选中的活动图片决定输出范围。活动图片为静态图时，其他动画素材只取当前帧。活动图片为动画时，先将选中的视频提取为序列，再按活动序列的播放区间逐帧合成，其他素材按对应场景帧采样。`sequence_output()` 将结果写入独立的 `_frame` 目录。
+最后选中的活动图片决定输出范围。活动图片为静态图时，其他动画素材只取当前帧。活动图片为动画时，选区内有视频就提示用户先提取帧。逐帧合成使用活动序列的播放区间，其他素材按对应场景帧采样。`sequence_output()` 将结果写入独立的 `_frame` 目录。
 
 正交视图接受有限深度，透视视图采样观察方向前方的交点。交叠检查采用连续投影范围；输出尺寸受 Region、最长边上限和总像素上限约束。
 

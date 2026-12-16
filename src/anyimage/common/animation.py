@@ -72,26 +72,27 @@ def frame_range(first, last, offset, duration):
     return max(first, min(1 + offset, last - count + 1)), count
 
 
-SAVE_REQUIRED = "Save the Blender file before processing a video or image sequence"
+SAVE_REQUIRED = "Save the Blender file first."
 
 
-def animation_needs_save(operator, image):
-    if is_animated_image(image) and not bpy.data.is_saved:
-        operator.report({"WARNING"}, SAVE_REQUIRED)
+def _movie_sequence_warning():
+    if not bpy.data.is_saved:
+        return "Save the Blender file, then right-click > Extract Frames."
+    return "Right-click > Extract Frames first."
+
+
+def sequence_input_ready(operator, image, *, extracting=False):
+    """Report all missing prerequisites before processing animated media."""
+    if not is_animated_image(image):
         return True
+    if image.source == "MOVIE" and not extracting:
+        message = _movie_sequence_warning()
+    elif not bpy.data.is_saved:
+        message = SAVE_REQUIRED
+    else:
+        return True
+    operator.report({"WARNING"}, message)
     return False
-
-
-def sequence_input_ready(operator, image, *, selected_movies=False):
-    """Check the project and offer frame extraction before starting a batch tool."""
-    if animation_needs_save(operator, image):
-        return False
-    if getattr(image, "source", None) == "MOVIE":
-        bpy.ops.anyimage.extract_frames(
-            "INVOKE_DEFAULT", True, tool_label=operator.bl_label, selected_movies=selected_movies,
-        )
-        return False
-    return True
 
 
 def validate_playback(owner):
@@ -191,7 +192,7 @@ def sequence_frame(source, index):
 
 def sequence_source(image, owner, *, size=None):
     if image.source == "MOVIE":
-        raise ValueError("Extract Frames before processing a video")
+        raise ValueError(_movie_sequence_warning())
     if image.source == "SEQUENCE":
         return animation_source(image, owner, size=size)
 

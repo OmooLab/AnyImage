@@ -10,6 +10,13 @@ from .operators.color_match import MatchColorReference, SetColorReference
 from .operators.bake_mesh import BakeMesh
 
 
+def draw_image_menu_header(layout, context):
+    layout.operator_context = "INVOKE_DEFAULT"
+    if ExtractFrames.poll(context):
+        layout.operator(ExtractFrames.bl_idname, icon="RENDER_ANIMATION")
+        layout.separator()
+
+
 def draw_color_actions(layout):
     layout.operator(SetColorReference.bl_idname, icon="EYEDROPPER")
     layout.operator(MatchColorReference.bl_idname, icon="COLOR")
@@ -21,10 +28,7 @@ class ImageMenuLite(bpy.types.Menu):
 
     def draw(self, context):
         layout = self.layout
-        layout.operator_context = "INVOKE_DEFAULT"
-        if ExtractFrames.poll(context):
-            layout.operator(ExtractFrames.bl_idname, icon="RENDER_ANIMATION")
-            layout.separator()
+        draw_image_menu_header(layout, context)
         layout.operator(ConvertToPlane.bl_idname, icon="IMAGE_PLANE")
         layout.operator(ConvertToWorld.bl_idname, icon="WORLD")
         draw_color_actions(layout)
@@ -35,7 +39,7 @@ class TextureNodeMenuLite(bpy.types.Menu):
     bl_label = "Any Image"
 
     def draw(self, context):
-        self.layout.operator_context = "INVOKE_DEFAULT"
+        draw_image_menu_header(self.layout, context)
         draw_color_actions(self.layout)
         if getattr(context, "area", None) and context.area.type == "VIEW_3D":
             self.layout.separator()
@@ -48,8 +52,8 @@ class ObjectMenuLite(bpy.types.Menu):
 
     def draw(self, context):
         layout = self.layout
-        layout.operator_context = "INVOKE_DEFAULT"
         if is_image_object(context.object):
+            draw_image_menu_header(layout, context)
             layout.operator(BakeMesh.bl_idname, icon="MESH_DATA")
             layout.separator()
             draw_color_actions(layout)

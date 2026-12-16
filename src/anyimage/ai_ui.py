@@ -4,9 +4,8 @@ import bpy
 
 from .common.image import image_size
 from .common.image_target import editable_ai_image, is_image_object
-from .menus import SeamlessGroupMenu, draw_color_actions
+from .menus import SeamlessGroupMenu, draw_color_actions, draw_image_menu_header
 from .operators.convert_to_plane import ConvertToPlane
-from .operators.extract_frames import ExtractFrames
 from .operators.clean_sequences import CleanUnusedSequences
 from .operators.convert_to_world import ConvertToWorld
 from .operators.bake_mesh import BakeMesh
@@ -27,10 +26,7 @@ class ImageMenu(bpy.types.Menu):
 
     def draw(self, context):
         layout = self.layout
-        layout.operator_context = "INVOKE_DEFAULT"
-        if ExtractFrames.poll(context):
-            layout.operator(ExtractFrames.bl_idname, icon="RENDER_ANIMATION")
-            layout.separator()
+        draw_image_menu_header(layout, context)
         layout.operator(ConvertToPlane.bl_idname, icon="IMAGE_PLANE")
         layout.operator(ConvertToDepthPlane.bl_idname, icon="MOD_DISPLACE")
         layout.operator(ConvertToReliefPlane.bl_idname, icon="MOD_DISPLACE")
@@ -45,6 +41,7 @@ class TextureNodeMenu(bpy.types.Menu):
     bl_label = "Any Image"
 
     def draw(self, context):
+        draw_image_menu_header(self.layout, context)
         area = getattr(context, "area", None)
         draw_image_actions(self.layout, context, seamless=area and area.type == "VIEW_3D")
 
@@ -55,8 +52,8 @@ class ObjectMenu(bpy.types.Menu):
 
     def draw(self, context):
         layout = self.layout
-        layout.operator_context = "INVOKE_DEFAULT"
         if is_image_object(context.object):
+            draw_image_menu_header(layout, context)
             layout.operator(BakeMesh.bl_idname, icon="MESH_DATA")
             layout.separator()
             draw_image_actions(layout, context, seamless=True)
@@ -65,7 +62,6 @@ class ObjectMenu(bpy.types.Menu):
 
 
 def draw_image_actions(layout, context, *, seamless=False):
-    layout.operator_context = "INVOKE_DEFAULT"
     layout.operator(RemoveImageBackground.bl_idname, icon="IMAGE_ALPHA")
     layout.operator(
         UpscaleImage.bl_idname,

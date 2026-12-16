@@ -43,9 +43,9 @@ def linear_rgb_to_srgb(rgb):
     )
 
 
-def srgb_to_linear_rgb(rgb):
+def srgb_to_linear_rgb(rgb, *, dtype=np.float32):
     """Decode sRGB without clipping floating-point image values."""
-    rgb = np.asarray(rgb, dtype=np.float32)
+    rgb = np.asarray(rgb, dtype=dtype)
     return np.where(
         rgb <= 0.04045, rgb / 12.92,
         np.maximum((rgb + 0.055) / 1.055, 0.0) ** 2.4,

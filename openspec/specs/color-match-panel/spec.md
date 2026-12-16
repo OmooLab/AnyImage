@@ -21,7 +21,7 @@
 - **THEN** 当前 Scene 的 Color Reference 对应替换或变为空，且不修改任一 Image 的内容
 
 ### Requirement: Color Match Panel explains the reference palette
-系统 SHALL 使用 materialyoucolor 的 Celebi 与 Score 从可见参考像素选择最多四种代表色。评分 SHALL 综合色度、颜色占比与色相差异，并关闭排除低占比颜色的硬过滤。色板 SHALL 独立于迁移算法，忽略完全透明像素，按 Alpha 加权。色块 SHALL 正常显示颜色，以候选颜色归并后的近似面积权重确定宽度，不使用禁用灰化状态。少色图 SHALL 仅显示有效代表色，不补造颜色。
+系统 SHALL 使用 NumPy 从可见参考像素选择最多四种代表色。评分 SHALL 综合 CAM16 彩度、颜色占比与色相差异，保留小面积颜色的参选资格。色板 SHALL 独立于迁移算法，忽略完全透明像素，按 Alpha 加权。色块 SHALL 正常显示颜色，以候选颜色归并后的近似面积权重确定宽度，不使用禁用灰化状态。少色图 SHALL 仅显示有效代表色，不补造颜色。
 
 #### Scenario: A saturated accent occupies a small area
 - **WHEN** 参考包含大面积低色度背景和较小面积鲜艳点缀

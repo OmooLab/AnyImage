@@ -43,6 +43,7 @@ def test_lite_contents_and_dependencies(tmp_path):
         assert manifest["name"] == full_manifest["name"]
         assert "network" not in manifest["permissions"]
         assert archive.read("assets/O_AnyImage.blend") == other.read("assets/O_AnyImage.blend")
+        assert archive.read("licenses/color-palette.txt") == other.read("licenses/color-palette.txt")
         assert not any(name.startswith("server/") for name in archive.namelist())
         assert "runtime.py" not in archive.namelist()
         assert "common/image_input.py" not in archive.namelist()
@@ -53,9 +54,6 @@ def test_lite_contents_and_dependencies(tmp_path):
             for excluded in AI_PATHS
         )
         assert not any("__init_lite__" in name for name in archive.namelist())
-    requirements = {pack.dependency_name(item) for item in pack.project_config()["project"]["dependencies"]}
-    assert "blendjob" in requirements
-    assert requirements.isdisjoint({"pillow", "scipy"})
     with patch.object(validate_extensions, "subprocess") as validator_process:
         validate_extensions.validate_archives([full, lite])
     assert validator_process.run.call_count == 2
@@ -84,7 +82,6 @@ from types import SimpleNamespace
 import numpy as np
 sys.modules["PIL"] = None
 sys.modules["scipy"] = None
-from materialyoucolor.quantize import QuantizeCelebi
 import bpy
 
 for module in Path(bpy.utils.resource_path("LOCAL")).glob("python/lib/**/site-packages/PyOpenColorIO"):

@@ -37,9 +37,9 @@ Blender Stub 共用 `tests/support/blender.py`；Server 和实际 Blender 几何
 
 节点库生成于 `dist/b45/O_AnyImage/`；测试与打包前，将其中的 `O_AnyImage.blend` 复制到 `src/anyimage/assets/`。完整流程见[节点资产](node-assets.md)。
 
-`tools/pack.py` 从 `pyproject.toml` 读取直接依赖，按平台为 Blender 的两个 Python 版本下载并核对 wheel。完整版和 Lite 都随包提供 BlendJob 和 materialyoucolor，使用 Blender 内置的 NumPy、OpenImageIO 和 mathutils。
+`tools/pack.py` 从 `pyproject.toml` 读取直接依赖，通过 `pip download --no-deps` 下载并核对 BlendJob 的通用 wheel。一次构建中，所有目标平台的完整版和 Lite 共用这份 wheel，各自生成对应的 Manifest。
 
-打包使用 `pip download --no-deps`。materialyoucolor 声明了 Pillow 依赖，扩展只调用可独立运行的量化和评分接口。`tests/tools/test_editions.py` 在禁用 Pillow 和 SciPy 导入的环境中验证两个版本。独立 Server 和开发测试环境各自安装 Pillow 和 SciPy。
+扩展使用 Blender 内置的 NumPy、OpenImageIO 和 mathutils。独立 Server 和开发测试环境各自安装 Pillow 和 SciPy。`tests/tools/test_pack.py` 校验锁文件、Manifest 和归档中的 wheel，`tests/tools/test_editions.py` 验证两个版本的内容、注册与切换。
 
 产物分别命名为 `AnyImage.v<version>.<platform>.zip` 和 `AnyImage_Lite.v<version>.<platform>.zip`，写入 `dist/`。本地 BlendJob wheel 内容变化后运行 `uv lock --refresh`，并核对锁文件、Manifest 与打包测试。
 

@@ -74,10 +74,10 @@
 - **THEN** 系统对其全部 RGB 执行对应的特征提取或颜色迁移，不执行平坦背景检测、主体分割或背景保留
 
 ### Requirement: Color matching is a local non-AI image edit
-系统 SHALL 在 Blender 侧使用 NumPy 内置实现完成迁移，MUST NOT 导入或要求安装 color-matcher。materialyoucolor 与 Pillow SHALL 用于参考色板相关能力；操作 SHALL 在 AI 环境、模型与 Job Server 不可用时正常工作。
+系统 SHALL 使用 Blender 内置的 NumPy 完成色板提取与颜色迁移。参考图与目标图 SHALL 共用代表色选择和面积权重计算逻辑。操作 SHALL 在 AI 环境、模型与 Job Server 不可用时正常工作。
 
-#### Scenario: The color-matcher package is absent
-- **WHEN** 已安装插件声明的运行依赖但没有 color-matcher 或 AI 环境
+#### Scenario: Color matching runs locally
+- **WHEN** 用户仅安装扩展及其随包依赖
 - **THEN** 用户仍可设置参考、查看色板和完成匹配
 
 ### Requirement: Matching uses transactional image replacement

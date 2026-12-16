@@ -16,7 +16,9 @@
 | `conversion.py` | 转换源校验、面片创建、坐标变换与源对象替换 |
 | `depth_geometry.py` | 深度与法线贴图加载、相机坐标与显示范围的尺度换算、深度方向拟合与节点坐标转换 |
 | `color_reference.py` | 参考图候选集合、内容摘要、色板和缩略图缓存 |
-| `color_match.py`、`color_space.py` | 色板锚点匹配、亮度曲线、代表色提取与颜色转换 |
+| `color_palette.py` | 颜色量化、代表色选择与面积权重 |
+| `color_match.py` | 参考图和目标图采样、色板锚点匹配与亮度曲线 |
+| `color_space.py` | 线性 Rec.709、sRGB 与 OKLab 之间的转换 |
 | `image_preview.py` | GPU 预览纹理、显示编码、布局和 HUD 绘制 |
 | `sampling.py` | 按坐标或规则网格分块执行双线性采样，供图像投影、调色预览、深度与遮罩处理复用 |
 | `projective_image.py` | 透视变换与预乘 Alpha 插值 |

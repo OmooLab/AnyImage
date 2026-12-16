@@ -15,13 +15,7 @@ from tools.editions import EDITIONS, edition_sources
 
 SOURCE_DIR = PROJECT_ROOT / "src" / "anyimage"
 DIST_DIR = PROJECT_ROOT / "dist"
-PYTHON_TARGETS = ("3.11", "3.13")
-PIP_PLATFORMS = {
-    "windows-x64": "win_amd64",
-    "macos-arm64": "macosx_12_0_arm64",
-    "linux-x64": "manylinux2014_x86_64",
-}
-PLATFORMS = tuple(PIP_PLATFORMS)
+PLATFORMS = ("windows-x64", "macos-arm64", "linux-x64")
 
 
 def require_node_asset():
@@ -37,48 +31,26 @@ def dependency_name(requirement):
     return re.split(r"[\s\[<>=!~;@]", requirement, maxsplit=1)[0].lower().replace("_", "-")
 
 
-def extension_requirements():
-    """Bundle only direct requirements. Blender supplies NumPy."""
+def download_wheels(destination):
+    """Download universal extension wheels once. Blender supplies NumPy."""
     dependencies = project_config()["project"]["dependencies"]
     requirements = {dependency_name(item): item for item in dependencies}
     requirements.pop("numpy", None)
-    return requirements
-
-
-def download_wheels(platform, destination):
-    """Download the pinned extension wheels for one target platform."""
-    dependencies = extension_requirements()
-    if not dependencies:
-        return []
-    wheels_by_name = {}
-    for python_version in PYTHON_TARGETS:
-        target_directory = destination / python_version
-        target_directory.mkdir()
-        # materialyoucolor declares Pillow, but its quantizer and scorer work without it.
-        command = [
-            sys.executable, "-m", "pip", "download", *dependencies.values(), "--no-deps",
-            "--dest", str(target_directory), "--only-binary=:all:",
-            f"--python-version={python_version}",
-            "--implementation=cp",
-            f"--platform={PIP_PLATFORMS[platform]}",
-        ]
-        if platform == "linux-x64":
-            command.extend([
-                "--platform=manylinux_2_27_x86_64",
-                "--platform=manylinux_2_28_x86_64",
-            ])
-        subprocess.run(command, check=True)
-        wheels = {
-            dependency_name(wheel.name.split("-", 1)[0]): wheel
-            for wheel in target_directory.glob("*.whl")
-        }
-        missing = dependencies.keys() - wheels.keys()
-        if missing:
-            raise RuntimeError(f"Missing wheels for {platform}, Python {python_version}: {sorted(missing)}")
-        for name in dependencies:
-            wheel = wheels[name]
-            wheels_by_name[wheel.name] = wheel
-    return [wheels_by_name[name] for name in sorted(wheels_by_name)]
+    subprocess.run(
+        [
+            sys.executable, "-m", "pip", "download", *requirements.values(),
+            "--no-deps", "--only-binary=:all:", "--platform=any", "--dest", str(destination),
+        ],
+        check=True,
+    )
+    wheels = {
+        dependency_name(wheel.name.split("-", 1)[0]): wheel
+        for wheel in destination.glob("*-py3-none-any.whl")
+    }
+    missing = requirements.keys() - wheels.keys()
+    if missing:
+        raise RuntimeError(f"Missing universal wheels: {sorted(missing)}")
+    return [wheels[name] for name in sorted(requirements)]
 
 
 def current_platform():
@@ -97,7 +69,7 @@ def prepare_local_dependencies(platform):
     if platform not in PLATFORMS:
         raise ValueError(f"Unsupported platform: {platform}")
     with tempfile.TemporaryDirectory() as directory:
-        wheels = download_wheels(platform, Path(directory))
+        wheels = download_wheels(Path(directory))
         manifest = manifest_for_platform(platform, wheels)
         destination = SOURCE_DIR / "wheels"
         destination.mkdir(exist_ok=True)
@@ -150,14 +122,16 @@ def _build_extension(platform, wheels, edition="full"):
 
 
 def build_all(editions=EDITIONS, platforms=PLATFORMS):
-    archives = []
+    platforms = tuple(platforms)
     for platform in platforms:
         if platform not in PLATFORMS:
             raise ValueError(f"Unsupported platform: {platform}")
-        with tempfile.TemporaryDirectory() as directory:
-            wheels = download_wheels(platform, Path(directory))
-            archives.extend(_build_extension(platform, wheels, edition) for edition in editions)
-    return archives
+    with tempfile.TemporaryDirectory() as directory:
+        wheels = download_wheels(Path(directory))
+        return [
+            _build_extension(platform, wheels, edition)
+            for platform in platforms for edition in editions
+        ]
 
 
 def main(argv=None):

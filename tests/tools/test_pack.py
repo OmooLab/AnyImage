@@ -9,7 +9,7 @@ import pytest
 from tools import pack
 
 
-def test_ai_dependencies_are_locked_and_separate_from_extension_wheels():
+def test_locked_dependencies_and_manifest():
     ai = pack.project_config()["dependency-groups"]["ai"]
     with (pack.PROJECT_ROOT / "uv.lock").open("rb") as file:
         packages = {item["name"]: item for item in tomllib.load(file)["package"]}
@@ -17,9 +17,15 @@ def test_ai_dependencies_are_locked_and_separate_from_extension_wheels():
     assert {f"{item['name']}=={packages[item['name']]['version']}" for item in locked} == set(ai)
     with (pack.SOURCE_DIR / "blender_manifest.toml").open("rb") as file:
         wheels = tomllib.load(file)["wheels"]
-    bundled = {Path(wheel).name.split("-", 1)[0].replace("_", "-") for wheel in wheels}
-    assert bundled.isdisjoint(item["name"] for item in locked)
-    assert bundled.isdisjoint({"pillow", "scipy"})
+    assert {item["name"] for item in packages["anyimage"]["dependencies"]} == {"blendjob", "numpy"}
+    assert wheels == [f"./wheels/blendjob-{packages['blendjob']['version']}-py3-none-any.whl"]
+
+
+@pytest.fixture
+def wheel(tmp_path):
+    path = tmp_path / "blendjob-0.2.2-py3-none-any.whl"
+    path.write_bytes(b"wheel")
+    return path
 
 
 @pytest.fixture
@@ -58,12 +64,10 @@ def test_rejects_missing_generated_node_asset(tmp_path, monkeypatch):
         pack._build_extension("windows-x64", [])
 
 
-def test_platform_archives_and_permissions(source, tmp_path):
-    wheel = tmp_path / "blendjob-0.2.2-py3-none-any.whl"
-    wheel.write_bytes(b"wheel")
+def test_platform_archives_and_permissions(source, wheel):
     with patch.object(pack, "download_wheels", return_value=[wheel]) as download:
         paths = pack.build_all()
-    assert [call.args[0] for call in download.call_args_list] == list(pack.PLATFORMS)
+    download.assert_called_once()
     version = tomllib.loads((source / "blender_manifest.toml").read_text())["version"]
     assert {path.name for path in paths} == {
         f"{name}.v{version}.{platform}.zip"
@@ -76,7 +80,8 @@ def test_platform_archives_and_permissions(source, tmp_path):
             manifest = tomllib.loads(archive.read("blender_manifest.toml").decode())
         assert "__init__.py" in names and "anyimage/__init__.py" not in names
         assert "assets/O_AnyImage.blend" in names and "assets/O_AnyImage.blend1" not in names
-        assert f"wheels/{wheel.name}" in names
+        assert manifest["wheels"] == [f"./wheels/{wheel.name}"]
+        assert {name for name in names if name.startswith("wheels/")} == {f"wheels/{wheel.name}"}
         assert manifest["tagline"] == "It makes images a starting point for creating in Blender"
         assert manifest["platforms"] == [path.stem.split(".")[-1]]
         permissions = manifest["permissions"]
@@ -85,41 +90,15 @@ def test_platform_archives_and_permissions(source, tmp_path):
         assert ("network" in permissions) == full
 
 
-@pytest.mark.parametrize("platform,pip_platform", pack.PIP_PLATFORMS.items())
-def test_downloads_both_python_versions_for_each_platform(source, tmp_path, platform, pip_platform):
-    def fake_run(command, check):
-        assert check
-        target = Path(command[command.index("--dest") + 1])
-        tag = "cp" + target.name.replace(".", "")
-        for name in (
-            "blendjob-0.2.2-py3-none-any.whl",
-            f"materialyoucolor-3.0.4-{tag}-{tag}-{pip_platform}.whl",
-            f"numpy-2.1.0-{tag}-{tag}-{pip_platform}.whl",
-            f"pillow-12.1.1-{tag}-{tag}-{pip_platform}.whl",
-        ):
-            (target / name).write_bytes(b"wheel")
-
-    with patch.object(pack.subprocess, "run", side_effect=fake_run) as run:
-        wheels = pack.download_wheels(platform, tmp_path)
-    assert run.call_count == 2
-    for call, version in zip(run.call_args_list, ("3.11", "3.13")):
-        command = call.args[0]
-        assert "blendjob==0.2.2" in command
-        assert "materialyoucolor==3.0.4" in command
-        assert "--find-links" not in command
-        assert str(source / "wheels") not in command
-        assert f"--python-version={version}" in command and "--implementation=cp" in command
-        assert f"--platform={pip_platform}" in command
-        assert "--no-deps" in command
-        assert not any(value.startswith(("numpy", "pillow")) for value in command)
-    assert len(wheels) == 3
-    assert [wheel.name for wheel in wheels] == sorted({wheel.name for wheel in wheels})
-    assert not any(wheel.name.startswith(("numpy-", "pillow-")) for wheel in wheels)
-    with ZipFile(pack._build_extension(platform, wheels)) as archive:
-        manifest = tomllib.loads(archive.read("blender_manifest.toml").decode())
-        expected = {f"wheels/{wheel.name}" for wheel in wheels}
-        assert {name[2:] for name in manifest["wheels"]} == expected
-        assert {name for name in archive.namelist() if name.startswith("wheels/")} == expected
+def test_downloads_only_universal_extension_dependencies(tmp_path, wheel):
+    (tmp_path / "numpy-2.1.0-cp311-cp311-win_amd64.whl").touch()
+    with patch.object(pack.subprocess, "run") as run:
+        assert pack.download_wheels(tmp_path) == [wheel]
+    run.assert_called_once()
+    command = run.call_args.args[0]
+    assert any(value.startswith("blendjob==") for value in command)
+    assert "--no-deps" in command and "--platform=any" in command
+    assert not any(value.startswith("numpy") for value in command)
 
 
 def test_rejects_unknown_platform():
@@ -127,19 +106,15 @@ def test_rejects_unknown_platform():
         pack.build_all(platforms=("windows-arm64",))
 
 
-def test_local_wheels_remove_stale_versions(source, tmp_path):
+def test_local_wheels_remove_stale_versions(source, wheel):
     dest = source / "wheels"
     dest.mkdir()
-    (dest / "numpy-1.26.4-cp311-cp311-win_amd64.whl").touch()
-    (dest / "scipy-1.14.0-cp311-cp311-win_amd64.whl").touch()
-    (dest / "pillow-12.1.1-cp311-cp311-win_amd64.whl").touch()
+    (dest / "old-cp311-cp311-win_amd64.whl").touch()
     (dest / "notes.txt").write_text("keep")
-    wheel = tmp_path / "materialyoucolor-3.0.4-cp311-cp311-win_amd64.whl"
-    wheel.write_bytes(b"new")
     with patch.object(pack, "download_wheels", return_value=[wheel]):
         result = pack.prepare_local_dependencies("windows-x64")
     assert result == [dest / wheel.name]
-    assert result[0].read_bytes() == b"new"
+    assert result[0].read_bytes() == wheel.read_bytes()
     assert (dest / "notes.txt").exists()
     manifest = tomllib.loads((source / "blender_manifest.toml").read_text())
     assert manifest["wheels"] == [f"./wheels/{wheel.name}"]
@@ -147,8 +122,8 @@ def test_local_wheels_remove_stale_versions(source, tmp_path):
     assert "permissions" in manifest
 
 
-@pytest.mark.parametrize("error", ["download failed", "Python 3.13.*materialyoucolor"])
-def test_failed_or_incomplete_second_download_keeps_local_files(source, error):
+@pytest.mark.parametrize("error", ["download failed", "Missing universal wheels.*blendjob"])
+def test_failed_or_incompatible_download_keeps_local_files(source, error):
     manifest = source / "blender_manifest.toml"
     manifest.write_bytes(b"original manifest")
     old = source / "wheels/old.whl"
@@ -157,11 +132,9 @@ def test_failed_or_incomplete_second_download_keeps_local_files(source, error):
 
     def fake_run(command, check):
         target = Path(command[command.index("--dest") + 1])
-        (target / "blendjob-0.2.2-py3-none-any.whl").touch()
-        if target.name == "3.11":
-            (target / "materialyoucolor-3.0.4-cp311-cp311-win_amd64.whl").touch()
-        elif error == "download failed":
+        if error == "download failed":
             raise RuntimeError(error)
+        (target / "blendjob-0.2.2-cp311-cp311-win_amd64.whl").touch()
 
     with patch.object(pack.subprocess, "run", side_effect=fake_run), pytest.raises(RuntimeError, match=error):
         pack.prepare_local_dependencies("windows-x64")

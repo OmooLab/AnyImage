@@ -20,7 +20,7 @@ def infer_mask(model, adapter, rgba):
 
 
 def remove_background(context, parameters):
-    """Write one mask per input frame at source resolution."""
+    """Write masks or apply them directly to byte sequence frames."""
     key = parameters["model"]
     if key not in BACKGROUND_MODELS:
         raise ValueError(f"Unknown background removal model: {key}")
@@ -32,13 +32,20 @@ def remove_background(context, parameters):
     adapter = model_adapter(key)
     context.check_cancelled()
     context.progress(0.35, "Removing background")
-    with npy_output(context, "alpha") as output:
+    return_rgba = parameters.get("return_rgba", False)
+    name = "rgba" if return_rgba else "alpha"
+    with npy_output(context, name) as output:
         for frame in job_frames(context, parameters, progress_start=0.35):
-            alpha = infer_mask(model, adapter, frame)
+            alpha = np.asarray(infer_mask(model, adapter, frame), dtype=np.float32)
             context.check_cancelled()
-            write_frame(output, np.asarray(alpha, dtype=np.float32), count)
+            if return_rgba:
+                pixels = frame.copy()
+                pixels[..., 3] = np.floor(frame[..., 3] * alpha + 0.5)
+            else:
+                pixels = alpha
+            write_frame(output, pixels, count)
     context.progress(1.0, "Image background is removed")
-    return {"alpha": "alpha.npy"}
+    return {name: f"{name}.npy"}
 
 
 def resize_float(pixels, size):

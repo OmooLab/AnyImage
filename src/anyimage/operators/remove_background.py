@@ -5,7 +5,6 @@ from pathlib import Path
 
 import bpy
 import numpy as np
-from PIL import Image
 
 from ..preferences import addon_preferences
 from ..ai_preferences import configured_model
@@ -13,7 +12,7 @@ from ..common.ai import ImageEditJob, load_float_edit_result, load_result_frames
 from ..common.hdr_image import is_hdr_source, source_encoded_rgba
 from ..common.image import ImageFormat, byte_pixels, create_image_edit_result, image_rgba
 from ..common.image_input import edit_inputs, build_hdr_recognition_rgba, prepare_ai_input, save_ai_input
-from ..common.animation import frame_path, save_frames, sequence_frame, sequence_source
+from ..common.animation import save_frames, sequence_frame, sequence_source
 from ..common.image_target import ImageEditTarget, editable_ai_image, push_edit_undo
 
 
@@ -22,12 +21,7 @@ def masked_rgba(source, alpha, fmt):
             or not np.isfinite(alpha).all() or np.any((alpha < 0) | (alpha > 1))):
         raise RuntimeError("Invalid background alpha result")
     rgba = source.copy()
-    opaque = 255 if source.dtype == np.uint8 else 1
-    opacity = opaque if fmt.alpha_mode == "NONE" else source[..., 3]
-    if source.dtype == np.uint8:
-        rgba[..., 3] = np.floor(opacity * alpha + 0.5)
-    else:
-        rgba[..., 3] = opacity * alpha
+    rgba[..., 3] = alpha if fmt.alpha_mode == "NONE" else source[..., 3] * alpha
     if fmt.is_float and fmt.alpha_mode == "PREMUL":
         opacity = source[..., 3:4]
         rgba[..., :3] *= np.where(opacity > 0, opacity, 1) * alpha[..., None]
@@ -99,12 +93,13 @@ class RemoveImageBackground(ImageEditJob, bpy.types.Operator):
                 background_input = BackgroundInput.prepare(target.image, image_rgba(target.image), path=inputs[0])
             elif source["format"].is_float:
                 yield from prepare_background_frames(source, inputs)
-            result = yield from self.call("remove_background", parameters)
-            alpha = result.file("alpha")
-            if source:
-                yield from save_frames(target, source, masked_frames(source, alpha), "removebg", show_alpha=True)
             else:
-                background_input.apply(target, alpha, prepare_undo=True)
+                parameters["return_rgba"] = True
+            result = yield from self.call("remove_background", parameters)
+            if source:
+                yield from save_frames(target, source, masked_frames(source, result), "removebg", show_alpha=True)
+            else:
+                background_input.apply(target, result.file("alpha"), prepare_undo=True)
         push_edit_undo(self.bl_label)
         return "Image background is removed"
 
@@ -118,13 +113,16 @@ def prepare_background_frames(source, inputs):
         yield (index + 1) / len(inputs), f"{label} {index + 1}/{len(inputs)}"
 
 
-def masked_frames(source, path):
+def masked_frames(source, result):
     fmt = source["format"]
-    for index, mask in enumerate(load_result_frames(path, source["count"])):
-        if fmt.is_float:
-            with sequence_frame(source, index) as image:
-                rgba = background_source(image, image_rgba(image))
-        else:
-            with Image.open(frame_path(source, index)) as image:
-                rgba = np.asarray(image.convert("RGBA"))
+    if not fmt.is_float:
+        frames = load_result_frames(result.file("rgba"), source["count"])
+        width, height = source["size"]
+        if frames.dtype != np.uint8 or frames.shape[1:] != (height, width, 4):
+            raise RuntimeError("Invalid background RGBA result")
+        yield from frames
+        return
+    for index, mask in enumerate(load_result_frames(result.file("alpha"), source["count"])):
+        with sequence_frame(source, index) as image:
+            rgba = background_source(image, image_rgba(image))
         yield masked_rgba(rgba, mask, fmt)

@@ -15,14 +15,7 @@ from tools.editions import EDITIONS, edition_sources
 
 SOURCE_DIR = PROJECT_ROOT / "src" / "anyimage"
 DIST_DIR = PROJECT_ROOT / "dist"
-PYTHON_TARGETS = {
-    "3.11": "numpy>=1.26,<2.0",
-    "3.13": "numpy>=2.1,<3.0",
-}
-# Resolve NumPy for dependency compatibility, but use Blender's runtime copy.
-BLENDER_PROVIDED_PACKAGES = frozenset({"numpy"})
-
-
+PYTHON_TARGETS = ("3.11", "3.13")
 PIP_PLATFORMS = {
     "windows-x64": "win_amd64",
     "macos-arm64": "macosx_12_0_arm64",
@@ -44,24 +37,26 @@ def dependency_name(requirement):
     return re.split(r"[\s\[<>=!~;@]", requirement, maxsplit=1)[0].lower().replace("_", "-")
 
 
-def download_wheels(platform, destination):
-    """Download default dependencies as wheels for one target platform."""
+def extension_requirements():
+    """Bundle only direct requirements. Blender supplies NumPy."""
     dependencies = project_config()["project"]["dependencies"]
+    requirements = {dependency_name(item): item for item in dependencies}
+    requirements.pop("numpy", None)
+    return requirements
+
+
+def download_wheels(platform, destination):
+    """Download the pinned extension wheels for one target platform."""
+    dependencies = extension_requirements()
     if not dependencies:
         return []
-    # Blender supplies NumPy; resolve against each runtime's compatible range.
-    dependencies = [
-        dependency
-        for dependency in dependencies
-        if dependency_name(dependency) not in BLENDER_PROVIDED_PACKAGES
-    ]
     wheels_by_name = {}
-    shared_constraints = destination / "shared-constraints.txt"
-    for python_version, numpy_requirement in PYTHON_TARGETS.items():
+    for python_version in PYTHON_TARGETS:
         target_directory = destination / python_version
         target_directory.mkdir()
+        # materialyoucolor declares Pillow, but its quantizer and scorer work without it.
         command = [
-            sys.executable, "-m", "pip", "download", *dependencies, numpy_requirement,
+            sys.executable, "-m", "pip", "download", *dependencies.values(), "--no-deps",
             "--dest", str(target_directory), "--only-binary=:all:",
             f"--python-version={python_version}",
             "--implementation=cp",
@@ -72,36 +67,18 @@ def download_wheels(platform, destination):
                 "--platform=manylinux_2_27_x86_64",
                 "--platform=manylinux_2_28_x86_64",
             ])
-        if shared_constraints.exists():
-            command.extend(["--constraint", str(shared_constraints)])
         subprocess.run(command, check=True)
-        wheels = extension_wheels(sorted(target_directory.glob("*.whl")))
-        if not wheels:
-            raise RuntimeError(
-                f"No wheels downloaded for {platform}, Python {python_version}"
-            )
-        if not shared_constraints.exists():
-            shared_constraints.write_text(
-                "\n".join(
-                    "==".join(wheel.name.split("-")[:2])
-                    for wheel in wheels
-                    if wheel.name.endswith("-none-any.whl")
-                ),
-                encoding="utf-8",
-            )
-        for wheel in wheels:
+        wheels = {
+            dependency_name(wheel.name.split("-", 1)[0]): wheel
+            for wheel in target_directory.glob("*.whl")
+        }
+        missing = dependencies.keys() - wheels.keys()
+        if missing:
+            raise RuntimeError(f"Missing wheels for {platform}, Python {python_version}: {sorted(missing)}")
+        for name in dependencies:
+            wheel = wheels[name]
             wheels_by_name[wheel.name] = wheel
     return [wheels_by_name[name] for name in sorted(wheels_by_name)]
-
-
-def extension_wheels(wheels):
-    """Exclude distributions supplied by the supported Blender runtime."""
-    return [
-        wheel
-        for wheel in wheels
-        if wheel.name.split("-", 1)[0].lower().replace("_", "-")
-        not in BLENDER_PROVIDED_PACKAGES
-    ]
 
 
 def current_platform():
@@ -139,7 +116,6 @@ def prepare_local_dependencies(platform):
 
 def manifest_for_platform(platform, wheels, edition="full"):
     """Return manifest text for one platform and its downloaded wheels."""
-    wheels = extension_wheels(wheels)
     text = (SOURCE_DIR / "blender_manifest.toml").read_text(encoding="utf-8")
     version = project_config()["project"]["version"]
     text = re.sub(r'^version = .*$', f'version = "{version}"', text, flags=re.MULTILINE)
@@ -160,7 +136,6 @@ def archive_filename(name, version, platform, edition):
 
 def _build_extension(platform, wheels, edition="full"):
     require_node_asset()
-    wheels = extension_wheels(wheels)
     manifest_text = manifest_for_platform(platform, wheels, edition)
     manifest = tomllib.loads(manifest_text)
     output_path = DIST_DIR / archive_filename(manifest["name"], manifest["version"], platform, edition)

@@ -8,10 +8,11 @@ import numpy as np
 from PIL import Image
 import pytest
 
+from anyimage.common import animation
 from anyimage.common.animation import animation_source, frame_range, sequence_frame
 from anyimage.common.color_image import linear_color_rgba, create_material_color_image
 from anyimage.common.color_space import srgb_to_linear_rgb
-from anyimage.common.image import image_rgba, image_user_settings, set_playback
+from anyimage.common.image import image_rgba, image_size, image_user_settings, set_playback
 from anyimage.common.image_target import ImageEditTarget, object_image_texture
 from anyimage.operators.convert_to_plane import ConvertToPlane
 from anyimage.operators.color_match import MatchColorReference
@@ -34,6 +35,27 @@ from tests.support.image_texture import finish_steps, image_job_state, next_call
 ])
 def test_frame_range(offset, duration, expected):
     assert frame_range(1, 97, offset, duration) == expected
+
+
+@pytest.mark.parametrize("extension", ["png", "jpg", "webp", "exr"])
+def test_sequence_size_uses_first_file_without_playback(tmp_path, extension):
+    path = tmp_path / f"clip0001.{extension}"
+    if extension == "exr":
+        from anyimage.common.hdr_image import save_hdr_image
+
+        save_hdr_image(np.zeros((5, 11, 4), np.float32), path)
+    else:
+        Image.new("RGB", (11, 5)).save(path)
+    image = SimpleNamespace(source="SEQUENCE", filepath=str(path), library=None, size=(0, 0))
+    assert image_size(image) == (11, 5)
+
+
+def test_sequence_size_rejects_corrupt_frame(tmp_path):
+    path = tmp_path / "clip0001.png"
+    path.write_bytes(b"broken")
+    image = SimpleNamespace(source="SEQUENCE", filepath=str(path), library=None)
+    with pytest.raises(ValueError, match="Cannot read the sequence frame"):
+        image_size(image)
 
 
 @pytest.mark.parametrize("source", ["MOVIE", "SEQUENCE"])
@@ -83,7 +105,7 @@ def sequence_job(operator=RemoveImageBackground, context=None):
 def remove(edit, directory):
     context = FakeJobContext(directory, "remove_background")
     with patch.object(onnx_ben2, "infer_alpha", side_effect=lambda _, image: np.full(image.size[::-1], .4, np.float32)):
-        value = remove_background(context, dict(inputs=edit.parameters["inputs"], model="BEN2_BASE", device="cpu"))
+        value = remove_background(context, dict(edit.parameters, model="BEN2_BASE", device="cpu"))
     return JobResult(directory.name, directory, value)
 
 
@@ -160,15 +182,17 @@ def test_sequence_chain(empty, tmp_path):
     edit = sequence_job()
     assert [Path(path).name for path in edit.parameters["inputs"]] == ["clip1002.png", "clip1003.png", "clip1004.png"]
     result = remove(edit, tmp_path / "job")
+    # The output must keep the colors seen during inference, even if the source changes.
+    Image.new("RGBA", (16, 8)).save(tmp_path / "clip1003.png")
     finish_steps(resume_job(edit.steps, result))
     assert empty.data == source and empty.data.source == "SEQUENCE"
     assert image_user_settings(empty) == (4, 1001, 3, True)
     assert empty.use_empty_image_alpha
     project = bpy.data.filepath
     assert Path(bpy.path.abspath(empty.data.filepath)).resolve() == tmp_path / "AnyImage/clip_removebg/frame.1002.png"
-    assert result.value == {"alpha": "alpha.npy"}
-    assert np.load(result.file("alpha")).shape == (3, 8, 16)
-    result.file("alpha").unlink()
+    assert result.value == {"rgba": "rgba.npy"}
+    assert np.load(result.file("rgba")).shape == (3, 8, 16, 4)
+    result.file("rgba").unlink()
     empty.use_empty_image_alpha = False
     edit = sequence_job(UpscaleImage)
     context = FakeJobContext(tmp_path / "job2", "upscale_image")
@@ -228,7 +252,7 @@ def test_missing_frame_and_stale_result(empty, tmp_path):
     (tmp_path / "clip1003.png").unlink()
     with pytest.raises(FileNotFoundError):
         remove(sequence_job(), tmp_path / "broken")
-    assert not (tmp_path / "broken/alpha.npy").exists()
+    assert not (tmp_path / "broken/rgba.npy").exists()
 
 
 @pytest.fixture
@@ -560,8 +584,8 @@ def test_cancelled_job_removes_incomplete_npy(empty, tmp_path):
     with patch.object(onnx_ben2, "infer_alpha", side_effect=[
         np.ones((8, 16), np.float32), JobCancelled("cancelled"),
     ]), pytest.raises(JobCancelled):
-        remove_background(context, dict(inputs=edit.parameters["inputs"], model="BEN2_BASE", device="cpu"))
-    assert not (context.directory / "alpha.npy").exists()
+        remove_background(context, dict(edit.parameters, model="BEN2_BASE", device="cpu"))
+    assert not (context.directory / "rgba.npy").exists()
 
 
 @pytest.mark.parametrize("existing", [False, True])
@@ -572,14 +596,14 @@ def test_failed_write_releases_partial_frames(empty, tmp_path, existing):
         first.write_bytes(b"old")
     edit = sequence_job()
     result = remove(edit, tmp_path / "job")
-    original = Image.Image.save
+    original = animation.save_color_png
 
-    def save(frame, path, **kwargs):
+    def save(frame, path):
         if path.name == "frame.1003.png":
             raise OSError("disk full")
-        original(frame, path, **kwargs)
+        original(frame, path)
 
-    with patch.object(Image.Image, "save", save), pytest.raises(OSError):
+    with patch.object(animation, "save_color_png", save), pytest.raises(OSError):
         finish_steps(resume_job(edit.steps, result))
     if existing:
         assert list(first.parent.iterdir()) == [first] and first.read_bytes() == b"old"
@@ -844,7 +868,7 @@ def test_unsaved_plane_keeps_source(tmp_path):
         bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
-def test_invalid_second_mask_keeps_source(empty, tmp_path):
+def test_invalid_second_mask_keeps_source(linear_sequence, tmp_path):
     job = sequence_job()
     result = remove(job, tmp_path / "job")
     masks = np.load(result.file("alpha"))
@@ -852,6 +876,18 @@ def test_invalid_second_mask_keeps_source(empty, tmp_path):
     np.save(result.file("alpha"), masks)
     with pytest.raises(RuntimeError, match="Invalid background alpha"):
         finish_steps(resume_job(job.steps, result))
+    assert not (tmp_path / "AnyImage/linear_removebg").exists()
+    assert linear_sequence.data.filepath.endswith("linear.0001.exr")
+
+
+@pytest.mark.parametrize("shape,dtype", [
+    ((2, 8, 16, 4), np.uint8), ((3, 8, 15, 4), np.uint8), ((3, 8, 16, 3), np.uint8), ((3, 8, 16, 4), np.float32),
+])
+def test_invalid_background_sequence_keeps_source(empty, tmp_path, shape, dtype):
+    job = sequence_job()
+    np.save(tmp_path / "rgba.npy", np.zeros(shape, dtype))
+    with pytest.raises(RuntimeError, match="sequence result|background RGBA result"):
+        finish_steps(resume_job(job.steps, JobResult("bad", tmp_path, {"rgba": "rgba.npy"})))
     assert not (tmp_path / "AnyImage/clip_removebg").exists()
     assert empty.data.filepath.endswith("clip1001.png")
 
@@ -873,15 +909,13 @@ def test_direct_sequence_alpha_mode(empty, tmp_path, mode):
     parameters = job.parameters
     assert parameters.get("alpha_mode", "STRAIGHT") == mode
     assert ("alpha_mode" in parameters) == (mode != "STRAIGHT")
-    from server.media import job_frames
-
-    frames = job_frames(FakeJobContext(tmp_path, "remove_background"), parameters, progress_start=0.35)
     if mode == "PREMUL":
         with pytest.raises(ValueError, match="straight alpha"):
-            next(frames)
+            remove(job, tmp_path / "job")
     else:
-        rgba = next(frames)
-        assert rgba[0, 0, 3] == (255 if mode == "NONE" else 128)
+        result = remove(job, tmp_path / "job")
+        rgba = np.load(result.file("rgba"))
+        assert rgba[0, 0, 0, 3] == (102 if mode == "NONE" else 51)
 
 
 @pytest.mark.parametrize("scene_frame,red", [(3, 104), (4, 102), (5, 103), (7, 102)])

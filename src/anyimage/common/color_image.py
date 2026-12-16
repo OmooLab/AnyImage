@@ -9,6 +9,7 @@ import numpy as np
 
 from .image import (
     ImageFormat,
+    byte_pixels,
     image_base_name,
     image_rgba,
     is_animated_image,
@@ -208,11 +209,27 @@ def _highlight_threshold(rgba, panorama):
 
 
 def save_color_png(rgba, path):
-    """Write source byte samples without applying Blender color management."""
-    from PIL import Image
-    from .image import byte_pixels
+    """Write straight RGBA8, retaining RGB even under fully transparent pixels."""
+    import OpenImageIO as oiio
 
-    Image.fromarray(byte_pixels(rgba)).save(path)
+    if rgba.dtype != np.uint8:
+        rgba = byte_pixels(rgba)
+    height, width, _ = rgba.shape
+    spec = oiio.ImageSpec(width, height, 4, oiio.UINT8)
+    spec.attribute("oiio:UnassociatedAlpha", 1)
+    spec.attribute("png:compressionLevel", 1)
+    spec.attribute("png:filter", 32)  # PNG_FILTER_UP
+    output = oiio.ImageOutput.create(str(path))
+    if output is None:
+        raise OSError(oiio.geterror())
+    if not output.open(str(path), spec):
+        raise OSError(output.geterror())
+    try:
+        if not output.write_image(np.ascontiguousarray(rgba)):
+            raise OSError(output.geterror())
+    finally:
+        if not output.close():
+            raise OSError(output.geterror())
 
 
 def save_float_png(rgba, path):

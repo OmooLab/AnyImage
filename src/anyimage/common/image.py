@@ -56,25 +56,17 @@ def media_path(image):
 def image_size(image):
     if getattr(image, "source", None) != "SEQUENCE":
         return tuple(getattr(image, "size", (0, 0)))
-    path = media_path(image)
-    if path.suffix.lower() == ".exr":
-        if all(image.size):
-            return tuple(image.size)
-        try:
-            reader = bpy.data.images.load(str(path), check_existing=False)
-        except RuntimeError as error:
-            raise ValueError("Cannot read the sequence frame") from error
-        try:
-            return tuple(reader.size)
-        finally:
-            bpy.data.images.remove(reader)
-    from PIL import Image
+    import OpenImageIO as oiio
 
+    # Read only the header, independent of the current playback frame.
+    reader = oiio.ImageInput.open(str(media_path(image)))
+    if reader is None:
+        raise ValueError(f"Cannot read the sequence frame: {oiio.geterror()}")
     try:
-        with Image.open(path) as frame:
-            return frame.size
-    except OSError as error:
-        raise ValueError("Cannot read the sequence frame") from error
+        spec = reader.spec()
+        return spec.width, spec.height
+    finally:
+        reader.close()
 
 
 def image_pixels(image):

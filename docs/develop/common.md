@@ -31,9 +31,11 @@
 
 动图任务保存工程路径、目标绑定、媒体路径和播放设置。`ExtractFrames` 独立提取视频播放范围并记录 Undo。`edit_inputs()` 管理单次调用的临时输入。Server 按片段推理，提帧、色彩匹配、移除背景和放大共用 `animation.save_frames()` 写出像素、上报进度并提交序列。提交前重新核对工程、绑定与播放设置。
 
-静态图去背景、2倍高清和 MoGe 共用 `prepare_ai_input()`。它读取 Blender 当前 RGBA，将颜色按源色彩空间转为 sRGB，Non-Color 保留数据值，Alpha 单独保存。HDR 识别先按线性亮度压缩高光，再编码为 sRGB。整图与裁剪使用相同的亮度映射。
+Blender 负责解码视频和读取当前帧像素。`image_size()` 用 OpenImageIO 从序列文件头获取尺寸。材质和序列共用 `save_color_png()` 写出 8 位直通 Alpha 的 PNG，保留全透明像素的 RGB。
 
-静态图的临时输入为 `.npy`。原尺寸的 8 位 sRGB 或 Non-Color 用 `uint8`，经过颜色转换、缩放或来自浮点缓冲区的输入用 `float32`。MoGe 读取归一化浮点值，去背景和高清在模型入口取 8 位 RGB。
+静态图去背景、2倍高清和 MoGe 共用 `prepare_ai_input()` 准备 RGBA 快照。HDR 识别先按线性亮度压缩高光，再编码为 sRGB。整图与裁剪使用相同的亮度映射。缩放时 OpenImageIO 用 Lanczos3 处理 RGB，Alpha 独立采样，全景使用 BOX，其他输入使用最近邻。
+
+静态图的临时输入为 `.npy`。原尺寸的 8 位输入用 `uint8`，缩放后的输入用 `float32`。MoGe 读取归一化浮点值，去背景和高清在模型入口取 8 位 RGB。
 
 `color_image.py` 负责静态材质的颜色处理。动态面片逐帧生成线性 EXR 序列。各工具的取图范围见 [Convert To 与 Cutout 的图像流程](operators/index.md)。
 

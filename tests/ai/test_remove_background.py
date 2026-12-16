@@ -80,7 +80,7 @@ def test_background_job_propagates_cancellation(tmp_path, checkpoint):
 
 
 @pytest.mark.parametrize("failure", ["cancel", "prediction", "sequence"])
-def test_alpha_job_failure_does_not_write_result(tmp_path, failure):
+def test_background_job_failure_does_not_write_result(tmp_path, failure):
     source = tmp_path / "input.0001.npy"
     np.save(source, np.zeros((2, 2, 4), np.uint8))
     context = FakeJobContext(tmp_path / "job", "remove_background")
@@ -91,6 +91,7 @@ def test_alpha_job_failure_does_not_write_result(tmp_path, failure):
         for i in (1, 2):
             Image.new("RGB", (2, 2)).save(frames / f"{i}.png")
         parameters["inputs"] = [str(frames / f"{i}.png") for i in (1, 2)]
+        parameters["return_rgba"] = True
 
     def infer(*args, **kwargs):
         if failure == "prediction":
@@ -101,7 +102,7 @@ def test_alpha_job_failure_does_not_write_result(tmp_path, failure):
     with patch.object(onnx_ben2, "infer_alpha", side_effect=infer):
         with pytest.raises((RuntimeError, ValueError)):
             remove_background(context, parameters)
-    assert not (context.directory / "alpha.npy").exists()
+    assert not list(context.directory.iterdir())
 
 
 @pytest.mark.parametrize("key", ["BIREFNET_LITE", "BEN2_BASE", "BIREFNET_HR_MATTING"])
@@ -132,6 +133,18 @@ def test_ben2_preserves_input_alpha_and_hides_transparent_rgb(tmp_path):
         result = remove_background(context, {"inputs": [str(path)], "model": "BEN2_BASE", "device": "cpu"})
     np.testing.assert_array_equal(infer.call_args.args[1].convert("RGB"), [[(0, 0, 0), (0, 255, 0)]])
     np.testing.assert_array_equal(np.load(context.directory / result["alpha"]), alpha[None])
+
+
+def test_single_frame_sequence_keeps_rgb_and_rounds_alpha(tmp_path):
+    path = tmp_path / "clip0001.png"
+    Image.fromarray(np.array([[(255, 0, 0, 0), (0, 255, 0, 127)]], dtype=np.uint8)).save(path)
+    context = FakeJobContext(tmp_path / "job", "remove_background")
+    with patch.object(onnx_ben2, "infer_alpha", return_value=np.full((1, 2), .5, np.float32)):
+        result = remove_background(context, dict(inputs=[str(path)], model="BEN2_BASE", device="cpu", return_rgba=True))
+    assert result == {"rgba": "rgba.npy"}
+    rgba = np.load(context.directory / result["rgba"])
+    assert rgba.dtype == np.uint8
+    np.testing.assert_array_equal(rgba, [[[(255, 0, 0, 0), (0, 255, 0, 64)]]])
 
 
 def test_background_alpha_job_preserves_float_precision(tmp_path):

@@ -12,6 +12,24 @@ from anyimage.common.image_input import prepare_ai_input
 from anyimage.server.media import load_ai_input
 
 
+@pytest.mark.parametrize("floating", [False, True])
+def test_color_png_preserves_straight_rgba_and_row_order(tmp_path, floating):
+    pixels = np.array([
+        [[17, 93, 231, 0], [114, 51, 200, 1]],
+        [[204, 52, 64, 127], [1, 2, 3, 255]],
+    ], dtype=np.uint8)
+    path = tmp_path / "color.png"
+    rgba = pixels.astype(np.float32) / 255 if floating else pixels
+    colors.save_color_png(rgba[::-1], path)
+    with Image.open(path) as image:
+        np.testing.assert_array_equal(np.asarray(image), pixels[::-1])
+
+
+def test_color_png_reports_write_failure(tmp_path):
+    with pytest.raises(OSError):
+        colors.save_color_png(np.zeros((1, 2, 4), np.uint8), tmp_path / "missing" / "color.png")
+
+
 @pytest.fixture
 def source():
     bpy.ops.wm.read_factory_settings(use_empty=True)

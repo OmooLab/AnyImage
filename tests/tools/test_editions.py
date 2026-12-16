@@ -53,10 +53,9 @@ def test_lite_contents_and_dependencies(tmp_path):
             for excluded in AI_PATHS
         )
         assert not any("__init_lite__" in name for name in archive.namelist())
-    requirements = pack.project_config()["project"]["dependencies"]
-    assert any(item.startswith("blendjob") for item in requirements)
-    assert any(item.startswith("pillow") for item in requirements)
-    assert not any(item.startswith("scipy") for item in requirements)
+    requirements = {pack.dependency_name(item) for item in pack.project_config()["project"]["dependencies"]}
+    assert "blendjob" in requirements
+    assert requirements.isdisjoint({"pillow", "scipy"})
     with patch.object(validate_extensions, "subprocess") as validator_process:
         validate_extensions.validate_archives([full, lite])
     assert validator_process.run.call_count == 2
@@ -83,6 +82,7 @@ from pathlib import Path
 from unittest.mock import Mock
 from types import SimpleNamespace
 import numpy as np
+sys.modules["PIL"] = None
 sys.modules["scipy"] = None
 from materialyoucolor.quantize import QuantizeCelebi
 import bpy
@@ -146,10 +146,11 @@ assert tuple(texture.image.size) == (4, 2)
 assert bpy.data.objects.get('Lite source') is None
 bpy.context.view_layer.objects.active = plane_source
 assert bpy.ops.anyimage.convert_to_plane() == {'FINISHED'}
-from PIL import Image
+from second_repo.anyimage.common.color_image import save_color_png
 folder = Path(__file__).parent
 for number in (4, 5):
-    Image.new('RGBA', (8, 4), (number * 32, 0, 0, 128)).save(folder / f'clip{number:04}.png')
+    rgba = np.full((4, 8, 4), (number * 32, 0, 0, 128), dtype=np.uint8)
+    save_color_png(rgba, folder / f'clip{number:04}.png')
 clip = bpy.data.objects.new('Lite sequence', None)
 clip.empty_display_type = 'IMAGE'
 clip.data = bpy.data.images.load(str(folder / 'clip0004.png'))
@@ -179,6 +180,10 @@ first, second = (full, lite) if sys.argv[1] == 'full' else (lite, full)
 first.register()
 color = importlib.import_module(first.__name__ + '.common.color_match')
 pixels = np.random.default_rng(1).random((32, 32, 4), dtype=np.float32)
+if first is full:
+    from first_repo.anyimage.common.image_input import prepare_ai_input
+    path = prepare_ai_input(SimpleNamespace(is_float=False), pixels, path=folder / 'input.npy', max_input_size=16)
+    assert np.load(path).shape == (16, 16, 4)
 mapping = color.build_color_mapping(color.prepare_color_reference(pixels), pixels)
 assert np.isfinite(color.build_color_match(mapping, pixels).lightness_delta).all()
 mesh = importlib.import_module(first.__name__ + '.operators.cutout_tool.mesh')

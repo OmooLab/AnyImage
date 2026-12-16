@@ -30,7 +30,7 @@ flowchart TD
 | 函数 | 实现与用途 |
 | --- | --- |
 | `download_model`、`download_required_models` | `server/__init__.py` 下载单个或缺失模型 |
-| `remove_background` | `jobs.py` 生成逐帧前景遮罩 |
+| `remove_background` | `jobs.py` 返回前景遮罩或已合成透明度的 RGBA 序列 |
 | `upscale_image` | `jobs.py` 生成 2× 图像 |
 | `generate_depth_plane_geometry` | `geometry/prediction_artifacts.py` 生成深度、元数据和法线 |
 | `generate_cutout_artifacts` | `geometry/prediction_artifacts.py` 按请求生成深度和法线 |
@@ -38,7 +38,7 @@ flowchart TD
 
 Blender 按偏好设置限制分析尺寸。`media.py` 校验输入、读取序列帧，并写出 NPY 和 EXR。Server 函数在阶段边界和分块推理循环中调用 `context.check_cancelled()`，通过 `context.progress()` 返回进度。Operator 负责清理本次任务的临时输入。
 
-背景移除与放大的函数各自加载一次模型会话，逐帧推理并保存结果。`models/onnx_*.py` 负责各模型的输入转换与推理。背景移除将前景遮罩交给 Blender 与源 Alpha 相乘。放大将模型结果缩放为源图的两倍尺寸，并恢复对应尺寸的原图 Alpha。
+背景移除与放大的函数各自加载一次模型会话，逐帧推理并保存结果。`models/onnx_*.py` 负责各模型的输入转换与推理。[移除背景](operators/remove-background.md)按输入类型选择合成透明度的位置。放大将模型结果缩放为源图的两倍尺寸，并恢复对应尺寸的原图 Alpha。
 
 `geometry/prediction_artifacts.py` 读取 Blender 提交的 RGBA，用 RGB 调用 MoGe。需要深度时，深度贴图和法线贴图共用一次预测，导出时将归一化内参换算为像素单位。仅需法线时直接调用 `infer_normal()`。源 Alpha 按预测尺寸采样，法线贴图按请求的输出尺寸保存。参考深度由 Blender 侧按产物 Alpha 计算，文件协议见 [Job 产物](outputs.md)。
 

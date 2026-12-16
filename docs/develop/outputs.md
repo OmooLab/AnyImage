@@ -4,7 +4,8 @@ Server 将结果写入 Job 目录，在结果字典中返回相对文件名和�
 
 | Server 函数 | 文件 | 消费方 |
 | --- | --- | --- |
-| `remove_background` | `alpha.npy` | Blender 将 float32 遮罩乘入原 Alpha，数组形状为 N×H×W |
+| `remove_background` | `alpha.npy` | 静态图和 EXR 序列由 Blender 将 float32 遮罩乘入原 Alpha，形状为 N×H×W |
+| `remove_background` | `rgba.npy` | 8 位序列由 Server 合成 Alpha，Blender 逐帧写出 PNG。数组为 uint8 RGBA，形状为 N×H×W×4 |
 | `upscale_image` | `upscale.npy` | 数组形状为 N×H×W×4。SDR 使用 uint8 RGBA，HDR 使用 float32 RGBA |
 | `generate_depth_plane_geometry` | `depth.exr` 和法线贴图 | Depth / **浮雕** |
 | `generate_cutout_artifacts` | `object-normal.png`，深度预设另有 `depth.exr` | **立体裁切** |

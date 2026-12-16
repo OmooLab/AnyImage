@@ -16,7 +16,7 @@ def pytest_configure(config):
     os.environ["BLENDER_USER_RESOURCES"] = directory.name
     config.add_cleanup(directory.cleanup)
 
-    # The bpy wheel keeps Blender's bundled PyOpenColorIO outside the host Python path.
+    # The bpy wheel bundles PyOpenColorIO and OpenImageIO outside the host Python path.
     bpy = find_spec("bpy")
     if bpy and bpy.origin:
         for module in Path(bpy.origin).parent.glob("*/python/lib/**/site-packages/PyOpenColorIO"):

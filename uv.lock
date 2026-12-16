@@ -10,7 +10,6 @@ dependencies = [
     { name = "blendjob" },
     { name = "materialyoucolor" },
     { name = "numpy" },
-    { name = "pillow" },
 ]
 
 [package.dev-dependencies]
@@ -22,6 +21,7 @@ blender = [
     { name = "omoonodes" },
 ]
 dev = [
+    { name = "pillow" },
     { name = "pip" },
     { name = "pytest" },
     { name = "scipy" },
@@ -45,7 +45,6 @@ requires-dist = [
     { name = "blendjob", specifier = "==0.2.2" },
     { name = "materialyoucolor", specifier = "==3.0.4" },
     { name = "numpy", specifier = ">=1.26,<2.0" },
-    { name = "pillow", specifier = "==12.1.1" },
 ]
 
 [package.metadata.requires-dev]
@@ -55,6 +54,7 @@ blender = [
     { name = "omoonodes", specifier = "==0.1.2" },
 ]
 dev = [
+    { name = "pillow", specifier = "==12.1.1" },
     { name = "pip", specifier = ">=25,<27" },
     { name = "pytest" },
     { name = "scipy", specifier = "==1.17.1" },

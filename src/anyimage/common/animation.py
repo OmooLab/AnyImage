@@ -6,6 +6,7 @@ from pathlib import Path
 
 import bpy
 
+from .color_image import save_color_png
 from .hdr_image import save_hdr_image
 from .image import (
     MOVIE_EXTENSIONS, ImageFormat, byte_pixels, image_base_name, image_rgba, image_size, image_user_settings,
@@ -236,8 +237,6 @@ def load_sequence(first, source_image):
 
 def save_frames(target, source, frames, operation=None, *, show_alpha=False, progress_label="Saving frames"):
     """Save byte RGBA or linear float frames and commit the completed sequence."""
-    from PIL import Image
-
     count = source["count"]
     target.validate_binding()
     result_playback(target.owner, source)
@@ -249,7 +248,7 @@ def save_frames(target, source, frames, operation=None, *, show_alpha=False, pro
             if linear:
                 save_hdr_image(pixels, path)
             else:
-                Image.fromarray(pixels).save(path, compress_level=1)
+                save_color_png(pixels, path)
             yield (index + 1) / count, f"{label} {index + 1}/{count}"
         target.validate_binding()
         timing = result_playback(target.owner, source)

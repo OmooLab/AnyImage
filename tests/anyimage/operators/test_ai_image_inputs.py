@@ -10,6 +10,7 @@ from PIL import Image
 from anyimage.common import ai
 from anyimage.ai_preferences import limited_image_size
 from anyimage.common.image import image_rgba
+from anyimage.common.image_input import prepare_ai_input
 from anyimage.common.image_target import ImageEditTarget
 from anyimage.operators import upscale
 from anyimage.operators import depth_plane
@@ -26,6 +27,27 @@ def test_ai_input_limit_preserves_aspect_and_never_enlarges():
         limited_image_size((0, 2), 256)
     with pytest.raises(ValueError, match="Maximum AI Input Size"):
         limited_image_size((10, 2), 8193)
+
+
+@pytest.mark.parametrize("width,height", [(18, 14), (18, 1), (1, 18)])
+def test_ai_resize_preserves_flipped_crop_colors_and_nearest_alpha(tmp_path, width, height):
+    rgba = np.zeros((height + 2, width + 2, 4), np.float32)[::-1]
+    crop = rgba[1:-1, 1:-1]
+    crop[..., 0] = .75
+    crop[..., 1] = np.arange(width) / width
+    crop[..., 2] = np.arange(height)[:, None] / height
+    crop[..., 3] = np.random.default_rng(17).integers(0, 2, size=(height, width))
+    path = prepare_ai_input(
+        SimpleNamespace(is_float=False), rgba, path=tmp_path / "input.npy",
+        bounds=(1, 1, width + 1, height + 1), max_input_size=9,
+    )
+    pixels = np.load(path)
+    size = max(1, width // 2), max(1, height // 2)
+    for index in range(3):
+        expected = Image.fromarray(crop[..., index]).resize(size, Image.Resampling.LANCZOS)
+        np.testing.assert_allclose(pixels[..., index], np.asarray(expected), atol=1 / 255)
+    alpha = Image.fromarray(crop[..., 3]).resize(size, Image.Resampling.NEAREST)
+    np.testing.assert_array_equal(pixels[..., 3], np.asarray(alpha))
 
 
 @pytest.mark.parametrize("space", ["sRGB", "Linear Rec.709", "Display P3", "Non-Color", "AgX Base sRGB"])

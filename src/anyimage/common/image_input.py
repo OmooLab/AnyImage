@@ -38,12 +38,37 @@ def build_hdr_recognition_rgba(rgba, alpha_mode):
     return preview
 
 
+def _resize_ai_input(rgba, size, panorama):
+    """Filter recognition colors independently of the visibility mask."""
+    import OpenImageIO as oiio
+
+    width, height = size
+    roi = oiio.ROI(0, width, 0, height)
+
+    def resize(channels, filter_name):
+        # Blender pixel views can have negative row strides.
+        source = oiio.ImageBuf(np.ascontiguousarray(channels))
+        result = oiio.ImageBufAlgo.resize(source, filtername=filter_name, roi=roi)
+        if result.has_error:
+            raise RuntimeError(result.geterror())
+        return result.get_pixels(oiio.FLOAT)
+
+    output = np.empty((height, width, 4), dtype=np.float32)
+    output[..., :3] = resize(rgba[..., :3], "lanczos3")
+    if panorama:
+        output[..., 3:] = resize(rgba[..., 3:], "box")
+    else:
+        # Exact pixel centers keep nearest-neighbor ties consistent across rows.
+        x = (2 * np.arange(width) + 1) * rgba.shape[1] // (2 * width)
+        y = (2 * np.arange(height) + 1) * rgba.shape[0] // (2 * height)
+        output[..., 3] = rgba[y[:, None], x, 3]
+    return np.clip(output, 0, 1, out=output)
+
+
 def prepare_ai_input(
     image, rgba, *, path, bounds=None, max_input_size=None, panorama=False, source_rgba=None, as_bytes=False,
 ):
     """Write the current pixel buffer, mapping HDR only for model recognition."""
-    from PIL import Image
-
     hdr = is_hdr_source(image, rgba)
     if image.is_float:
         rgba = source_encoded_rgba(image, rgba) if source_rgba is None else source_rgba
@@ -63,12 +88,7 @@ def prepare_ai_input(
             rgba = build_hdr_recognition_rgba(rgba, image.alpha_mode)
         rgba = np.clip(rgba, 0, 1)
     if size != rgba.shape[1::-1]:
-        alpha_filter = Image.Resampling.BOX if panorama else Image.Resampling.NEAREST
-        rgba = np.stack([
-            Image.fromarray(channel).resize(size, alpha_filter if index == 3 else Image.Resampling.LANCZOS)
-            for index, channel in enumerate(rgba.transpose(2, 0, 1))
-        ], axis=-1)
-        np.clip(rgba, 0, 1, out=rgba)
+        rgba = _resize_ai_input(rgba, size, panorama)
     elif as_bytes or not image.is_float:
         rgba = byte_pixels(rgba)
     return save_ai_input(rgba, path)

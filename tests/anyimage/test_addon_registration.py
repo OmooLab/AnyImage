@@ -67,6 +67,15 @@ class AddonRegistrationTest(BlenderTestCase):
             self.rectify.RectifyImagePerspective.bl_idname,
         )
 
+    def test_running_jobs_pass_escape_to_the_active_tool(self):
+        event = SimpleNamespace(type="ESC", value="PRESS")
+        for operator_type in self.anyimage.CLASSES:
+            if issubclass(operator_type, self.anyimage.JobOperator):
+                with self.subTest(operator=operator_type.bl_idname):
+                    operator = operator_type()
+                    operator._job = SimpleNamespace(done=False)
+                    self.assertEqual(operator.modal(None, event), {"PASS_THROUGH"})
+
     def test_image_tool_keymaps_keep_native_object_selection(self):
         for tool, events in (
             (self.tools.FrameTool, ["CLICK_DRAG"]),

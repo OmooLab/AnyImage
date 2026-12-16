@@ -26,6 +26,7 @@ class TranslationsTest(BlenderTestCase):
         lite = self.lite_addon.TRANSLATIONS["zh_HANS"]
         full = self.anyimage.TRANSLATIONS["zh_HANS"]
         self.assertLess(lite.items(), full.items())
+        self.assertEqual(lite["*", "Jobs"], "任务")
         self.assertNotIn(("*", "Server setup failed"), full)
         self.assertEqual(BLENDJOB_TRANSLATIONS["zh_HANS"]["*", "Server setup failed"], "服务器设置失败")
         self.assertEqual(self.ai_setup.SetupAIServer.bl_label, "Set Up Server")

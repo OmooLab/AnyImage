@@ -121,12 +121,11 @@ class ServerPanel(bpy.types.Panel):
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "Any Image"
-    bl_order = 0
+    bl_order = 1
 
     def draw(self, _context):
         layout = self.layout
         runtime.draw_server_controls(layout, setup_operator=SetupAIServer.bl_idname)
-        runtime.draw_jobs(layout)
         if not runtime.is_ready():
             return
 

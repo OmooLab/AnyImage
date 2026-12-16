@@ -206,7 +206,6 @@ class CompositeFrame(JobOperator, bpy.types.Operator):
     bl_idname = "anyimage.composite_frame"
     bl_label = "Frame Images"
     bl_options = {"INTERNAL", "UNDO"}
-    cancel_on_escape = True
 
     bounds: bpy.props.FloatVectorProperty(size=4, options={"HIDDEN", "SKIP_SAVE"})
 

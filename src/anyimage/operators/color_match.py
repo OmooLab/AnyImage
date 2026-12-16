@@ -101,7 +101,6 @@ class MatchColorSequence(JobOperator, bpy.types.Operator):
     bl_idname = "anyimage.match_color_sequence"
     bl_label = "Match Color Reference"
     bl_options = {"INTERNAL", "UNDO"}
-    cancel_on_escape = True
 
     mapping: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})
     color: bpy.props.FloatProperty(default=0.5, options={"HIDDEN", "SKIP_SAVE"})

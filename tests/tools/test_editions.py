@@ -28,7 +28,7 @@ def test_editions_share_every_non_entry_source():
 
 
 def test_lite_contents_and_dependencies(tmp_path):
-    wheel = tmp_path / "blendjob-0.2.1-py3-none-any.whl"
+    wheel = tmp_path / "blendjob-0.2.2-py3-none-any.whl"
     wheel.write_bytes(b"wheel")
     with patch.object(pack, "DIST_DIR", tmp_path):
         full = pack._build_extension("windows-x64", [wheel], "full")
@@ -179,6 +179,20 @@ full = importlib.import_module('first_repo.anyimage')
 full.runtime._ensure_timer = Mock()
 first, second = (full, lite) if sys.argv[1] == 'full' else (lite, full)
 first.register()
+from blendjob.jobs import Job
+assert bpy.types.ANYIMAGE_PT_jobs is first.JobsPanel
+assert not first.JobsPanel.poll(bpy.context)
+jobs = first.runtime.jobs
+jobs.extend([Job(first.runtime, 'one', {}, state='running'), Job(first.runtime, 'two', {})])
+assert first.JobsPanel.poll(bpy.context)
+assert bpy.ops.anyimage.cancel_job(job_id=jobs[1].id) == {'FINISHED'}
+assert not jobs[0].cancelled and jobs[1].cancelled
+binding = bpy.context.window_manager.keyconfigs.addon.keymaps['Window'].keymap_items['anyimage.cancel_job']
+assert (binding.type, binding.value) == ('ESC', 'PRESS')
+assert bpy.ops.anyimage.cancel_job() == {'FINISHED'}
+assert jobs[0].cancelled
+jobs.clear()
+assert not first.JobsPanel.poll(bpy.context)
 assert bpy.types.ANYIMAGE_PT_color_match is first.ColorMatchPanel
 assert hasattr(bpy.types, 'ANYIMAGE_PT_server') == (first is full)
 assert bpy.types.ANYIMAGE_PT_danger_zone is (full.DangerZonePanel if first is full else lite.DangerZonePanelLite)

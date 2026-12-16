@@ -6,6 +6,7 @@ COMMON = {
     'Extract frames, then run the tool again.': '请先提取视频帧，再运行工具。',
     'Extract Frames before processing a video': '请先提取视频帧，再运行工具',
     'Saving frames': '正在保存序列帧',
+    'Jobs': '任务',
     'Danger Zone': '危险操作',
     'Clean Unused Sequences': '清理未使用的序列',
     'Delete unused Any Image sequences from previous sessions': '删除以往会话生成且当前工程未使用的 Any Image 序列',

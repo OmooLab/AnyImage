@@ -1,9 +1,26 @@
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+from blendjob.jobs import Job
+
 from tests.support.blender import BlenderTestCase
 
 
 class ServerPanelTest(BlenderTestCase):
+
+    def test_jobs_panel_lists_local_and_server_jobs_once_with_individual_cancel_buttons(self):
+        runtime = self.anyimage.runtime
+        local = Job(runtime, "match_color_sequence", {})
+        remote = Job(runtime, "remove_background", {}, _function="remove_background")
+        panel = self.anyimage.JobsPanel()
+        panel.layout = Mock()
+        panel.layout.row.return_value = panel.layout
+        buttons = [SimpleNamespace(), SimpleNamespace()]
+        panel.layout.operator.side_effect = buttons
+        with patch.object(runtime, "jobs", [local, remote]):
+            self._draw_server_panel("PROCESSING")
+            panel.draw(None)
+        self.assertEqual([button.job_id for button in buttons], [local.id, remote.id])
 
     def test_server_panel_shows_maintenance_without_model_controls(self):
         for state in ("INSTALLING", "MIGRATING"):

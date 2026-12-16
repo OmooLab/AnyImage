@@ -35,7 +35,7 @@ from .operators.upscale import UpscaleImage
 from .ai_ui import CutoutTool, DangerZonePanel, ImageMenu, ObjectMenu, ServerPanel, Settings, TextureNodeMenu
 from .menus import SeamlessGroupMenu
 from .operators.seamless import OBJECT_TYPES, CreateSeamlessGroup, SetSeamlessGroup
-from .panels import ColorMatchPanel, SeamlessGroupsPanel, redraw_seamless_groups, subscribe_seamless_names
+from .panels import ColorMatchPanel, JobsPanel, SeamlessGroupsPanel, redraw_seamless_groups, subscribe_seamless_names
 from .common.image import is_image_empty
 from .common.image_target import is_image_object, active_texture_node, object_image_texture
 from .tools import FrameTool, MaskTool, RectifyTool
@@ -123,6 +123,7 @@ CLASSES = (
     TextureNodeMenu,
 
     # Panels
+    JobsPanel,
     ColorMatchPanel,
     SeamlessGroupsPanel,
     ServerPanel,

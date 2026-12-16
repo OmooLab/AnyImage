@@ -1,9 +1,26 @@
 import bpy
+
+from . import runtime
+from .common.color_reference import get_color_reference
+from .common.image import is_static_image
 from .operators.clean_sequences import CleanUnusedSequences
 from .operators.seamless import seamless_groups
 
-from .common.color_reference import get_color_reference
-from .common.image import is_static_image
+
+class JobsPanel(bpy.types.Panel):
+    bl_label = "Jobs"
+    bl_idname = "ANYIMAGE_PT_jobs"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Any Image"
+    bl_order = 0
+
+    @classmethod
+    def poll(cls, _context):
+        return bool(runtime.jobs)
+
+    def draw(self, _context):
+        runtime.draw_jobs(self.layout)
 
 
 class DangerZonePanelLite(bpy.types.Panel):

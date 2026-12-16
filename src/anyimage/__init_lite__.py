@@ -26,7 +26,10 @@ from .operators.rectify_tool import RectifyImagePerspective
 
 from .menus import ImageMenuLite, ObjectMenuLite, TextureNodeMenuLite, SeamlessGroupMenu
 from .operators.seamless import OBJECT_TYPES, CreateSeamlessGroup, SetSeamlessGroup
-from .panels import ColorMatchPanel, DangerZonePanelLite, SeamlessGroupsPanel, redraw_seamless_groups, subscribe_seamless_names
+from .panels import (
+    ColorMatchPanel, DangerZonePanelLite, JobsPanel, SeamlessGroupsPanel,
+    redraw_seamless_groups, subscribe_seamless_names,
+)
 from .common.image import is_image_empty
 from .common.image_target import is_image_object, active_texture_node, object_image_texture
 from .tools import CutoutTool, FrameTool, MaskTool, RectifyTool
@@ -85,6 +88,7 @@ CLASSES = (
     TextureNodeMenuLite,
 
     # Panels
+    JobsPanel,
     ColorMatchPanel,
     SeamlessGroupsPanel,
     DangerZonePanelLite,

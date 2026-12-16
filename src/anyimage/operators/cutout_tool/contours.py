@@ -3,8 +3,6 @@
 import math
 
 import numpy as np
-from scipy import ndimage
-from scipy.spatial import cKDTree
 
 
 def _choose_boundary_edge(start, direction, candidates):
@@ -204,14 +202,34 @@ def contour_interior_point(contours, spacing):
     return centers[inside[np.argmax(areas)]]
 
 
+def contour_vertex_index(points):
+    """Return Blender's float32 search tree and a margin for float64 predicates."""
+    from mathutils.kdtree import KDTree
+
+    tree = KDTree(len(points))
+    for i, (x, y) in enumerate(points.tolist()):
+        tree.insert((x, y, 0), i)
+    tree.balance()
+    margin = 4 * np.finfo(np.float32).eps * np.abs(points).max()
+    return tree, margin
+
+
+def coincident_pairs(points, index=None):
+    """Find contour contacts, checking candidates at original precision."""
+    tree, margin = index or contour_vertex_index(points)
+    coords = points.tolist()
+    for i, (x, y) in enumerate(coords):
+        for _, j, _ in tree.find_range((x, y, 0), 1e-8 + margin):
+            if j > i and math.dist(coords[i], coords[j]) <= 1e-8:
+                yield i, j
+
 
 def separate_contour_contacts(contours):
     """Open pixel-corner contacts with a subpixel bevel in each incident ring."""
     points = np.concatenate(contours)
-    pairs = cKDTree(points).query_pairs(1e-8)
-    if not pairs:
+    contacts = {i for pair in coincident_pairs(points) for i in pair}
+    if not contacts:
         return contours
-    contacts = {i for pair in pairs for i in pair}
     result = []
     offset = 0
     for contour in contours:
@@ -233,7 +251,7 @@ def separate_contour_contacts(contours):
 def valid_contours(contours):
     """Reject crossing rings and holes moved outside the outer ring."""
     starts = np.concatenate(contours)
-    if cKDTree(starts).query_pairs(1e-8):
+    if any(coincident_pairs(starts)):
         return False
     ends = np.concatenate([np.roll(c, -1, axis=0) for c in contours])
     delta = ends - starts
@@ -297,6 +315,18 @@ def approximate_polygon(coords, tolerance):
     return coords[keep]
 
 
+def _smooth_pixel_steps(points, sigma):
+    """Apply a symmetric Gaussian around a closed pixel ring."""
+    radius = int(4 * sigma + 0.5)
+    offsets = np.arange(-radius, radius + 1)
+    weights = np.exp(-0.5 / sigma**2 * offsets**2)
+    weights /= weights.sum()
+    smoothed = points * weights[radius]
+    for i in range(radius, 0, -1):
+        smoothed += (np.roll(points, i, axis=0) + np.roll(points, -i, axis=0)) * weights[radius - i]
+    return smoothed
+
+
 def contours_for_component(component, spacing, strength=1.0, *, pixel_transform=None):
     """Soften pixel steps before simplifying in the target edge-length metric."""
     result = []
@@ -306,12 +336,8 @@ def contours_for_component(component, spacing, strength=1.0, *, pixel_transform=
     for contour in component:
         original = np.asarray(contour, dtype=float)
         if strength > 0:
-            original = ndimage.gaussian_filter1d(
-                resample_closed_contour(original @ inverse, 0.5),
-                1.6 * strength,
-                axis=0,
-                mode="wrap",
-            ) @ transform
+            samples = resample_closed_contour(original @ inverse, 0.5)
+            original = _smooth_pixel_steps(samples, 1.6 * strength) @ transform
         for error in (tolerance * strength, tolerance * strength * 0.5, 0):
             simplified = approximate_polygon(np.vstack((original, original[0])), error)[
                 :-1

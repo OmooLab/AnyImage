@@ -1,10 +1,9 @@
 """Compute Poisson and Teddy height profiles for Cutout meshes."""
 
 import numpy as np
-from scipy.sparse import coo_matrix, diags
-from scipy.sparse.linalg import cg
 
 from .contours import contour_edge_indices
+from .mesh import triangle_edge_keys
 
 
 DEFAULT_INFLATION = 0.45
@@ -110,18 +109,26 @@ def chordal_axis(contour, epsilon=1e-9):
     return nodes, sorted(active), radii
 
 
+def _neighbor_sums(a, b, values, weights=1.0):
+    """Accumulate both directions while storing each mesh edge only once."""
+    total = np.bincount(a, weights * values[b], minlength=len(values))
+    total += np.bincount(b, weights * values[a], minlength=len(values))
+    return total
+
+
 def smooth_interior_heights(heights, planar_faces, boundary_mask, iterations=2, factor=0.3):
     """Blend each interior height with the mean of its interior neighbors."""
     values = np.asarray(heights, dtype=np.float64).copy()
-    faces = np.asarray(planar_faces, dtype=int).reshape(-1, 3)
-    edges = np.stack((faces, np.roll(faces, -1, axis=1)), axis=-1).reshape(-1, 2)
-    edges = edges[~boundary_mask[edges].any(axis=1)]
-    adjacency = coo_matrix((np.ones(len(edges)), tuple(edges.T)), shape=(len(values), len(values)))
-    adjacency = (adjacency + adjacency.T).astype(bool)
-    degree = np.asarray(adjacency.sum(axis=1)).ravel()
+    faces = np.asarray(planar_faces, dtype=np.int64).reshape(-1, 3)
+    keys = np.unique(triangle_edge_keys(faces, len(values)))
+    a, b = divmod(keys, len(values))
+    active = ~boundary_mask[a] & ~boundary_mask[b]
+    a, b = a[active], b[active]
+    degree = np.bincount(np.concatenate((a, b)), minlength=len(values))
     connected = degree > 0
     for _ in range(iterations):
-        average = (adjacency @ values)[connected] / degree[connected]
+        total = _neighbor_sums(a, b, values)
+        average = total[connected] / degree[connected]
         values[connected] += factor * (average - values[connected])
         values[boundary_mask] = 0
     return values
@@ -180,6 +187,33 @@ def teddy_balloon_heights(
     )
 
 
+def _solve_poisson(a, b, weights, diagonal, loads, tolerance):
+    """Solve the Jacobi-scaled cotangent system by conjugate gradients."""
+    # Symmetric scaling gives a unit diagonal and preserves the zero boundary.
+    scale = 1.0 / np.sqrt(diagonal)
+    weights *= scale[a] * scale[b]
+    solution = np.zeros_like(loads)
+    residual = loads * scale
+    direction = residual.copy()
+    squared = np.einsum("i,i->", residual, residual)
+    target = max(np.sum(loads * loads) * tolerance**2, 1e-24)
+    for _ in range(max(64, min(len(loads) * 4, 4000))):
+        # Measure convergence in the original system.
+        if np.einsum("i,i,i->", residual, residual, diagonal) <= target:
+            break
+        applied = direction - _neighbor_sums(a, b, direction, weights)
+        curvature = np.einsum("i,i->", direction, applied)
+        if curvature <= 0 or not np.isfinite(curvature):
+            raise ValueError("Unable to solve the Balloon profile")
+        step = squared / curvature
+        solution += step * direction
+        residual -= step * applied
+        previous, squared = squared, np.einsum("i,i->", residual, residual)
+        direction *= squared / previous
+        direction += residual
+    return solution * scale
+
+
 def cotangent_poisson_field(
     planar_points,
     planar_faces,
@@ -205,7 +239,6 @@ def cotangent_poisson_field(
         weights=np.repeat(cross / 6.0, 3),
         minlength=len(points),
     )
-    edges = np.concatenate([faces[:, pair] for pair in ((1, 2), (0, 2), (0, 1))])
     weights = np.concatenate([
         np.sum((q - p) * (r - p), axis=1) / (2 * cross)
         for p, q, r in ((a, b, c), (b, a, c), (c, a, b))
@@ -216,20 +249,24 @@ def cotangent_poisson_field(
         return field
 
     # Sum both incident triangles before clamping negative cotangent weights.
-    adjacency = coo_matrix((weights, tuple(edges.T)), shape=(len(points), len(points)))
-    adjacency = (adjacency + adjacency.T).tocsr()
-    adjacency.data[adjacency.data <= 1e-14] = 0
-    diagonal = np.asarray(adjacency.sum(axis=1)).ravel()[interior]
+    keys, index = np.unique(triangle_edge_keys(faces, len(points)), return_inverse=True)
+    weights = np.bincount(index, weights)
+    weights[weights <= 1e-14] = 0
+    a, b = divmod(keys, len(points))
+    diagonal = np.bincount(a, weights, minlength=len(points))
+    diagonal += np.bincount(b, weights, minlength=len(points))
+    diagonal = diagonal[interior]
     if np.any(diagonal <= 1e-14):
         raise ValueError("Unable to build a stable Balloon profile")
 
     # Boundary heights are zero, but their incident weights stay on the diagonal.
-    system = diags(diagonal) - adjacency[interior][:, interior]
-    solution, status = cg(
-        system, loads[interior], M=diags(1 / diagonal), rtol=tolerance, atol=1e-12,
-        maxiter=max(64, min(len(interior) * 4, 4000)),
+    remap = np.full(len(points), -1, dtype=np.intp)
+    remap[interior] = np.arange(len(interior))
+    active = ~boundary_mask[a] & ~boundary_mask[b] & (weights > 0)
+    solution = _solve_poisson(
+        remap[a[active]], remap[b[active]], weights[active], diagonal, loads[interior], tolerance,
     )
-    if status < 0 or not np.isfinite(solution).all():
+    if not np.isfinite(solution).all():
         raise ValueError("Unable to solve the Balloon profile")
     field[interior] = np.maximum(solution, 0.0)
     return field

@@ -5,9 +5,9 @@ from dataclasses import dataclass
 
 import bpy
 import numpy as np
-from scipy import ndimage
 
 from ...preferences import addon_preferences, configured_min_cutout_relative_edge_length
+from ...common.sampling import resample_grid
 from ...common.selection import ImageEditWarning, SelectionMask, rasterize_selection_path, visible_pixel_bounds
 from . import balloon
 from .mesh import build_mesh
@@ -101,8 +101,9 @@ def build_reference_mask(content_values, image_size, alpha_threshold):
 
     width, height = image_size
     if values.shape != (height, width):
-        values = ndimage.zoom(values, (height / values.shape[0], width / values.shape[1]),
-                              order=1, mode="nearest", grid_mode=True)
+        x = (np.arange(width) + 0.5) * (values.shape[1] / width) - 0.5
+        y = (np.arange(height) + 0.5) * (values.shape[0] / height) - 0.5
+        values = resample_grid(values[..., None], x, y)[..., 0]
     return visible_cutout_pixels(values, alpha_threshold)
 
 

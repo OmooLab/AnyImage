@@ -2,6 +2,7 @@ from decimal import getcontext
 
 import numpy as np
 import pytest
+from scipy import ndimage
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
@@ -250,6 +251,33 @@ def test_contour_validation_requires_separation_of_pixel_contacts():
     )
     assert not valid_contours([touching])
     assert valid_contours(separate_contour_contacts([touching.astype(float)]))
+
+
+def test_contour_contacts_use_original_precision_after_spatial_lookup():
+    points = np.array(((0, 0), (1, 0), (0.5, 0), (0.5, 1e-9), (0.8, 2e-7))) + 16384
+    merged, segments, sources = mesh._normalize_constraints(points, [(0, 1), (3, 1)])
+    np.testing.assert_array_equal(merged, points[[0, 1, 2, 4]])
+    assert segments == [(0, 2, 1), (2, 1, 2)]
+    assert sources == {1: {1}, 2: {1, 2}}
+
+
+def test_mask_keeps_first_largest_island_and_separates_diagonal_contacts():
+    alpha = np.eye(7, dtype=bool)
+    alpha[0, 1] = alpha[6, 5] = True
+    mask = mesh.prepare_mask(alpha, np.eye(2), True)
+    np.testing.assert_array_equal(np.argwhere(mask), [[0, 0], [0, 1], [1, 1]])
+
+
+@pytest.mark.parametrize("density", [0.05, 0.5, 0.95])
+def test_mask_islands_and_holes_match_four_connected_reference(density):
+    alpha = np.random.default_rng(26).random((63, 79)) < density
+    labels, count = ndimage.label(alpha)
+    areas = np.bincount(labels.ravel(), minlength=count + 1)
+    keep = areas >= 16
+    keep[0] = False
+    keep[1 + np.argmax(areas[1:])] = True
+    expected = ndimage.binary_fill_holes(keep[labels])
+    np.testing.assert_array_equal(mesh.prepare_mask(alpha, np.eye(2), False), expected)
 
 
 @pytest.mark.parametrize("fine_outline", [False, True])

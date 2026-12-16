@@ -4,6 +4,8 @@ import math
 
 import numpy as np
 
+from .sampling import sample_bilinear
+
 
 MAX_PROJECTIVE_OUTPUT_DIMENSION = 8192
 MAX_PROJECTIVE_OUTPUT_PIXELS = 16_777_216
@@ -114,8 +116,6 @@ def premultiplied_rgba(rgba):
 
 def sample_rgba(source, source_points):
     """Bilinearly sample top-down RGBA at image-boundary coordinates."""
-    from scipy.ndimage import map_coordinates
-
     source = np.asarray(source, dtype=np.float32)
     points = np.asarray(source_points, dtype=np.float64)
     if source.ndim != 3 or source.shape[2] != 4:
@@ -125,13 +125,7 @@ def sample_rgba(source, source_points):
     height, width = source.shape[:2]
     x, y = points.reshape(-1, 2).T
     valid = (x >= 0) & (x <= width) & (y >= 0) & (y <= height)
-    # SciPy samples pixel centers in row, column order.
-    coordinates = np.stack((y - 0.5, x - 0.5))
-    coordinates[:, ~valid] = 0
-    sampled = np.empty((x.size, 4), dtype=np.float64)
-    for channel in range(4):
-        map_coordinates(source[..., channel], coordinates, output=sampled[:, channel],
-                        order=1, mode="nearest")
+    sampled = sample_bilinear(source, np.where(valid, x - 0.5, 0), np.where(valid, y - 0.5, 0))
     sampled[~valid] = 0.0
     return sampled.reshape((*points.shape[:-1], 4))
 

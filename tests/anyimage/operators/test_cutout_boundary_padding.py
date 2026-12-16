@@ -3,12 +3,22 @@
 import bpy
 import numpy as np
 import pytest
+from scipy.ndimage import distance_transform_edt
 
 from anyimage.common.image import image_rgba
 from anyimage.server.media import write_float_exr
 from anyimage.operators.cutout_tool.boundary_padding import (
-    apply_boundary_mapping, build_boundary_mapping, pad_cutout_images,
+    _distance_to, apply_boundary_mapping, build_boundary_mapping, pad_cutout_images,
 )
+
+
+def test_capped_distances_are_exact_for_diagonal_and_border_neighbors():
+    seeds = np.zeros((37, 51), dtype=bool)
+    seeds[0, 0] = seeds[-1, -1] = seeds[19, 33] = True
+    seeds[3:11, 9:12] = True
+    expected = distance_transform_edt(~seeds)
+    for radius in (3, 6, 12):
+        np.testing.assert_array_equal(_distance_to(seeds, radius), np.minimum(expected, radius))
 
 
 def test_color_samples_inside_outer_contour_hole_and_thin_strip():

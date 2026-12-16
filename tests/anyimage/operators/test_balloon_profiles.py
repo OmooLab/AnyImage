@@ -37,6 +37,14 @@ def test_poisson_balloon_profile_makes_wide_selections_thicker():
     assert wide[4] > narrow[4]
 
 
+def test_poisson_combines_signed_weights_before_clamping_shared_edges():
+    points = [(0, 0), (6, 0), (6, 4), (0, 4), (1, 1), (4, 2)]
+    faces = [(0, 1, 4), (1, 5, 4), (1, 2, 5), (2, 3, 5), (3, 4, 5), (3, 0, 4)]
+    field = balloon.cotangent_poisson_field(points, faces, np.arange(6) < 4)
+    # The two interior vertices have a shared edge with weight 5/4.
+    np.testing.assert_allclose(field, [0, 0, 0, 0, 59 / 57, 94 / 57], atol=1e-12)
+
+
 def test_teddy_balloon_profile_uses_chordal_axis_radius():
     points = rectangle(4, 2)
     nodes = np.asarray(((1, 1), (3, 1)), dtype=float)

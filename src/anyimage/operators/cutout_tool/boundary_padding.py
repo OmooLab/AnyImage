@@ -3,15 +3,38 @@
 from dataclasses import dataclass
 
 import numpy as np
-from scipy import ndimage
 
 from ...common.image import image_rgba
+from ...common.sampling import sample_bilinear
 
 
 @dataclass(frozen=True)
 class BoundaryMapping:
     target: tuple[np.ndarray, np.ndarray]
     source: tuple[np.ndarray, np.ndarray]
+
+
+def _distance_to(mask, radius):
+    """Compute Euclidean distance to the nearest set pixel, capped at radius."""
+    horizontal = np.full(mask.shape, radius**2, dtype=np.float32)
+    # Visit nearer columns last so the closest seed wins.
+    for d in range(min(radius, mask.shape[1]) - 1, 0, -1):
+        np.copyto(horizontal[:, d:], d * d, where=mask[:, :-d])
+        np.copyto(horizontal[:, :-d], d * d, where=mask[:, d:])
+    horizontal[mask] = 0
+    squared = horizontal.copy()
+    for d in range(1, min(radius, mask.shape[0])):
+        np.minimum(squared[d:], horizontal[:-d] + d * d, out=squared[d:])
+        np.minimum(squared[:-d], horizontal[d:] + d * d, out=squared[:-d])
+    return np.sqrt(squared, dtype=np.float64)
+
+
+def _sobel_rows(padded, y, x):
+    """Evaluate the vertical Sobel gradient only at the selected pixels."""
+    def difference(column):
+        return padded[y + 2, column] - padded[y, column]
+
+    return difference(x) + 2 * difference(x + 1) + difference(x + 2)
 
 
 def build_boundary_mapping(mask, padding, target_shape):
@@ -26,16 +49,21 @@ def build_boundary_mapping(mask, padding, target_shape):
         return None
 
     distance = padding * np.sqrt((height / source_height) * (width / source_width))
-    signed = ndimage.distance_transform_edt(mask) - ndimage.distance_transform_edt(~mask)
+    # Include the half-pixel boundary offset and the diagonal Sobel neighbors.
+    radius = int(np.ceil(distance + 2))
+    signed = _distance_to(~mask, radius) - _distance_to(mask, radius)
     signed -= 0.5 * np.sign(signed)
-    inward_y = ndimage.sobel(signed, axis=0, mode="nearest")
-    inward_x = ndimage.sobel(signed, axis=1, mode="nearest")
+    y, x = np.nonzero(abs(signed) <= distance)
+    padded = np.pad(signed, 1, mode="edge")
+    inward_y = _sobel_rows(padded, y, x)
+    inward_x = _sobel_rows(padded.T, x, y)
     length = np.hypot(inward_y, inward_x)
-    y, x = np.nonzero((abs(signed) <= distance) & (length > 1e-6))
-    if not len(y):
+    valid = length > 1e-6
+    if not valid.any():
         return None
-    inward_y = inward_y[y, x] / length[y, x]
-    inward_x = inward_x[y, x] / length[y, x]
+    y, x = y[valid], x[valid]
+    inward_y = inward_y[valid] / length[valid]
+    inward_x = inward_x[valid] / length[valid]
     travel = distance - signed[y, x]
     entered = mask[y, x]
     active = np.ones_like(entered)
@@ -61,11 +89,8 @@ def build_boundary_mapping(mask, padding, target_shape):
 
 def apply_boundary_mapping(values, mapping):
     """Sample all channels into mapped texels of a private image buffer."""
-    for channel in range(values.shape[2]):
-        plane = values[..., channel]
-        plane[mapping.target] = ndimage.map_coordinates(
-            plane, mapping.source, order=1, mode="nearest"
-        )
+    y, x = mapping.source
+    values[mapping.target] = sample_bilinear(values, x, y)
 
 
 def apply_depth_boundary_mapping(rgba, mapping, intrinsics):
@@ -73,8 +98,8 @@ def apply_depth_boundary_mapping(rgba, mapping, intrinsics):
     camera = np.asarray(intrinsics, dtype=np.float32)
     if camera.shape != (3, 3) or camera[0, 0] <= 0.0 or camera[1, 1] <= 0.0:
         raise ValueError("Cutout Depth padding requires valid camera intrinsics")
-    depth = ndimage.map_coordinates(rgba[..., 2], mapping.source, order=1, mode="nearest")
-    validity = ndimage.map_coordinates(rgba[..., 3], mapping.source, order=1, mode="nearest")
+    y, x = mapping.source
+    depth, validity = sample_bilinear(rgba[..., 2:], x, y).astype(np.float32).T
     target_y, target_x = mapping.target
     usable = np.isfinite(depth) & (depth > 0.0) & np.isfinite(validity)
     target_y, target_x = target_y[usable], target_x[usable]

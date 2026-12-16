@@ -2,9 +2,11 @@
 
 import numpy as np
 import pytest
+from scipy.interpolate import PchipInterpolator
 
 from anyimage.common.color_match import (
-    ColorReference, _extract_color_palette, _merge_palette_colors, _transport_palette,
+    ColorReference, _extract_color_palette, _lightness_delta, _merge_palette_colors,
+    _palette_flow, _transport_palette,
     apply_color_match, build_color_mapping, build_color_match,
     prepare_color_reference, resize_rgba_proxy,
 )
@@ -64,6 +66,34 @@ def test_lightness_curve_is_monotonic_and_matching_is_deterministic():
     assert np.isfinite(a).all()
     assert np.min(np.diff(linear_rgb_to_oklab(a[..., :3])[0, :, 0])) >= -1e-6
     np.testing.assert_array_equal(a, b)
+
+
+@pytest.mark.parametrize("source,destination", [
+    ([.1, .9], [.5, 1.5]),
+    ([.05, .2, .4, .6, .9, 1.4], [.2, .22, .7, .7, .82, 1.3]),
+    ([.5, .5000011, .5000022, .500004], [0, .4, .6, .7]),
+])
+def test_lightness_preserves_pchip_shape_and_hdr_offsets(source, destination):
+    x, y = np.asarray(source), np.asarray(destination)
+    values = np.linspace(x[0], x[-1], 16_385, dtype=np.float32)
+    values = np.concatenate(([-.5], values, [1e5])).astype(np.float32)
+    clipped = np.clip(values.astype(np.float64), x[0], x[-1])
+    expected = PchipInterpolator(x, y)(clipped) - clipped
+    np.testing.assert_allclose(_lightness_delta(values, x, y), expected, atol=1e-7)
+
+
+def test_palette_flow_can_reassign_the_cheapest_pair_to_minimize_total_cost():
+    cost = np.asarray([[0, 1, 2], [1, 4, 10]])
+    flow = _palette_flow(cost, [.6, .4], [.4, .25, .35])
+    np.testing.assert_allclose(flow, [[0, .25, .35], [.4, 0, 0]], atol=1e-12)
+
+
+def test_palette_flow_preserves_tiny_weights_with_tied_costs():
+    supply = np.array([0, 1e-9, .5, .5 - 1e-9])
+    demand = np.array([1 - 2e-9, 1e-9, 1e-9, 0])
+    flow = _palette_flow(np.zeros((4, 4)), supply, demand)
+    np.testing.assert_allclose(flow.sum(axis=1), supply, atol=1e-12)
+    np.testing.assert_allclose(flow.sum(axis=0), demand, atol=1e-12)
 
 
 def test_reference_area_weights_control_palette_transport():

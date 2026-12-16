@@ -4,6 +4,7 @@ import bpy
 import numpy as np
 
 from .image import image_base_name
+from .sampling import bilinear_axis
 
 DEPTH_ALPHA_THRESHOLD = 0.95
 
@@ -130,14 +131,8 @@ def fit_depth_direction(coordinates, depth, valid, uniform_scale):
 
 def _sample_valid_bilinear(values, valid, x, y):
     height, width = values.shape
-    x = np.clip(x, 0.0, max(width - 1, 0))
-    y = np.clip(y, 0.0, max(height - 1, 0))
-    x0 = np.floor(x).astype(np.int64)
-    y0 = np.floor(y).astype(np.int64)
-    x1 = np.minimum(x0 + 1, width - 1)
-    y1 = np.minimum(y0 + 1, height - 1)
-    fx = x - x0
-    fy = y - y0
+    x0, x1, fx = bilinear_axis(x, width)
+    y0, y1, fy = bilinear_axis(y, height)
     rows = np.column_stack((y0, y0, y1, y1))
     cols = np.column_stack((x0, x1, x0, x1))
     samples = values[rows, cols]

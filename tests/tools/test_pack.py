@@ -87,7 +87,7 @@ def test_platform_archives_and_permissions(source, tmp_path):
 def test_manifest_and_archive_exclude_blender_numpy(source, tmp_path):
     wheels = [
         tmp_path / "blendjob-0.2.2-py3-none-any.whl",
-        tmp_path / "scipy-1.17.1-cp311-cp311-win_amd64.whl",
+        tmp_path / "pillow-12.1.1-cp311-cp311-win_amd64.whl",
         tmp_path / "numpy-1.26.4-cp311-cp311-win_amd64.whl",
     ]
     for wheel in wheels:
@@ -112,7 +112,7 @@ def test_downloads_both_python_versions_for_each_platform(source, tmp_path, plat
             assert "--constraint" not in command
         for name in (
             "blendjob-0.2.2-py3-none-any.whl",
-            f"scipy-1.17.1-{tag}-{tag}-{pip_platform}.whl",
+            f"pillow-12.1.1-{tag}-{tag}-{pip_platform}.whl",
             f"numpy-2.1.0-{tag}-{tag}-{pip_platform}.whl",
         ):
             (target / name).write_bytes(b"wheel")
@@ -150,7 +150,7 @@ def test_local_wheels_remove_stale_versions(source, tmp_path):
     (dest / "numpy-1.26.4-cp311-cp311-win_amd64.whl").touch()
     (dest / "scipy-1.14.0-cp311-cp311-win_amd64.whl").touch()
     (dest / "notes.txt").write_text("keep")
-    wheel = tmp_path / "scipy-1.17.1-cp311-cp311-win_amd64.whl"
+    wheel = tmp_path / "pillow-12.1.1-cp311-cp311-win_amd64.whl"
     wheel.write_bytes(b"new")
     with patch.object(pack, "download_wheels", return_value=[wheel]):
         result = pack.prepare_local_dependencies("windows-x64")

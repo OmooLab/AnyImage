@@ -5,11 +5,9 @@ from typing import NamedTuple
 import numpy as np
 from materialyoucolor.quantize import QuantizeCelebi
 from materialyoucolor.score.score import Score, ScoreOptions
-from scipy import ndimage
-from scipy.interpolate import PchipInterpolator
-from scipy.optimize import linprog
 
 from .color_space import linear_rgb_to_oklab, linear_rgb_to_srgb, oklab_to_linear_rgb, srgb_to_linear_rgb
+from .sampling import resample_grid
 
 COLOR_LIMITS = (0.0, 1.0)
 LIGHTNESS_LIMITS = (0.0, 1.0)
@@ -54,12 +52,9 @@ def resize_rgba_proxy(rgba, max_size=PREVIEW_MAX_SIZE):
     if longest <= max_size:
         return rgba.copy()
     scale = max_size / longest
-    return ndimage.zoom(
-        rgba,
-        (max(1, round(height * scale)) / height,
-         max(1, round(width * scale)) / width, 1.0),
-        order=1, mode="nearest", prefilter=False,
-    ).astype(np.float32, copy=False)
+    x = np.linspace(0, width - 1, max(1, round(width * scale)))
+    y = np.linspace(0, height - 1, max(1, round(height * scale)))
+    return resample_grid(rgba, x, y)
 
 
 def _extract_color_palette(rgb):
@@ -133,12 +128,61 @@ def prepare_color_reference(rgba):
     )
 
 
+def _palette_flow(cost, supply, demand):
+    """Match up to four colors per palette by successive shortest paths."""
+    rows, columns = cost.shape
+    source = rows + columns
+    sink = source + 1
+    residual = np.zeros((sink + 1, sink + 1))
+    residual[source, :rows] = supply
+    residual[:rows, rows:source] = 1.0
+    residual[rows:source, sink] = demand
+    # Integer costs keep forward and reverse path sums exact for nearly tied colors.
+    cost = np.rint(cost * 1e12)
+    price = np.zeros_like(residual)
+    price[:rows, rows:source] = cost
+    price[rows:source, :rows] = -cost.T
+
+    remaining = residual[source].sum()
+    while remaining > 1e-12:
+        # Reverse edges let a cheaper match displace an earlier assignment.
+        edges = [(i, j, price[i, j]) for i, j in zip(*np.nonzero(residual > 1e-15))]
+        distance = [np.inf] * len(residual)
+        distance[source] = 0.0
+        previous = [None] * len(residual)
+        for _ in range(len(residual) - 1):
+            changed = False
+            for i, j, weight in edges:
+                candidate = distance[i] + weight
+                if candidate < distance[j]:
+                    previous[j], distance[j] = i, candidate
+                    changed = True
+            if not changed:
+                break
+
+        path = []
+        j = sink
+        while j != source:
+            i = previous[j]
+            if i is None or len(path) >= len(residual) - 1:
+                raise RuntimeError("Unable to match color palette anchors")
+            path.append((i, j))
+            j = i
+        amount = min(residual[i, j] for i, j in path)
+        remaining -= amount
+        for i, j in path:
+            residual[i, j] -= amount
+            residual[j, i] += amount
+    return residual[rows:source, :rows].T
+
+
 def _transport_palette(anchors, weights, reference):
     reference_anchors = linear_rgb_to_oklab(reference.colors)
     count, reference_count = len(anchors), len(reference_anchors)
     weights = np.asarray(weights, dtype=np.float64)
-    weights /= weights.sum()
-    reference_weights = reference.weights / reference.weights.sum()
+    weights = weights / weights.sum()
+    reference_weights = np.asarray(reference.weights, dtype=np.float64)
+    reference_weights = reference_weights / reference_weights.sum()
     source_chroma = anchors[:, 1:]
     reference_chroma = reference_anchors[:, 1:]
     source_mean = weights @ source_chroma
@@ -150,18 +194,7 @@ def _transport_palette(anchors, weights, reference):
     source_rank = np.argsort(np.argsort(anchors[:, 0])) / max(count - 1, 1)
     reference_rank = np.argsort(np.argsort(reference_anchors[:, 0])) / max(reference_count - 1, 1)
     cost += 0.015 * (source_rank[:, None] - reference_rank[None, :]) ** 2
-    equalities = np.concatenate((
-        np.repeat(np.eye(count), reference_count, axis=1),
-        np.tile(np.eye(reference_count), (1, count)),
-    ))
-    result = linprog(
-        cost.ravel(), A_eq=equalities,
-        b_eq=np.concatenate((weights, reference_weights)),
-        bounds=(0.0, None), method="highs",
-    )
-    if not result.success:
-        raise RuntimeError("Unable to match color palette anchors")
-    mapped = result.x.reshape(count, reference_count) @ reference_chroma
+    mapped = _palette_flow(cost, weights, reference_weights) @ reference_chroma
     return (mapped / np.maximum(weights[:, None], 1e-8) - source_chroma).astype(np.float32)
 
 
@@ -176,6 +209,42 @@ def build_color_mapping(reference, target_rgba):
     lightness = np.quantile(linear_rgb_to_oklab(samples)[:, 0], _QUANTILES, method="hazen")
     keep = np.concatenate(([True], np.diff(lightness) > 1e-6))
     return ColorMapping(anchors, delta, lightness[keep], reference.lightness[keep])
+
+
+def _lightness_delta(values, source, destination):
+    """Interpolate increasing quantiles with PCHIP and preserve offsets outside the range."""
+    if len(source) == 1:
+        return np.full_like(values, destination[0] - source[0])
+    width = np.diff(source)
+    slope = np.diff(destination) / width
+    tangent = np.zeros_like(source)
+    if len(slope) == 1:
+        tangent.fill(slope[0])
+    else:
+        # Flat quantile intervals keep zero tangents at both ends.
+        i = np.flatnonzero((slope[:-1] > 0) & (slope[1:] > 0))
+        left = 2 * width[i + 1] + width[i]
+        right = width[i + 1] + 2 * width[i]
+        tangent[i + 1] = (left + right) / (left / slope[i] + right / slope[i + 1])
+        for end, neighbor in ((0, 1), (-1, -2)):
+            change = (slope[end] - slope[neighbor]) / (width[end] + width[neighbor])
+            tangent[end] = max(0, slope[end] + width[end] * change)
+
+    cubic = (tangent[:-1] + tangent[1:] - 2 * slope) / width**2
+    quadratic = (3 * slope - 2 * tangent[:-1] - tangent[1:]) / width
+    flat = values.reshape(-1)
+    delta = np.empty_like(flat)
+    chunk_size = 16_384
+    for start in range(0, len(flat), chunk_size):
+        block = flat[start:start + chunk_size].astype(np.float64)
+        np.clip(block, source[0], source[-1], out=block)
+        index = np.zeros(len(block), dtype=np.intp)
+        for knot in source[1:-1]:
+            index += block > knot
+        t = block - source[index]
+        mapped = ((cubic[index] * t + quadratic[index]) * t + tangent[index]) * t + destination[index]
+        delta[start:start + len(block)] = mapped - block
+    return delta.reshape(values.shape)
 
 
 def build_color_match(mapping, target_rgba, *, target_float=False, match_lightness=True):
@@ -198,18 +267,9 @@ def build_color_match(mapping, target_rgba, *, target_float=False, match_lightne
         membership /= membership.sum(axis=0)
         chroma_delta[start:start + len(chunk)] = membership.T @ mapping.anchor_delta
 
-    source, destination = mapping.source_lightness, mapping.reference_lightness
-    values = lab[..., 0]
-    if not match_lightness:
-        lightness_delta = 0.0
-    elif len(source) == 1:
-        lightness_delta = np.full_like(values, destination[0] - source[0])
-    else:
-        curve = PchipInterpolator(source, destination, extrapolate=False)
-        mapped = curve(np.clip(values, source[0], source[-1])).astype(np.float32)
-        mapped = np.where(values < source[0], values + destination[0] - source[0], mapped)
-        mapped = np.where(values > source[-1], values + destination[-1] - source[-1], mapped)
-        lightness_delta = mapped - values
+    lightness_delta = 0.0
+    if match_lightness:
+        lightness_delta = _lightness_delta(lab[..., 0], mapping.source_lightness, mapping.reference_lightness)
     return ColorMatch(
         rgba, lab, chroma_delta.reshape(lab.shape[:2] + (2,)),
         lightness_delta, target_float,

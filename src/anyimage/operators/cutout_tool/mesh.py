@@ -1,13 +1,13 @@
 """Build the Cutout support mesh from its selection mask."""
 
 import numpy as np
-from scipy import ndimage
-from scipy.spatial import cKDTree
 
 from .contours import (
+    coincident_pairs,
     contour_area,
     contour_edge_indices,
     contour_interior_point,
+    contour_vertex_index,
     contours_for_component,
     extract_selection_contours,
     separate_contour_contacts,
@@ -20,49 +20,68 @@ from .contours import (
 NORMALIZED_EDGE_LENGTH = 32.0
 
 
+def triangle_edge_keys(faces, vertex_count):
+    """Encode undirected edges in order opposite each triangle's three vertices."""
+    a, b, c = np.asarray(faces, dtype=np.int64).T
+    start = np.concatenate((b, c, a))
+    end = np.concatenate((c, a, b))
+    return np.minimum(start, end) * vertex_count + np.maximum(start, end)
+
+
 def face_edge_counts(faces):
     """Return each undirected face edge and its number of incident faces."""
-    edges = np.stack((faces, np.roll(faces, -1, axis=1)), axis=-1).reshape(-1, 2)
-    edges.sort(axis=1)
-    return np.unique(edges, axis=0, return_counts=True)
+    vertex_count = int(np.max(faces, initial=0)) + 1
+    keys, counts = np.unique(triangle_edge_keys(faces, vertex_count), return_counts=True)
+    return np.column_stack(divmod(keys, vertex_count)), counts
+
+
+def _component_roots(size, a, b):
+    """Join adjacent runs or vertices, keeping each component's first index."""
+    roots = np.arange(size)
+    while len(a):
+        np.minimum.at(roots, np.maximum(a, b), np.minimum(a, b))
+        # Compress parent chains before joining roots still linked by an edge.
+        parents = roots[roots]
+        while not np.array_equal(roots, parents):
+            roots, parents = parents, parents[parents]
+        a, b = roots[a], roots[b]
+        remaining = a != b
+        a, b = a[remaining], b[remaining]
+    return roots
+
+
+def _constraint_vertices(points, a, b, tree, margin):
+    """Find the vertices along one constraint in direction from a to b."""
+    delta = points[b] - points[a]
+    length = np.linalg.norm(delta)
+    if length <= 1e-8:
+        raise ValueError("Cutout constraint collapsed during normalization")
+    center = (points[a] + points[b]) / 2
+    nearby = tree.find_range((*center, 0), length / 2 + 1e-8 + margin)
+    if len(nearby) == 2:
+        return a, b
+    candidates = np.array([index for _, index, _ in nearby], dtype=int)
+    offset = points[candidates] - points[a]
+    fraction = offset @ delta / length**2
+    distance = np.linalg.norm(offset - fraction[:, None] * delta, axis=1)
+    valid = (fraction >= -1e-10) & (fraction <= 1 + 1e-10) & (distance < 1e-8)
+    return candidates[valid][np.argsort(fraction[valid])]
 
 
 def _normalize_constraints(points, edges):
     """Merge coincident vertices and split constraints at existing vertices."""
-    tree = cKDTree(points)
-    parents = np.arange(len(points))
-
-    def root(index):
-        while parents[index] != index:
-            parents[index] = parents[parents[index]]
-            index = parents[index]
-        return index
-
-    for a, b in sorted(tree.query_pairs(1e-8)):
-        parents[root(b)] = root(a)
-    representatives = np.array([root(i) for i in range(len(points))])
-    used, inverse = np.unique(representatives, return_inverse=True)
-    points = points[used]
-    tree = cKDTree(points)
+    index = contour_vertex_index(points)
+    contacts = list(coincident_pairs(points, index))
+    if contacts:
+        roots = _component_roots(len(points), *np.asarray(contacts).T)
+        used, inverse = np.unique(roots, return_inverse=True)
+        points, edges = points[used], inverse[np.asarray(edges)]
+        index = contour_vertex_index(points)
     segments = []
     seen = {}
     sources = {}
     for marker, (a, b) in enumerate(edges, 1):
-        a, b = inverse[a], inverse[b]
-        delta = points[b] - points[a]
-        length = np.linalg.norm(delta)
-        if length <= 1e-8:
-            raise ValueError("Cutout constraint collapsed during normalization")
-        candidates = np.array(
-            tree.query_ball_point((points[a] + points[b]) / 2, length / 2 + 1e-8),
-            dtype=int,
-        )
-        fraction = (points[candidates] - points[a]) @ delta / length**2
-        distance = np.linalg.norm(
-            points[candidates] - points[a] - fraction[:, None] * delta, axis=1
-        )
-        valid = (fraction >= -1e-10) & (fraction <= 1 + 1e-10) & (distance < 1e-8)
-        ids = candidates[valid][np.argsort(fraction[valid])]
+        ids = _constraint_vertices(points, a, b, *index)
         for x, y in zip(ids, ids[1:]):
             key = tuple(sorted((int(x), int(y))))
             if key in seen:
@@ -78,8 +97,6 @@ def _normalize_constraints(points, edges):
 def triangulate(contours, spacing):
     """Build and validate a quality mesh with complete constraint chains."""
     from . import tangle
-    from scipy.sparse import coo_matrix
-    from scipy.sparse.csgraph import connected_components
 
     points = np.concatenate(contours)
     if len(points) > 20000:
@@ -113,14 +130,10 @@ def triangulate(contours, spacing):
     face_edges, counts = face_edge_counts(faces)
     if counts.max() > 2:
         raise ValueError("Cutout triangulation has nonmanifold edges")
-    graph = coo_matrix(
-        (np.ones(len(face_edges)), (face_edges[:, 0], face_edges[:, 1])),
-        shape=(len(points), len(points)),
-    ).tocsr()
-    components, _ = connected_components(graph, directed=False)
+    roots = _component_roots(len(points), *face_edges.T)
     if (
-        components != 1
-        or components - len(points) + len(face_edges) - len(faces) != len(contours) - 1
+        np.any(roots != roots[0])
+        or 1 - len(points) + len(face_edges) - len(faces) != len(contours) - 1
     ):
         raise ValueError(
             "Cutout triangulation has incorrect component or hole topology"
@@ -133,7 +146,6 @@ def triangulate(contours, spacing):
             if edge in actual_edges:
                 for original in sources[marker]:
                     chains[original - 1].append(edge)
-    tree = cKDTree(points)
     for (a, b), chain in zip(edges, chains):
         error = "Cutout lost a boundary constraint"
         if not chain:
@@ -152,7 +164,8 @@ def triangulate(contours, spacing):
         covered = np.linalg.norm(
             points[chain[:, 1]] - points[chain[:, 0]], axis=1
         ).sum()
-        endpoint_distance, endpoints = tree.query([start, end])
+        endpoint_distance = np.linalg.norm(points[vertices, None] - [start, end], axis=2)
+        endpoints = vertices[endpoint_distance.argmin(axis=0)]
         adjacency = {}
         for x, y in chain:
             adjacency.setdefault(x, set()).add(y)
@@ -166,7 +179,7 @@ def triangulate(contours, spacing):
                 pending.extend(adjacency.get(vertex, ()))
         if (
             distance.max() > 1e-6
-            or endpoint_distance.max() > 1e-6
+            or endpoint_distance.min(axis=0).max() > 1e-6
             or endpoints[1] not in visited
             or not np.isclose(covered, length, rtol=1e-7, atol=1e-6)
         ):
@@ -212,27 +225,63 @@ def support_mesh(points, faces, *, max_vertices=50000):
     return np.asarray(vertices), np.asarray(output, dtype=np.int32), boundary
 
 
+def _mask_runs(mask):
+    """Label horizontal runs, joining only those sharing an edge on adjacent rows."""
+    stride = mask.shape[1] + 1
+    padded = np.pad(mask, ((0, 0), (1, 1)))
+    changes = padded[:, :-1] != padded[:, 1:]
+    transitions = np.flatnonzero(changes)
+    starts, stops = transitions[::2], transitions[1::2]
+
+    # Each overlap starts at the left endpoint of either run.
+    overlap = padded[1:, 1:] & padded[:-1, 1:] & (changes[1:] | changes[:-1])
+    links = np.flatnonzero(overlap)
+    upper = starts.searchsorted(links, side="right") - 1
+    lower = starts.searchsorted(links + stride, side="right") - 1
+    groups = _component_roots(len(starts), upper, lower)
+    areas = np.bincount(groups, stops - starts, minlength=len(starts))
+    return starts, stops, groups, areas
+
+
+def _toggle_runs(mask, starts, stops):
+    """Invert the selected row intervals by flipping at each endpoint."""
+    if not len(starts):
+        return
+    edges = np.zeros((len(mask), mask.shape[1] + 1), dtype=np.uint8)
+    edges.flat[starts] = edges.flat[stops] = 1
+    np.bitwise_xor.accumulate(edges, axis=1, out=edges)
+    mask ^= edges[:, :-1].view(bool)
+
+
 def prepare_mask(visible, transform, fine_outline):
     """Keep significant islands and fill holes at the target mesh spacing."""
-    labels, count = ndimage.label(visible)
-    areas = np.bincount(labels.ravel(), minlength=count + 1)
-    keep = areas >= 16
-    keep[0] = False
-    if count:
-        keep[1 + np.argmax(areas[1:])] = True
-    mask = keep[labels]
-    filled = ndimage.binary_fill_holes(mask)
-    if not fine_outline:
-        return filled
-    holes, _ = ndimage.label(filled & ~mask)
-    areas = np.bincount(holes.ravel()) * abs(np.linalg.det(transform))
-    for index, slices in enumerate(ndimage.find_objects(holes), 1):
-        if slices is None or areas[index] > 0.04 * NORMALIZED_EDGE_LENGTH**2:
-            continue
-        y, x = slices
-        span = (x.stop - x.start, y.stop - y.start) @ np.abs(transform)
-        if span.max() <= 0.25 * NORMALIZED_EDGE_LENGTH:
-            mask[slices] |= holes[slices] == index
+    mask = np.array(visible, dtype=bool)
+    starts, stops, groups, areas = _mask_runs(mask)
+    if not len(areas):
+        return mask
+    remove = areas < 16
+    remove[np.argmax(areas)] = False
+    discard = remove[groups]
+    _toggle_runs(mask, starts[discard], stops[discard])
+
+    starts, stops, groups, areas = _mask_runs(~mask)
+    height, width = mask.shape
+    y, left = divmod(starts, width + 1)
+    right = stops % (width + 1)
+    border = (left == 0) | (right == width) | (y == 0) | (y == height - 1)
+    fill = np.ones(len(areas), dtype=bool)
+    fill[groups[border]] = False
+    if fine_outline:
+        fill &= areas * abs(np.linalg.det(transform)) <= 0.04 * NORMALIZED_EDGE_LENGTH**2
+        # The root is the first run in row order, so y[root] is the top.
+        x_min, x_max, bottom = left.copy(), right.copy(), y.copy()
+        np.minimum.at(x_min, groups, left)
+        np.maximum.at(x_max, groups, right)
+        np.maximum.at(bottom, groups, y)
+        spans = np.column_stack((x_max - x_min, bottom - y + 1)) @ np.abs(transform)
+        fill &= spans.max(axis=1) <= 0.25 * NORMALIZED_EDGE_LENGTH
+    holes = fill[groups]
+    _toggle_runs(mask, starts[holes], stops[holes])
     return mask
 
 

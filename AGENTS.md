@@ -24,7 +24,6 @@ dist/                        扩展包与节点资产构建产物
 docs/                        用户文档与开发文档
 models/                      本地 ONNX 模型
 nodes/                       Blender 节点资产源码
-openspec/                    功能规范与变更记录
 site/                        文档站点构建产物
 src/anyimage/
   api.py                     完整版 Python API 入口

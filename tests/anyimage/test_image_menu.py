@@ -68,7 +68,7 @@ class ImageMenuTest(BlenderTestCase):
             with self.subTest(missing=missing):
                 layout = Mock()
                 status = {"environment_ready": True, "missing_models": missing, "ready": not missing}
-                with patch("anyimage.operators.ai_setup.ai_status", return_value=status):
+                with patch("anyimage.features.ai_setup.ai_status", return_value=status):
                     self.anyimage.ImageMenu.draw(SimpleNamespace(layout=layout), context)
                 actions = {call.args[0]: call.kwargs for call in layout.operator.call_args_list}
                 self.assertIn(action, actions)

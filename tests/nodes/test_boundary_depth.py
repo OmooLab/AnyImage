@@ -10,7 +10,7 @@ from tests.support.boundary import boundary_neighbors, corner_mask, edge_band, u
 
 def test_cutout_fine_outline_smooths_only_within_boundary_band():
     from tests.support.depth_surface import surface
-    from anyimage.operators.cutout_tool.mesh import build_mesh
+    from anyimage.features.cutout.mesh import build_mesh
 
     obj, set_value = surface(step=0, resolution=8)
     yy, xx = np.mgrid[:32, :64]

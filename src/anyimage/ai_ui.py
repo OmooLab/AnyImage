@@ -5,15 +5,15 @@ import bpy
 from .common.image import image_size
 from .common.image_target import editable_ai_image, is_image_object
 from .menus import SeamlessGroupMenu, draw_color_actions, draw_image_menu_header
-from .operators.convert_to_plane import ConvertToPlane
-from .operators.clean_sequences import CleanUnusedSequences
-from .operators.convert_to_world import ConvertToWorld
-from .operators.bake_mesh import BakeMesh
-from .operators.ai_setup import OpenAIEnvironmentSettings, SetupAIServer, UnloadModels, draw_ai_setup
-from .operators.convert_to_panorama import ConvertToPanorama
-from .operators.depth_plane import ConvertToDepthPlane, ConvertToReliefPlane
-from .operators.remove_background import RemoveImageBackground
-from .operators.upscale import UpscaleImage, upscale_output_size
+from .features.plane import ConvertToPlane
+from .features.sequences import CleanUnusedSequences
+from .features.world import ConvertToWorld
+from .features.bake_mesh import BakeMesh
+from .features.ai_setup import OpenAIEnvironmentSettings, SetupAIServer, UnloadModels, draw_ai_setup
+from .features.panorama import ConvertToPanorama
+from .features.depth_plane import ConvertToDepthPlane, ConvertToReliefPlane
+from .features.remove_background import RemoveImageBackground
+from .features.upscale import UpscaleImage, upscale_output_size
 from .properties import SettingsLite
 from .tools import CutoutTool as SharedCutoutTool
 from .runtime import runtime

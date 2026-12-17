@@ -3,9 +3,9 @@
 import numpy as np
 from scipy import ndimage
 
-from anyimage.common.color_match import resize_rgba_proxy
+from anyimage.features.color_match.matching import resize_rgba_proxy
 from anyimage.common.projective_image import sample_rgba
-from anyimage.operators.cutout_tool.geometry import build_reference_mask
+from anyimage.features.cutout.geometry import build_reference_mask
 
 
 def test_projective_samples_preserve_hdr_edges_and_reject_invalid_coordinates():

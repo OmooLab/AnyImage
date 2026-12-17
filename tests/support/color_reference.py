@@ -4,9 +4,9 @@ import bpy
 import numpy as np
 import pytest
 from anyimage import properties
-from anyimage.common import color_reference as reference_cache
+from anyimage.features.color_match import reference as reference_cache
 from anyimage.common.image import CLIPBOARD_HASH_PROPERTY
-from anyimage.operators.color_match import MatchColorReference, MatchColorSequence, SetColorReference
+from anyimage.features.color_match import MatchColorReference, MatchColorSequence, SetColorReference
 
 
 def create_rgba_image(name, rgba, *, floating=False):

@@ -27,4 +27,4 @@ In Blender, open **Edit > Preferences > Add-ons**, choose **Install from Disk** 
 
 ## Start from the clipboard
 
-After installation, press **Ctrl+Shift+V** in the 3D View or Node Editor (**Cmd+Shift+V** on macOS). The image on your clipboard is added directly to the current workspace.
+Press **Ctrl+Shift+V** in the 3D View or Node Editor (**Cmd+Shift+V** on macOS). Deselect everything first to create a new reference image or image node. Selecting just one Image Empty or image node with an editable still image replaces that image when you paste.

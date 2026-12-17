@@ -6,12 +6,10 @@ from weakref import WeakValueDictionary
 
 import bpy
 
-from .animation import current_frame
 from .image import (
     TEMPORARY_IMAGE_PREVIEW_PROPERTY,
     image_content_state,
     pack_image_result,
-    image_rgba,
     is_static_image,
     owner_image,
     set_playback,
@@ -22,6 +20,16 @@ from .image import (
 )
 
 _image_targets = WeakValueDictionary()
+
+
+def _editable_texture(node, types):
+    return (
+        node is not None
+        and node.bl_idname in types
+        and node.id_data.is_editable
+        and node.image is not None
+        and node.image.is_editable
+    )
 
 
 def active_texture_node(context):
@@ -41,17 +49,8 @@ def active_texture_node(context):
     else:
         return None
     tree = space.edit_tree
-    if tree is None or not tree.is_editable:
-        return None
-    node = tree.nodes.active
-    if (
-        node is None
-        or node.bl_idname not in types
-        or node.image is None
-        or not node.image.is_editable
-    ):
-        return None
-    return node
+    node = tree.nodes.active if tree is not None else None
+    return node if _editable_texture(node, types) else None
 
 
 def is_image_object(obj):
@@ -137,34 +136,57 @@ def editable_ai_image(context):
     return image if is_animated_image(image) or is_static_image(image) else None
 
 
+def _require_editable_image(owner):
+    image = owner_image(owner)
+    if (image is None or not image.is_editable or image.get(TEMPORARY_IMAGE_PREVIEW_PROPERTY)
+            or not (is_animated_image(image) or is_static_image(image))):
+        raise ValueError("The target has no editable image")
+
+
+def explicit_image_owner(source):
+    """Resolve an editable object or texture node without using the current selection."""
+    if isinstance(source, bpy.types.Object) and source.is_editable:
+        owner = source if is_image_empty(source) else object_image_texture(source)
+    elif isinstance(source, bpy.types.Node) and _editable_texture(
+        source, {"ShaderNodeTexImage", "ShaderNodeTexEnvironment"}
+    ):
+        owner = source
+    else:
+        raise ValueError("Expected an editable Image Empty, textured object or shader texture node")
+    _require_editable_image(owner)
+    return owner
+
+
 def push_edit_undo(label):
     if "FINISHED" not in bpy.ops.ed.undo_push(message=label):
         raise RuntimeError(f"Unable to create the {label} Undo step")
 
 
-def prepare_image_undo(image):
-    """Pack unsaved pixels into the Undo step taken just before a job writes."""
+def prepare_image_undo(*images):
+    """Preserve all unsaved source pixels in one Undo step before an edit."""
+    from contextlib import ExitStack
     from pathlib import Path
     import tempfile
     from .hdr_image import save_image_exr
 
-    if not image.is_dirty and image.source != "GENERATED":
+    dirty = dict.fromkeys(image for image in images if image.is_dirty or image.source == "GENERATED")
+    if not dirty:
         return
-    state = image_content_state(image)
-    try:
-        if image.is_float and not image.colorspace_settings.is_data and state["colorspace"] != "Linear Rec.709":
-            # Float buffers are scene-linear. The packed file must match the Image's color space.
-            with tempfile.TemporaryDirectory(prefix="anyimage-undo-") as directory:
-                path = Path(directory) / "source.exr"
-                save_image_exr(image, path, state["colorspace"])
-                data = path.read_bytes()
-            image.pack(data=data, data_len=len(data))
-        else:
-            image.pack()
+    with ExitStack() as stack:
+        for image in dirty:
+            state = image_content_state(image)
+            stack.callback(restore_image_content, image, state)
+            if image.is_float and not image.colorspace_settings.is_data and state["colorspace"] != "Linear Rec.709":
+                # Float buffers are scene-linear. The packed file must match the Image's color space.
+                with tempfile.TemporaryDirectory(prefix="anyimage-undo-") as directory:
+                    path = Path(directory) / "source.exr"
+                    save_image_exr(image, path, state["colorspace"])
+                    data = path.read_bytes()
+                image.pack(data=data, data_len=len(data))
+            else:
+                image.pack()
         if "FINISHED" not in bpy.ops.ed.undo_push(message="Before image edit"):
             raise RuntimeError("Unable to preserve the source image for Undo")
-    finally:
-        restore_image_content(image, state)
 
 
 @dataclass
@@ -180,22 +202,24 @@ class ImageEditTarget:
     material_slot: int = -1
 
     @classmethod
-    def capture(cls, context):
-        """Bind the owner and capture still image pixels."""
-        target = cls.bind(context)
-        with current_frame(target.owner) as image:
-            return target, image_rgba(image)
-
-    @classmethod
     def bind(cls, context):
         owner = image_edit_owner(context)
         if owner is None:
             raise RuntimeError("Select an Image Empty or a shader texture with an image")
+        _require_editable_image(owner)
+        if is_image_empty(owner) or getattr(getattr(context, "space_data", None), "type", None) == "NODE_EDITOR":
+            return cls._bind(owner)
+        return cls._bind(owner, context.object)
+
+    @classmethod
+    def from_source(cls, source):
+        owner = explicit_image_owner(source)
+        return cls._bind(owner, source if owner is not source else None)
+
+    @classmethod
+    def _bind(cls, owner, object_owner=None):
         image = owner_image(owner)
         tree = None if is_image_empty(owner) else owner.id_data
-        object_owner = None
-        if tree is not None and getattr(getattr(context, "space_data", None), "type", None) != "NODE_EDITOR":
-            object_owner = context.object
         material_slot = object_owner.active_material_index if object_owner is not None else -1
         material = object_owner.active_material if object_owner is not None else None
         identity = ""

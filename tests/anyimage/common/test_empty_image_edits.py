@@ -1,4 +1,4 @@
-from anyimage.operators.upscale import load_upscale_result
+from anyimage.features.upscale import load_upscale_result
 from unittest.mock import patch
 from types import SimpleNamespace
 import bpy
@@ -99,7 +99,7 @@ def test_empty_edit_isolates_material_references(source, tmp_path, entry):
     if entry == "replace":
         images.replace_image(source, edit_result(source))
     else:
-        target, _ = ImageEditTarget.capture(SimpleNamespace(object=source, space_data=None))
+        target = ImageEditTarget.bind(SimpleNamespace(object=source, space_data=None))
         path = tmp_path / "upscale.npy"
         np.save(path, np.full((4, 4, 4), 128, np.uint8)[None])
         target.commit(load_upscale_result(target.image, path, tmp_path, output_size=(4, 4)), prepare_undo=True)

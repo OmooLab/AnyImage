@@ -14,8 +14,6 @@ from .image import (
 )
 
 SEQUENCE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".exr"}
-SEQUENCE_MARKER = ".anyimage"
-session_sequences = set()
 
 
 @contextmanager
@@ -127,7 +125,6 @@ def animation_source(image, owner, *, size=None):
     path = media_path(image)
     if not bpy.data.is_saved:
         raise ValueError(SAVE_REQUIRED)
-    session_sequences.add(path.parent)
     playback = image_user_settings(owner)
     _, offset, duration, _ = playback
     linear = image.source == "SEQUENCE" and path.suffix.lower() == ".exr"
@@ -256,31 +253,10 @@ def save_frames(target, source, frames, operation=None, *, show_alpha=False, pro
         target.commit(load_sequence(paths[0], target.image), timing=timing, show_alpha=show_alpha)
 
 
-def sequence_manifest(project, paths):
-    """Identify the owning project and exact frame names without trusting paths from disk."""
-    return "\n".join([project.name, *sorted(path.name for path in paths)]).encode()
-
-
-def referenced_sequences():
-    """Include images, linked data and video editor strips across all scenes."""
-    return {Path(path).parent for path in bpy.utils.blend_paths(absolute=True) if path}
-
-
-def start_sequence_session(_filepath):
-    """Protect the initial project state and all subsequent outputs until reload."""
-    session_sequences.clear()
-    if bpy.data.is_saved:
-        session_sequences.update(referenced_sequences())
-
-
-start_sequence_session._bpy_persistent = True
-
-
 @contextmanager
 def sequence_output(source, operation=None, *, extension):
-    """Reserve a fresh directory so undo and redo can reuse earlier files."""
-    project = Path(source["project"])
-    root = project.with_name("AnyImage")
+    """Write a new sequence without exposing unfinished frames to cleanup."""
+    root = Path(source["project"]).with_name("AnyImage")
     root.mkdir(exist_ok=True)
     name = source["name"]
     base = f"{name}_{operation}" if operation else name
@@ -299,15 +275,14 @@ def sequence_output(source, operation=None, *, extension):
     start, count = source["start"], source["count"]
     padding = max(4, len(str(start + count - 1)))
     paths = [directory / f"frame.{number:0{padding}d}.{extension}" for number in range(start, start + count)]
-    marker = directory / SEQUENCE_MARKER
-    session_sequences.add(directory)
+    writing = directory / ".writing"
     try:
-        marker.write_bytes(sequence_manifest(project, paths))
+        writing.touch()
         yield paths
     except BaseException:
         for path in paths:
             path.unlink(missing_ok=True)
-        marker.unlink(missing_ok=True)
+        writing.unlink(missing_ok=True)
         directory.rmdir()
-        session_sequences.discard(directory)
         raise
+    writing.unlink()

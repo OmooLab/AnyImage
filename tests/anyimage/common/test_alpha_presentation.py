@@ -1,4 +1,4 @@
-from anyimage.operators.upscale import load_upscale_result
+from anyimage.features.upscale import load_upscale_result
 from anyimage.common import projective_image
 
 from types import SimpleNamespace
@@ -154,9 +154,9 @@ def test_isolated_decode_failure_releases_copy():
 
 def test_mask_pack_reopen_extend_and_repeat_frame_preserve_hidden_color(tmp_path):
     from anyimage.common.selection import SelectionMask
-    from anyimage.operators.mask_tool import apply_alpha_mask
-    from anyimage.operators.frame_tool.projection import frame_source_projection
-    from anyimage.operators.frame_tool.compositing import composite_frame_pixels
+    from anyimage.features.mask import apply_alpha_mask
+    from anyimage.features.frame.projection import frame_source_projection
+    from anyimage.features.frame.compositing import composite_frame_pixels
 
     source = bpy.data.images.new("Roundtrip source", width=2, height=2, alpha=True)
     rgba = np.tile(np.array([0.2, 0.4, 0.8, 1], dtype=np.float32), (2, 2, 1))

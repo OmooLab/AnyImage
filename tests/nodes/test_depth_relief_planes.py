@@ -4,7 +4,7 @@ import bpy
 import numpy as np
 import pytest
 
-from anyimage.operators.cutout_tool.shape import NORMAL_REDUCTION_ATTRIBUTE_NAME
+from anyimage.features.cutout.shape import NORMAL_REDUCTION_ATTRIBUTE_NAME
 from tests.support.planes import surface, relief, evaluated
 
 

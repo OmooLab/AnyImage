@@ -1,4 +1,4 @@
-from anyimage.operators.upscale import UpscaleImage, load_upscale_result
+from anyimage.features.upscale import UpscaleImage, load_upscale_result
 from unittest.mock import patch
 
 import bpy
@@ -7,12 +7,12 @@ import pytest
 
 from anyimage.common import image as images
 from anyimage.common import image_target as targets
-from tests.support.image_texture import image_job_state, next_call, texture, texture_context, write_result
+from tests.support.image_texture import capture_frame, image_job_state, next_call, texture, texture_context, write_result
 
 
 @pytest.mark.parametrize("change", ["pixels", "colorspace", "alpha_mode"])
 def test_in_place_edits_share_the_same_job_target(texture, tmp_path, change):
-    old, _ = targets.ImageEditTarget.capture(texture_context(texture))
+    old = targets.ImageEditTarget.bind(texture_context(texture))
     if change == "pixels":
         texture.image.pixels[0] = 0.9
         texture.image.update()
@@ -20,7 +20,7 @@ def test_in_place_edits_share_the_same_job_target(texture, tmp_path, change):
         texture.image.colorspace_settings.name = "Non-Color"
     else:
         texture.image.alpha_mode = "CHANNEL_PACKED"
-    current, _ = targets.ImageEditTarget.capture(texture_context(texture))
+    current = targets.ImageEditTarget.bind(texture_context(texture))
     assert current is old
     old.commit(load_upscale_result(old.image, write_result(tmp_path), tmp_path, output_size=(8, 6)), prepare_undo=True)
     assert tuple(texture.image.size) == (8, 6)
@@ -29,7 +29,7 @@ def test_in_place_edits_share_the_same_job_target(texture, tmp_path, change):
 
 def test_target_uses_edit_tree_and_survives_renaming(texture, tmp_path):
     context = texture_context(texture, pin=True)
-    target, _ = targets.ImageEditTarget.capture(context)
+    target = targets.ImageEditTarget.bind(context)
     texture.name = "Renamed texture"
     bpy.data.materials["Texture material"].name = "Renamed material"
     other = texture.id_data.nodes.new("ShaderNodeTexImage")
@@ -55,7 +55,7 @@ def test_ai_result_uses_encoded_color_space_and_preserves_alpha(texture, tmp_pat
     if shared:
         other = texture.id_data.nodes.new("ShaderNodeTexImage")
         other.image = original
-    target, _ = targets.ImageEditTarget.capture(texture_context(texture))
+    target = targets.ImageEditTarget.bind(texture_context(texture))
     target.commit(load_upscale_result(target.image, write_result(tmp_path), tmp_path, output_size=(8, 6)), prepare_undo=True)
     result = texture.image
     assert result.colorspace_settings.name == color_space
@@ -89,14 +89,14 @@ def test_invalid_node_context_does_not_fall_back_to_empty(texture, invalid):
         context.space_data.edit_tree = None
     assert targets.image_edit_owner(context) is None
     with pytest.raises(RuntimeError, match="Select"):
-        targets.ImageEditTarget.capture(context)
+        targets.ImageEditTarget.bind(context)
 
 
 @pytest.mark.parametrize("change", ["delete", "recreate", "rebind", "delete_material", "delete_image", "identity"])
 def test_target_rejects_changed_identity_before_loading_result(texture, change):
     job = image_job_state(UpscaleImage)
     steps = job.run(texture_context(texture))
-    with patch("anyimage.operators.upscale.model_job_parameters", return_value={}):
+    with patch("anyimage.features.upscale.model_job_parameters", return_value={}):
         next_call(steps)
     original = texture.image
     tree = texture.id_data
@@ -129,8 +129,8 @@ def test_texture_commit_preserves_structure_and_isolates_users(texture, tmp_path
     expected_source = images.image_pixels(original)
     source_packed = bytes(original.packed_file.data)
     original.use_fake_user = reference == "fake_user"
-    target, _ = targets.ImageEditTarget.capture(texture_context(texture))
-    # Add users after capture to exercise changes while an AI job is pending.
+    target = targets.ImageEditTarget.bind(texture_context(texture))
+    # Add users after binding to exercise changes while an AI job is pending.
     if reference == "same_tree":
         other = texture.id_data.nodes.new("ShaderNodeTexImage")
         other.image = original
@@ -179,10 +179,10 @@ def test_texture_commit_preserves_structure_and_isolates_users(texture, tmp_path
 
 
 @pytest.mark.parametrize("source", ["MOVIE", "SEQUENCE"])
-def test_target_rejects_unreadable_animation(texture, source):
+def test_current_frame_rejects_unreadable_animation(texture, source):
     texture.image.source = source
     with pytest.raises(ValueError, match="readable external file"):
-        targets.ImageEditTarget.capture(texture_context(texture))
+        capture_frame(texture_context(texture))
 
 
 @pytest.mark.parametrize("shared", [False, True])

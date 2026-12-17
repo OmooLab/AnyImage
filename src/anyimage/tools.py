@@ -1,10 +1,10 @@
 import bpy
 
-from .operators.cutout_tool import SelectCutoutSelection
-from .operators.frame_tool import FrameImages
-from .operators.frame_tool.operators import FRAME_TOOL_ID
-from .operators.mask_tool import EditImageAlpha, MASK_TOOL_ID
-from .operators.rectify_tool import RECTIFY_TOOL_ID, RectifyImagePerspective
+from .features.cutout import SelectCutoutSelection
+from .features.frame import FrameImages
+from .features.frame.operators import FRAME_TOOL_ID
+from .features.mask import EditImageAlpha, MASK_TOOL_ID
+from .features.rectify import RECTIFY_TOOL_ID, RectifyImagePerspective
 
 
 def image_edit_keymap(operator_id, *events):

@@ -27,9 +27,13 @@ nodes/                       Blender 节点资产源码
 openspec/                    功能规范与变更记录
 site/                        文档站点构建产物
 src/anyimage/
+  api.py                     完整版 Python API 入口
+  api.lite.py                Lite Python API 入口
   assets/                    插件资源与生成的节点资产
   common/                    插件公共函数
-  operators/                 Blender Operator 与功能包
+  features/                  按功能组织的 Operator 和执行逻辑
+  runtime.py                 完整版 BlendJob 运行时
+  runtime.lite.py            Lite 本地任务运行时
   server/                    BlendJob 后端
   licenses/                  依赖许可证
   wheels/                    插件随包依赖
@@ -57,6 +61,7 @@ tools/                       构建、打包、文档与模型管理工具
 
 - [总览](docs/develop/index.md)：内部实现的总览
 - [程序架构](docs/develop/architecture.md)：进程边界、职责与调用主链
+- [Python API](docs/develop/api.md)：公开函数、返回值与调用方式
 - [Operator 索引](docs/develop/operators/index.md)：Operator 实现功能和对应源码
 - [节点资产](docs/develop/node-assets.md)：节点组的构建与验证（节点组不在运行时新建）
 
@@ -65,9 +70,6 @@ tools/                       构建、打包、文档与模型管理工具
 ```bash
 # 安装或同步开发依赖
 uv sync
-
-# 本地 BlendJob wheel 内容变化后刷新锁文件
-uv lock --refresh
 
 # 运行全部测试
 uv run --group blender --group ai pytest
@@ -135,7 +137,7 @@ uv run --group models model sync
 - `bpy.ops` 执行调用保持原生命名空间写法；外部依赖或运行时动态生成且无可引用类型的 Operator 使用字符串 ID
 - Job 参数使用可序列化的普通字典；Blender 数据只能在主线程的 Operator 响应阶段读写
 - 新增或修改 Blender 类型时同步检查 `src/anyimage/__init__.py` 的注册与逆序注销，并补充对应测试
-- `__init__.py` 与 `__init_lite__.py` 的注册和注销流程有意重复，分别在各自入口直接实现和维护；不得抽成共享注册类、注册函数、Mixin 或生命周期框架（如 `AnyImageRegistration`）。公共类型可按业务模块导出复用。
+- `__init__.py` 与 `__init__.lite.py` 的注册和注销流程有意重复，分别在各自入口直接实现和维护；不得抽成共享注册类、注册函数、Mixin 或生命周期框架（如 `AnyImageRegistration`）。公共类型可按业务模块导出复用。
 - 两个入口分别直接导入并在 `CLASSES` 中逐项列出本版的全部静态注册类型，按设置、Operator、Menu、Panel 分组，保持必要注册顺序。不得使用 `base.CLASSES`、`*XXX_CLASSES`、替换映射或动态收集；下级模块不再维护 `CLASSES`。注册直接遍历 `CLASSES`、`TOOLS`、`MENUS`，注销反序遍历同一清单；不维护 `_registered`、`_registered_*` 状态，不添加失败回滚。BlendJob 的动态类型仍由 Runtime 注册。
 - `TOOLS`、`MENUS` 也分别在两个入口显式汇总，由入口选择 AI 或非 AI 类型；下级模块只定义类型，不提供注册清单或清单生成函数。
 - 翻译模块提供分组数据，`translations.py` 提供 `build_translations()`；两个入口显式选择本版分组并构建 `TRANSLATIONS`。

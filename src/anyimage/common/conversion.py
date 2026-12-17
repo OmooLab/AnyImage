@@ -9,6 +9,15 @@ from .node import load_node_group, set_modifier_input
 IMAGE_PLANE_NODE_GROUP_NAME = "O Plane"
 
 
+def conversion_context(source):
+    """Validate an explicit target before a conversion replaces the Empty."""
+    context = bpy.context
+    if not is_image_empty(source) or not source.is_editable or context.scene.objects.get(source.name) != source:
+        raise ValueError("Conversion requires an editable Image Empty in the current scene")
+    context.view_layer.update()
+    return context
+
+
 def build_image_plane_matrix(matrix_world, bounds):
     from mathutils import Matrix
 
@@ -53,11 +62,11 @@ def create_image_plane_mesh(name, bounds):
     return mesh
 
 
-def conversion_source(source, image, *, original_scene=None, current_scene=None):
+def conversion_source(source, image, scene=None):
     """Return the original Empty if it still holds the submitted image."""
     try:
         if is_image_empty(source) and source.data == image:
-            if current_scene != original_scene or (current_scene is not None and source.name not in current_scene.objects):
+            if scene is not None and (scene != bpy.context.scene or scene.objects.get(source.name) != source):
                 raise RuntimeError("The conversion source is no longer in this scene")
             return source
     except ReferenceError:

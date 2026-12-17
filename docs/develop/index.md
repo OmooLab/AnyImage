@@ -1,15 +1,14 @@
 # 开发文档总览
 
-完整版与 Lite 都通过 BlendJob 在 Blender 主线程推进本地任务。完整版还可在同一任务中调用独立 Server 推理，再回到主线程写入结果。
+Any Image 的界面和 Python API 共用 `src/anyimage/features/` 中的功能实现。Blender 主线程负责读写场景，完整版可通过 BlendJob 调用独立的 AI Server。
 
-| 主题 | 对应职责 |
+| 主题 | 查阅内容 |
 | --- | --- |
-| [程序架构](architecture.md) | 进程、注册、配置与主线程边界 |
-| [Common](common.md) | Blender 侧图像、手势、几何与 AI 公共能力 |
-| [Runtime 与 Server](runtime.md) | JobOperator、本地进度、Server 调用与模型管理 |
-| [Job 产物](outputs.md) | 文件协议、相机坐标和 Blender 消费方式 |
-| [Operator 索引](operators/index.md) | 按实际用户功能查找实现 |
-| [节点资产](node-assets.md) | 资产、源码职责、构建和验证 |
-| [开发与发布](development.md) | 测试组织、工具命令与发布流程 |
-
-源码位于 `src/anyimage/`，开发工具位于 `tools/`，自动化测试位于 `tests/`。扩展级设置由 `preferences.py` 定义，运行时资源由 `runtime.py` 接入 BlendJob。
+| [程序架构](architecture.md) | 模块职责、完整版与 Lite 的注册和配置 |
+| [Python API](api.md) | 公开函数、返回值与任务回调 |
+| [Operator 索引](operators/index.md) | 按功能查找交互逻辑与源码 |
+| [Blender 公共能力](common.md) | 图像编辑、手势、材质与几何 |
+| [BlendJob 与 Server](runtime.md) | 生成器、任务调度、推理与模型管理 |
+| [Job 产物](outputs.md) | 图像、序列、深度与法线的文件协议 |
+| [节点资产](node-assets.md) | 节点组源码、构建和验证 |
+| [开发与发布](development.md) | 环境、测试、打包和文档发布 |

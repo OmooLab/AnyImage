@@ -1,6 +1,6 @@
 # AI 环境管理
 
-`operators/ai_setup.py` 提供 AI 环境安装、模型下载、偏好设置和模型缓存释放入口。环境与服务器生命周期由 BlendJob 管理。
+`features/ai_setup.py` 提供 AI 环境安装、模型下载、偏好设置和模型缓存释放入口。环境与服务器生命周期由 BlendJob 管理。
 
 ## 执行过程
 
@@ -17,18 +17,18 @@ flowchart TD
 
 ## 安装独立环境
 
-`SetupAIServer.execute()` 调用 `runtime.setup(target=..., mirror=..., online=...)`。`use_mirror` 决定 uv、Python 和安装包的下载源，模型使用模型目录中声明的来源。
+`SetupAIServer.execute()` 调用 `setup_ai_server()`。该函数通过 `runtime.setup()` 启动安装并返回 BlendJob 的 Operation。`use_mirror` 决定 uv、Python 和安装包的下载源，模型使用模型目录中声明的来源。
 
-安装完成后，`runtime.py` 的 `prepare_models()` 作为 `post_setup` 回调，在主线程通过 `runtime.submit()` 提交默认模型下载任务。进度由 BlendJob 显示，模型依赖加载于独立 Server 环境。
+环境安装成功后，`runtime.py` 的 `prepare_models()` 作为 `post_setup` 回调，在主线程通过 `runtime.submit(request_required_models(runtime))` 单独提交模型下载 Job。用 `ai_status()["ready"]` 检查环境和默认模型是否都已就绪。
 
 ## 下载模型
 
-`DownloadModel` 调用 `download_model` 下载单个模型。`DownloadRequiredModels` 调用 `download_required_models`。Server 从 `DEFAULT_MODEL_KEYS` 读取全部三个默认模型，校验文件并下载缺失或损坏的模型。
+`DownloadModel` 和 `DownloadRequiredModels` 在 `run(context)` 中执行与 Python API 共用的生成器，通过 `yield from runtime.call(...)` 调用 Server 的 `download_model` 或 `download_required_models`。后者从 `DEFAULT_MODEL_KEYS` 读取三个默认模型，校验文件并下载缺失或损坏的模型。
 
 下载函数在 `server/__init__.py` 通过 `@server.function` 注册。`server/model_catalog.py` 保存模型名称、文件和来源，`server/model_download.py` 下载并校验文件，`server/model_manager.py` 管理模型目录与已加载 Session。下载进度和错误通过同一套 BlendJob Runtime 返回 Blender。
 
 ## 设置与模型缓存
 
-`OpenAIEnvironmentSettings` 打开扩展首选项。`UnloadModels` 在 Server 空闲时调用 `runtime.clear_resource("model_manager")`，释放已加载的模型 Session；下次推理从模型目录重新加载。
+`OpenAIEnvironmentSettings` 打开扩展首选项。`UnloadModels` 在 Server 空闲时调用 `unload_models()`。该函数返回 `runtime.clear_resource("model_manager")` 创建的 Operation。缓存释放后，下次推理从模型目录重新加载。
 
-环境未安装时，操作入口调用 `SetupAIServer`；环境可用而默认模型未齐时，调用 `DownloadRequiredModels`。三个默认模型全部就绪后开放 AI 功能。模型选择项由 `ai_preferences.py` 读取静态目录，安装与校验状态由 `runtime.py` 的 `ai_status()` 查询。
+界面在环境缺失时提供 `SetupAIServer`，在默认模型未齐时提供 `DownloadRequiredModels`。模型选择项由 `ai_preferences.py` 读取静态目录。

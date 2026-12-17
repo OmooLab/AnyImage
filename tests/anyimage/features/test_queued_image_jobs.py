@@ -1,0 +1,120 @@
+"""Verify queued image edits retain independent inputs and result targets."""
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import bpy
+import numpy as np
+import pytest
+from PIL import Image
+
+from anyimage.features.remove_background import BackgroundInput
+from anyimage.common.image import image_rgba
+from anyimage.common.image_input import prepare_ai_input, edit_inputs
+from anyimage.runtime import runtime
+from tests.support.image_texture import capture_frame, write_result
+
+
+@pytest.mark.parametrize("same_target,shared,delete_target", [
+    (False, False, False), (True, False, False), (True, True, False), (False, False, True),
+])
+def test_queued_edits_capture_inputs_and_apply_in_order(tmp_path, same_target, shared, delete_target):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    image = bpy.data.images.new("A", width=4, height=3, alpha=True)
+    image.filepath_raw = str(tmp_path / "input.png")
+    image.file_format = "PNG"
+    image.save()
+    image.source = "FILE"
+    image.pack()
+    a = bpy.data.objects.new("A", None)
+    a.empty_display_type = "IMAGE"
+    a.data = image
+    bpy.context.collection.objects.link(a)
+    b = bpy.data.objects.new("B", None)
+    b.empty_display_type = "IMAGE"
+    b.data = image if shared else image.copy()
+    b.data.pack()
+    bpy.context.collection.objects.link(b)
+    completed = []
+    inputs = []
+
+    class Edit(runtime.JobOperator):
+        def run(self, context):
+            target, rgba = capture_frame(context)
+            parameters = {}
+            with edit_inputs(parameters, None):
+                source = BackgroundInput.prepare(target.image, rgba, path=parameters["inputs"][0])
+                inputs.append(source.path)
+                result = yield from runtime.call("remove_background", {"input": str(source.path)})
+                source.apply(target, result.file("alpha"))
+                completed.append(target.owner)
+
+    states = {}
+
+    def submit(obj, index):
+        output = tmp_path / str(index)
+        output.mkdir()
+        write_result(output, "alpha.npy")
+        runtime.server.submit.return_value = {"job_id": str(index), "directory": str(output)}
+        states[str(index)] = {"state": "running"}
+        operator = Edit()
+        operator.report = Mock()
+        context = SimpleNamespace(object=obj, scene=bpy.context.scene,
+                                  space_data=SimpleNamespace(type="VIEW_3D"),
+                                  window=None, window_manager=Mock())
+        assert operator.execute(context) == {"RUNNING_MODAL"}
+        return operator, context
+
+    with (
+        patch.object(runtime, "can_submit", return_value=True),
+        patch.object(runtime, "_redraw_ui"), patch.object(runtime, "_ensure_timer"),
+        patch.object(runtime.server, "submit"), patch.object(runtime.server, "poll"),
+        patch.object(runtime.server, "mark_job_complete"),
+        patch.object(runtime.server, "status", side_effect=states.__getitem__),
+    ):
+        first, ctx1 = submit(a, 1)
+        second, ctx2 = submit(a if same_target else b, 2)
+        assert inputs[0] != inputs[1]
+        assert all(path.exists() for path in inputs)
+        # Runtime waits for the earlier result even when the second is ready.
+        states["2"] = {"state": "succeeded", "result": {"alpha": "alpha.npy"}}
+        runtime._tick()
+        assert completed == [] and inputs[1].exists()
+        if delete_target:
+            bpy.data.objects.remove(a, do_unlink=True)
+        states["1"] = {"state": "succeeded", "result": {"alpha": "alpha.npy"}}
+        runtime._tick()
+        assert first._job.state == ("failed" if delete_target else "succeeded")
+        assert second._job.state == "succeeded"
+        assert completed == ([b] if delete_target else [a, a if same_target else b])
+        assert not runtime.jobs
+        assert all(not path.exists() for path in inputs)
+        if shared:
+            assert tuple(b.data.size) == (4, 3)
+
+
+@pytest.mark.parametrize("kind", ["dirty", "generated"])
+def test_input_snapshot_exports_current_unsaved_pixels(tmp_path, kind):
+    from anyimage.common.image import image_pixels
+
+    if kind == "dirty":
+        original = tmp_path / "original.png"
+        Image.new("RGBA", (2, 1), (255, 0, 0, 255)).save(original)
+        image = bpy.data.images.load(str(original), check_existing=False)
+    else:
+        image = bpy.data.images.new("Generated input", width=2, height=1, alpha=True)
+    image.colorspace_settings.name = "sRGB"
+    image.alpha_mode = "STRAIGHT"
+    image.pixels.foreach_set([0.1, 0.4, 0.7, 0.5, 0.8, 0.2, 0.3, 1.0])
+    image.update()
+    before = image_pixels(image)
+    settings = image.source, image.filepath_raw, image.file_format
+    try:
+        path = prepare_ai_input(image, image_rgba(image), path=tmp_path / "input.npy")
+        np.testing.assert_allclose(np.load(path).reshape(-1) / 255, before, atol=1 / 255)
+        np.testing.assert_array_equal(image_pixels(image), before)
+        assert (image.source, image.filepath_raw, image.file_format) == settings
+        if kind == "dirty":
+            with Image.open(original) as disk:
+                assert disk.getpixel((0, 0)) == (255, 0, 0, 255)
+    finally:
+        bpy.data.images.remove(image)

@@ -1,6 +1,8 @@
 # 局部显隐 Alpha 编辑
 
-`operators/mask_tool.py` 定义 `EditImageAlpha`，使用 `common/image_gesture.py` 的 `ImageGesture` 管理**套索**、**画笔**与**折线**；`tools.py` 定义对应的 `MaskTool`。
+`features/mask.py` 定义 `EditImageAlpha`，使用 `common/image_gesture.py` 的 `ImageGesture` 管理**套索**、**画笔**与**折线**。`tools.py` 定义对应的 `MaskTool`。
+
+`anyimage.mask(source, points)` 直接接收图像像素坐标组成的多边形，省略 `mode` 时沿用场景设置。界面和 API 共用 `apply_mask()` 编辑当前帧。API 同步返回原 Image Empty。
 
 ```mermaid
 flowchart TD
@@ -18,6 +20,6 @@ flowchart TD
 | **扩展** | `max(A, M)` |
 | **减去** | `A × (1 − M)` |
 
-**画笔**拖动时维护简化屏幕路径、圆形印记与连接条的并集预览；释放时一次生成图片覆盖。**折线**使用逐点路径，至少三个点后通过闭合圈、双击或 Enter 完成，Backspace 删除末点。
+**画笔**拖动时预览圆形印记与连接条的并集，释放时一次生成图片覆盖。**折线**使用逐点路径，至少三个点后通过闭合圈、双击或 Enter 完成，Backspace 删除末点。
 
-结果保留 Empty 的身份、矩阵、显示尺寸和偏移。全透明结果有效，取消或切换工具清理未提交的 Overlay；共享 Image 通过统一替换入口分流。
+结果保留 Empty 的身份、矩阵、显示尺寸和偏移。全透明结果有效，取消或切换工具会清理预览。源图像有其他使用者时，只为当前目标创建独立结果。

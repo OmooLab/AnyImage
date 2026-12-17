@@ -2,7 +2,7 @@ import bpy
 import numpy as np
 import pytest
 
-from anyimage.common import color_reference as reference_cache
+from anyimage.features.color_match import reference as reference_cache
 from anyimage.common.image import image_rgba
 from tests.support.color_reference import create_clipboard_image, registered_color_reference
 

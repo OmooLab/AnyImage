@@ -15,4 +15,4 @@ def test_documentation_commands():
     mike = ("mike", "deploy", "--update-aliases")
     assert documentation_command("dev") == ("mkdocs", "serve")
     assert documentation_command("build") == (*mike, *release)
-    assert documentation_command("deploy") == (*mike, "--push", "--allow-empty", "--remote", "github", *release)
+    assert documentation_command("deploy") == (*mike, "--push", "--allow-empty", "--remote", "omoolab", *release)

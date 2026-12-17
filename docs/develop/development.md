@@ -1,57 +1,52 @@
 # 开发与发布
 
-仓库使用 CPython 3.11 与 `bpy==4.5.3` 测试 Blender 代码；AI Server 使用 `runtime.py` 声明的独立 Python 3.12 Environment。
+## 环境与测试
+
+仓库使用 CPython 3.11 和 `bpy==4.5.3` 测试 Blender 代码。AI Server 使用 `src/anyimage/runtime.py` 声明的独立 Python 3.12 环境。
 
 ```bash
 uv sync
+uv run --group blender build-assets
 uv run --group blender --group ai pytest
 ```
 
-## 测试组织
+首次测试或修改节点后运行 `build-assets`。它调用 `omoonodes build`，将 `dist/b45/O_AnyImage/O_AnyImage.blend` 复制到 `src/anyimage/assets/`。节点组的单独验证见[节点资产](node-assets.md)。
 
-| 测试范围 | 文件 |
+| 目录 | 覆盖范围 |
 | --- | --- |
-| 扩展注册、设置、安装和 Job 交互 | `test_addon_registration.py`、`test_preferences.py`、`test_ai_setup.py`、`test_queued_image_jobs.py` |
-| **重设画框**、**局部显隐**、**透视校正**、**面片**、**立体裁切** | 对应 `test_*_tool.py`、`test_*_operators.py` 与对象、投影、网格测试 |
-| 图像身份、Alpha、材质与 Undo | 图像编辑集成、共享替换、材质适配与 Undo 测试 |
-| 动图与序列清理 | `test_animated_media.py`、`test_frame_tool.py`、`test_clean_sequences.py` |
-| Server | `test_job_server.py`、`test_input_validation.py`、`test_prediction_artifacts.py`、`test_upscale_jobs.py` |
-| 模型 | `test_model_manager.py`、下载、推理与各 ONNX 模型测试 |
-| 节点资产 | 布局与接口等价、几何求值、**立体裁切**与临时属性清理 |
-| 工具与包协议 | 扩展 Manifest、打包、模型同步与节点构建流程 |
+| `tests/anyimage/` | 注册、设置、菜单、翻译和面板 |
+| `tests/anyimage/features/` | 各功能的 Operator、Python API、任务回调、撤销与取消 |
+| `tests/anyimage/common/` | 图片读写、共享引用、材质、投影和采样 |
+| `tests/ai/` | 模型管理、ONNX 推理、图像处理和几何产物 |
+| `tests/nodes/` | 节点接口、布局、几何求值和属性协议 |
+| `tests/tools/` | 打包、版本切换、模型与文档工具 |
 
-Blender Stub 共用 `tests/support/blender.py`；Server 和实际 Blender 几何 fixture 按使用范围存放在对应 support 模块。测试命名描述功能、触发条件与可观察结果。
+`tests/support/` 存放共用测试辅助代码，`tests/support/blender.py` 提供 Blender Stub。
 
-## 发布命令
+## 扩展打包
 
-| 命令 | 职责 |
+`tools/pack.py` 从 `pyproject.toml` 读取依赖。所有平台和两个版本共用从 PyPI 下载的 BlendJob 通用 wheel，NumPy 由 Blender 提供。
+
+| 命令 | 用途 |
 | --- | --- |
-| `uv run pack` | 生成 Windows、macOS arm64、Linux 扩展包 |
-| `uv run pack -l -p windows-x64` | 为 Windows x64 同步本地扩展 wheel 与 Manifest |
-| `uv run --group blender omoonodes build` | 从 `nodes/` 构建并校验节点资产库 |
-| `uv run --group blender pytest tests/nodes` | 验证节点行为与保存资产 |
-| `uv run --group models model sync` | 准备、校验并上传模型声明的文件 |
-| `uv run --group docs docs dev` | 本地预览文档 |
-| `uv run --group docs docs build` | 本地构建当前版本系列并更新 latest |
-| `uv run --group docs docs deploy` | 发布当前版本系列并更新 latest |
+| `uv run pack -l -p windows-x64` | 同步本地完整版的 wheel 和 Manifest |
+| `uv run pack` | 构建节点资产并打包 Windows x64、macOS arm64、Linux x64 的两个版本 |
+| `uv run --group blender python -m tools.validate_extensions` | 校验扩展归档 |
 
-节点库生成于 `dist/b45/O_AnyImage/`；测试与打包前，将其中的 `O_AnyImage.blend` 复制到 `src/anyimage/assets/`。完整流程见[节点资产](node-assets.md)。
+`tools/editions.py` 选择各版源文件、注册入口、API 与 Runtime。打包结果写入 `dist/`，分别命名为 `AnyImage.v<version>.<platform>.zip` 和 `AnyImage_Lite.v<version>.<platform>.zip`。更新依赖后核对 `uv.lock`、`blender_manifest.toml` 及 `test_pack.py`、`test_editions.py` 的测试结果。
 
-`tools/pack.py` 从 `pyproject.toml` 读取直接依赖，通过 `pip download --no-deps` 下载并核对 BlendJob 的通用 wheel。一次构建中，所有目标平台的完整版和 Lite 共用这份 wheel，各自生成对应的 Manifest。
+## 模型与文档
 
-扩展使用 Blender 内置的 NumPy、OpenImageIO 和 mathutils。独立 Server 和开发测试环境各自安装 Pillow 和 SciPy。`tests/tools/test_pack.py` 校验锁文件、Manifest 和归档中的 wheel，`tests/tools/test_editions.py` 验证两个版本的内容、注册与切换。
+| 命令 | 用途 |
+| --- | --- |
+| `uv run --group models model prepare` | 按模型目录下载或导出 ONNX，核对大小和 SHA-256 |
+| `uv run --group models model sync` | 准备并校验模型后，用 rclone 逐文件上传到 R2 |
+| `uv run --group docs docs dev` | 本地热更新预览 |
+| `uv run --group docs docs build` | 在本地 `gh-pages` 构建当前版本系列并更新 `latest` |
+| `uv run --group docs docs deploy` | 构建并推送到 `omoolab` 远端 |
 
-产物分别命名为 `AnyImage.v<version>.<platform>.zip` 和 `AnyImage_Lite.v<version>.<platform>.zip`，写入 `dist/`。本地 BlendJob wheel 内容变化后运行 `uv lock --refresh`，并核对锁文件、Manifest 与打包测试。
+`tools/docs.py` 按 `pyproject.toml` 的主、次版本生成 `x.y.x` 系列标识。站点导航由 `mkdocs.yml` 维护，移动页面时同步修改导航和相对链接。
 
-`tools/models/cli.py` 根据模型目录选择上游 ONNX 或本地导出流程；`tools/models/realesrgan_export.py` 将 Real-ESRGAN general WDN 权重导出为 ONNX，MoGe-3、HAT 与 BiRefNet 使用各自的独立导出脚本。文件校验依据声明大小和 SHA-256，上传使用逐文件复制。`uv run --group models model prepare` 用于本地准备。
+## 持续集成
 
-## CI 与文档导航
-
-```mermaid
-flowchart TD
-    A[main push 或 Pull Request] --> B[test.yml 构建节点资产并运行测试]
-    C[v 前缀 Tag] --> D[release.yml 核对版本、打包并校验 ZIP]
-    D --> E[创建包含三个平台完整版和 Lite 包的草稿 Release]
-```
-
-站点导航由 `mkdocs.yml` 显式维护，页面移动时同步导航和相对链接。节点资产的脚本职责及检查入口见[节点资产](node-assets.md)。
+`test.yml` 在推送到 `main` 或向其提交 Pull Request 时构建节点资产，运行插件、节点和工具测试，跳过 EEVEE 用例。`release.yml` 在推送 `v` 前缀标签时核对项目版本，打包并校验六个 ZIP，创建草稿 Release。

@@ -1,6 +1,8 @@
 # 透视校正
 
-`operators/rectify_tool.py` 定义 `RectifyImagePerspective`，将图片内的四角区域校正为矩形。同一模块负责四角验证、像素校正、预览和宽高比控制。`tools.py` 定义对应的 `RectifyTool`。
+`features/rectify.py` 中的 `RectifyImagePerspective` 将图片内的四角区域校正为矩形。`tools.py` 定义对应的 `RectifyTool`。
+
+`anyimage.rectify(source, points)` 接收图像中的四个角点，省略 `aspect_ratio` 时根据四边形估算宽高比。界面和 API 共用 `_apply_rectify()` 校正当前帧。API 同步返回原 Image Empty。
 
 ```mermaid
 flowchart TD

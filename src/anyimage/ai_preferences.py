@@ -4,7 +4,7 @@ import sys
 import bpy
 
 from .preferences import ADDON_PACKAGE, DEFAULT_ROOT, PreferencesLite, addon_preferences, server_location
-from .operators.ai_setup import DownloadModel, SetupAIServer, draw_ai_setup
+from .features.ai_setup import DownloadModel, SetupAIServer, draw_ai_setup
 from .runtime import ai_status, runtime
 from .server.model_catalog import (
     BACKGROUND_MODELS,

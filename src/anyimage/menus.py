@@ -1,13 +1,13 @@
 import bpy
 from .common.image_target import is_image_object
-from .operators.seamless import (
+from .features.seamless import (
     CreateSeamlessGroup, SetSeamlessGroup, group_crypto, members, seamless_groups, selected_names,
 )
-from .operators.convert_to_plane import ConvertToPlane
-from .operators.extract_frames import ExtractFrames
-from .operators.convert_to_world import ConvertToWorld
-from .operators.color_match import MatchColorReference, SetColorReference
-from .operators.bake_mesh import BakeMesh
+from .features.plane import ConvertToPlane
+from .features.sequences import ExtractFrames
+from .features.world import ConvertToWorld
+from .features.color_match import MatchColorReference, SetColorReference
+from .features.bake_mesh import BakeMesh
 
 
 def draw_image_menu_header(layout, context):

@@ -14,21 +14,21 @@ from tools import pack, validate_extensions
 from tools.editions import AI_PATHS, edition_sources
 
 
-def test_editions_share_every_non_entry_source():
+def test_editions_select_their_entry_point_api_and_runtime():
     full = edition_sources(pack.SOURCE_DIR, "full")
     lite = edition_sources(pack.SOURCE_DIR, "lite")
+    for filename in ("__init__.py", "api.py", "runtime.py"):
+        path = Path(filename)
+        alternate = path.with_suffix(".lite.py")
+        assert full[path] == pack.SOURCE_DIR / path
+        assert lite.pop(path) == pack.SOURCE_DIR / alternate
+        assert alternate not in full and alternate not in lite
     for relative, source in lite.items():
-        if relative == Path("__init__.py"):
-            assert source == pack.SOURCE_DIR / "__init_lite__.py"
-            continue
         assert source == full[relative], relative
-    assert full[Path("__init_lite__.py")] == pack.SOURCE_DIR / "__init_lite__.py"
-    assert list(pack.SOURCE_DIR.rglob("__init_lite__.py")) == [pack.SOURCE_DIR / "__init_lite__.py"]
-    assert not (pack.SOURCE_DIR / "registration.py").exists()
 
 
 def test_lite_contents_and_dependencies(tmp_path):
-    wheel = tmp_path / "blendjob-0.2.2-py3-none-any.whl"
+    wheel = tmp_path / "blendjob-0.3.0-py3-none-any.whl"
     wheel.write_bytes(b"wheel")
     with patch.object(pack, "DIST_DIR", tmp_path):
         full = pack._build_extension("windows-x64", [wheel], "full")
@@ -45,7 +45,10 @@ def test_lite_contents_and_dependencies(tmp_path):
         assert archive.read("assets/O_AnyImage.blend") == other.read("assets/O_AnyImage.blend")
         assert archive.read("licenses/color-palette.txt") == other.read("licenses/color-palette.txt")
         assert not any(name.startswith("server/") for name in archive.namelist())
-        assert "runtime.py" not in archive.namelist()
+        for filename in ("__init__.py", "api.py", "runtime.py"):
+            source = pack.SOURCE_DIR / filename
+            assert archive.read(filename) == source.with_suffix(".lite.py").read_bytes()
+            assert other.read(filename) == source.read_bytes()
         assert "common/image_input.py" not in archive.namelist()
         assert "common/image_input.py" in other.namelist()
         assert not any(
@@ -53,7 +56,6 @@ def test_lite_contents_and_dependencies(tmp_path):
             for name in archive.namelist()
             for excluded in AI_PATHS
         )
-        assert not any("__init_lite__" in name for name in archive.namelist())
     with patch.object(validate_extensions, "subprocess") as validator_process:
         validate_extensions.validate_archives([full, lite])
     assert validator_process.run.call_count == 2
@@ -97,7 +99,7 @@ sys.addaudithook(audit_readonly_package)
 
 class RejectAI(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
-        if fullname.split('.')[0] in {'onnxruntime', 'torch', 'server'} or '.server' in fullname or fullname.endswith('anyimage.runtime'):
+        if fullname.split('.')[0] in {'onnxruntime', 'torch', 'server'} or '.server' in fullname:
             raise AssertionError(f'Lite imported AI code: {fullname}')
 
 blocker = RejectAI()
@@ -110,6 +112,26 @@ assert settings.cutout_edge_length > 0
 assert not hasattr(settings, 'cutout_generate_normal')
 assert not hasattr(lite.PreferencesLite, 'storage_root')
 assert lite.runtime.server is None
+shared_api = (
+    'paste_clipboard_image', 'cutout', 'bake_mesh', 'frame', 'mask', 'rectify',
+    'convert_to_plane', 'convert_to_world', 'extract_frames', 'set_color_reference', 'match_color_reference',
+    'create_seamless_group', 'set_seamless_group', 'unused_sequences', 'clean_unused_sequences',
+)
+ai_api = (
+    'remove_background', 'upscale', 'convert_to_depth_plane', 'convert_to_relief_plane',
+    'convert_to_panorama', 'ai_status', 'setup_ai_server', 'download_model',
+    'download_required_models', 'unload_models',
+)
+
+def verify_api(addon, names):
+    assert sorted(addon.api.__all__) == sorted(names)
+    assert {name for name in vars(addon.api) if not name.startswith('_')} == set(names)
+    for name in names:
+        function = getattr(addon.api, name)
+        assert callable(function) and getattr(addon, name) is function, name
+
+verify_api(lite, shared_api)
+assert not any(hasattr(lite, name) or hasattr(lite.api, name) for name in ai_api)
 assert 'cancel_job' in dir(bpy.ops.anyimage)
 assert 'setup_server' not in dir(bpy.ops.anyimage)
 assert 'start_server' not in dir(bpy.ops.anyimage)
@@ -122,7 +144,10 @@ source.data = image
 bpy.context.collection.objects.link(source)
 bpy.context.view_layer.objects.active = source
 source.select_set(True)
-shape_object = importlib.import_module('second_repo.anyimage.operators.cutout_tool.object')
+job = lite.cutout(source)
+assert job.wait().type == 'MESH' and not lite.runtime.jobs
+assert lite.bake_mesh(job.result) == job.result and not job.result.modifiers
+shape_object = importlib.import_module('second_repo.anyimage.features.cutout.object')
 mesh = SimpleNamespace(vertices=np.array([[-1, 0, -1], [1, 0, -1], [1, 0, 1], [-1, 0, 1]]),
                        faces=[(0, 1, 2, 3)], uv=np.array([[0, 0], [1, 0], [1, 1], [0, 1]]), balloon=np.zeros(4))
 cutout = shape_object.CutoutSource.capture(bpy.context, source, (0, 0, 4, 4), np.ones((4, 4, 4), np.float32))
@@ -170,12 +195,13 @@ assert not lite.runtime.jobs and 'blendjob.server' not in sys.modules
 lite.unregister()
 sys.meta_path.remove(blocker)
 full = importlib.import_module('first_repo.anyimage')
+verify_api(full, shared_api + ai_api)
 # The bpy wheel has no application event loop. Test real RNA registration while
 # replacing the server polling timer, whose lifecycle has separate unit coverage.
 full.runtime._ensure_timer = Mock()
 first, second = (full, lite) if sys.argv[1] == 'full' else (lite, full)
 first.register()
-color = importlib.import_module(first.__name__ + '.common.color_match')
+color = importlib.import_module(first.__name__ + '.features.color_match.matching')
 pixels = np.random.default_rng(1).random((32, 32, 4), dtype=np.float32)
 if first is full:
     from first_repo.anyimage.common.image_input import prepare_ai_input
@@ -183,8 +209,8 @@ if first is full:
     assert np.load(path).shape == (16, 16, 4)
 mapping = color.build_color_mapping(color.prepare_color_reference(pixels), pixels)
 assert np.isfinite(color.build_color_match(mapping, pixels).lightness_delta).all()
-mesh = importlib.import_module(first.__name__ + '.operators.cutout_tool.mesh')
-balloon = importlib.import_module(first.__name__ + '.operators.cutout_tool.balloon')
+mesh = importlib.import_module(first.__name__ + '.features.cutout.mesh')
+balloon = importlib.import_module(first.__name__ + '.features.cutout.balloon')
 points, faces, boundary, _, _ = mesh.build_mesh(np.ones((16, 16), dtype=bool), 4)
 assert balloon.poisson_balloon_profile(points, faces, boundary).max() > 0
 from blendjob.jobs import Job

@@ -10,7 +10,7 @@ Both Any Image and Any Image Lite can extract video frames, combine animated ima
 
 ## Skip the download. Just paste!
 
-Press **Ctrl+Shift+V** in Blender (**Cmd+Shift+V** on macOS) to bring an image from your clipboard straight into the scene. In Sculpt or Texture Paint mode, pasting turns it into a brush texture. In a node editor, it creates an image node for you.
+Press **Ctrl+Shift+V** in Blender (**Cmd+Shift+V** on macOS) to paste a reference image, an image node, or a brush texture. To replace an existing still image, select just its Image Empty or image node before pasting.
 
 ## From reference image to 3D!
 

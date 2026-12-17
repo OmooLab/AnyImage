@@ -3,7 +3,7 @@ import sys
 import bpy
 
 from .common import tool_status
-from .operators.clipboard_image import PasteClipboardImage
+from .features.clipboard import PasteClipboardImage
 from .tools import CutoutTool
 
 

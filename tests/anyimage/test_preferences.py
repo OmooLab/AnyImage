@@ -165,7 +165,7 @@ class PreferencesTest(BlenderTestCase):
                 patch.object(hashlib, "file_digest", side_effect=AssertionError("UI hashed files")),
                 patch.object(properties.runtime, "state", return_value="IDLE"),
             ):
-                record = properties.ai_status()["models"][spec.key]
+                record = self.anyimage.ai_status()["models"][spec.key]
                 self.assertTrue(record["installed"])
                 self.assertEqual(record["validation_error"], "Checksum mismatch")
                 layout = Mock()

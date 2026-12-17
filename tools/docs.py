@@ -20,7 +20,7 @@ def documentation_command(command):
     if command not in ("build", "deploy"):
         raise KeyError(command)
     # mike skips the push on unchanged content without --allow-empty.
-    publish = ("--push", "--allow-empty", "--remote", "github") if command == "deploy" else ()
+    publish = ("--push", "--allow-empty", "--remote", "omoolab") if command == "deploy" else ()
     return ("mike", "deploy", "--update-aliases", *publish, documentation_version(), "latest")
 
 

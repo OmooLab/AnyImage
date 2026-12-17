@@ -1,11 +1,12 @@
-import importlib
 import builtins
+import importlib
+import importlib.util
 import sys
-import unittest
 import tempfile
+import unittest
+from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
-
 
 
 def mock_bpy_imports(fake_bpy):
@@ -128,35 +129,28 @@ class BlenderTestCase(unittest.TestCase):
         cls.addClassCleanup(cls.bpy_import_patch.stop)
         cls.paths_before_import = tuple(sys.path)
         cls.anyimage = importlib.import_module("anyimage")
-        cls.lite_addon = importlib.import_module("anyimage.__init_lite__")
+        lite_entry = Path(cls.anyimage.__file__).with_name("__init__.lite.py")
+        spec = importlib.util.spec_from_file_location("anyimage.lite", lite_entry)
+        cls.lite_addon = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.lite_addon)
         cls.tools = importlib.import_module("anyimage.tools")
         cls.keymaps = importlib.import_module("anyimage.keymaps")
         cls.runtime = importlib.import_module("anyimage.runtime")
-        cls.ai_setup = importlib.import_module("anyimage.operators.ai_setup")
+        cls.ai_setup = importlib.import_module("anyimage.features.ai_setup")
         cls.ai = importlib.import_module("anyimage.common.ai")
-        cls.depth_plane = importlib.import_module("anyimage.operators.depth_plane")
-        cls.cutout_object = importlib.import_module("anyimage.operators.cutout_tool.object")
-        cls.cutout_main = importlib.import_module(
-            "anyimage.operators.cutout_tool.ai_operators"
-        )
-        cls.remove_background = importlib.import_module(
-            "anyimage.operators.remove_background"
-        )
-        cls.upscale = importlib.import_module("anyimage.operators.upscale")
+        cls.depth_plane = importlib.import_module("anyimage.features.depth_plane")
+        cls.cutout_object = importlib.import_module("anyimage.features.cutout.object")
+        cls.cutout_main = importlib.import_module("anyimage.features.cutout.ai_operators")
+        cls.remove_background = importlib.import_module("anyimage.features.remove_background")
+        cls.upscale = importlib.import_module("anyimage.features.upscale")
         cls.image_interaction = importlib.import_module("anyimage.common.viewport")
-        cls.edit_mask = importlib.import_module(
-            "anyimage.operators.mask_tool"
-        )
+        cls.edit_mask = importlib.import_module("anyimage.features.mask")
         cls.image_selection = importlib.import_module("anyimage.common.selection")
-        cls.image_frame = importlib.import_module(
-            "anyimage.operators.frame_tool.operators"
-        )
-        cls.rectify = importlib.import_module("anyimage.operators.rectify_tool")
-        cls.cutout_operators = importlib.import_module("anyimage.operators.cutout_tool.operators")
-        cls.convert_to_plane = importlib.import_module("anyimage.operators.convert_to_plane")
-        cls.cutout_geometry = importlib.import_module(
-            "anyimage.operators.cutout_tool.geometry"
-        )
+        cls.image_frame = importlib.import_module("anyimage.features.frame.operators")
+        cls.rectify = importlib.import_module("anyimage.features.rectify")
+        cls.cutout_operators = importlib.import_module("anyimage.features.cutout.operators")
+        cls.convert_to_plane = importlib.import_module("anyimage.features.plane")
+        cls.cutout_geometry = importlib.import_module("anyimage.features.cutout.geometry")
         cls.paths_after_import = tuple(sys.path)
         cls.fake_bpy = fake_bpy
 

@@ -1,43 +1,37 @@
 """Register and unregister the full edition."""
 
 import bpy
-from .runtime import JobOperator, runtime
 
 from . import keymaps
-from .ai_preferences import Preferences
-from .common.color_reference import register_color_references, unregister_color_references
-
-from .operators.clipboard_image import PasteClipboardImage
-from .operators.bake_mesh import BakeMesh
-from .operators.color_match import MatchColorReference, MatchColorSequence, SetColorReference
-from .operators.convert_to_plane import ConvertToPlane
-from .operators.extract_frames import ExtractFrames
-from .operators.clean_sequences import CleanUnusedSequences
-from .common.animation import start_sequence_session
-from .operators.convert_to_world import ConvertToWorld
-from .operators.cutout_tool import CreateCutoutShape
-from .operators.cutout_tool.ai_operators import CutoutSelectionToShape, SelectCutoutSelection
-from .operators.frame_tool import CompositeFrame, FrameImages
-from .operators.mask_tool import EditImageAlpha
-from .operators.rectify_tool import RectifyImagePerspective
-from .operators.depth_plane import ConvertToDepthPlane, ConvertToReliefPlane
-from .operators.convert_to_panorama import ConvertToPanorama
-from .operators.ai_setup import (
-    SetupAIServer,
-    OpenAIEnvironmentSettings,
-    DownloadModel,
-    DownloadRequiredModels,
-    UnloadModels,
+from .runtime import runtime
+from .common.image import is_image_empty
+from .common.image_target import active_texture_node, is_image_object, object_image_texture
+from .features.bake_mesh import BakeMesh
+from .features.clipboard import PasteClipboardImage
+from .features.color_match import MatchColorReference, MatchColorSequence, SetColorReference
+from .features.color_match.reference import register_color_references, unregister_color_references
+from .features.frame import CompositeFrame, FrameImages
+from .features.mask import EditImageAlpha
+from .features.plane import ConvertToPlane
+from .features.rectify import RectifyImagePerspective
+from .features.seamless import OBJECT_TYPES, CreateSeamlessGroup, SetSeamlessGroup
+from .features.sequences import CleanUnusedSequences, ExtractFrames
+from .features.world import ConvertToWorld
+from .features.ai_setup import (
+    DownloadModel, DownloadRequiredModels, OpenAIEnvironmentSettings, SetupAIServer, UnloadModels,
 )
-from .operators.remove_background import RemoveImageBackground
-from .operators.upscale import UpscaleImage
-
+from .features.cutout import CreateCutoutShape
+from .features.cutout.ai_operators import CutoutSelectionToShape, SelectCutoutSelection
+from .features.depth_plane import ConvertToDepthPlane, ConvertToReliefPlane
+from .features.panorama import ConvertToPanorama
+from .features.remove_background import RemoveImageBackground
+from .features.upscale import UpscaleImage
+from .ai_preferences import Preferences
 from .ai_ui import CutoutTool, DangerZonePanel, ImageMenu, ObjectMenu, ServerPanel, Settings, TextureNodeMenu
 from .menus import SeamlessGroupMenu
-from .operators.seamless import OBJECT_TYPES, CreateSeamlessGroup, SetSeamlessGroup
-from .panels import ColorMatchPanel, JobsPanel, SeamlessGroupsPanel, redraw_seamless_groups, subscribe_seamless_names
-from .common.image import is_image_empty
-from .common.image_target import is_image_object, active_texture_node, object_image_texture
+from .panels import (
+    ColorMatchPanel, JobsPanel, SeamlessGroupsPanel, redraw_seamless_groups, subscribe_seamless_names,
+)
 from .tools import FrameTool, MaskTool, RectifyTool
 from .translations import (
     build_translations,
@@ -60,6 +54,7 @@ from .ai_translations import (
     BACKGROUND_REMOVAL,
     AI_CUTOUT,
 )
+from .api import *
 
 
 TRANSLATIONS = build_translations(
@@ -185,7 +180,6 @@ def register():
     keymaps.register()
     register_color_references()
     subscribe_seamless_names()
-    bpy.app.handlers.load_post.append(start_sequence_session)
     bpy.app.handlers.load_post.append(subscribe_seamless_names)
     bpy.app.handlers.depsgraph_update_post.append(redraw_seamless_groups)
     runtime.register()
@@ -195,7 +189,6 @@ def unregister():
     runtime.unregister()
     bpy.app.handlers.depsgraph_update_post.remove(redraw_seamless_groups)
     bpy.app.handlers.load_post.remove(subscribe_seamless_names)
-    bpy.app.handlers.load_post.remove(start_sequence_session)
     bpy.msgbus.clear_by_owner(redraw_seamless_groups)
     unregister_color_references()
     keymaps.unregister()

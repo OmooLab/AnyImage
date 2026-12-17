@@ -6,8 +6,11 @@ import bpy
 import numpy as np
 import pytest
 
+from anyimage.common.animation import current_frame
+from anyimage.common.image import image_rgba
 from anyimage.common.image_target import ImageEditTarget
-from anyimage.operators.upscale import UpscaleImage, load_upscale_result
+from anyimage.features.upscale import UpscaleImage, load_upscale_result
+from anyimage.runtime import runtime
 
 
 @pytest.fixture
@@ -55,6 +58,13 @@ def texture_context(node, **space_options):
     )
 
 
+def capture_frame(context):
+    """Bind the edit target and read its displayed frame."""
+    target = ImageEditTarget.bind(context)
+    with current_frame(target.owner) as image:
+        return target, image_rgba(image)
+
+
 def write_result(directory, filename="upscale.npy"):
     path = directory / filename
     if filename == "alpha.npy":
@@ -75,7 +85,7 @@ def image_edit_undo(operation, edit_context, directory):
     upscale = operation == UpscaleImage
     path = write_result(directory, "upscale.npy" if upscale else "alpha.npy")
 
-    def predict(operator, name, parameters):
+    def predict(name, parameters):
         yield 0.5, "Processing"
         return SimpleNamespace(file=lambda key: path)
 
@@ -83,7 +93,7 @@ def image_edit_undo(operation, edit_context, directory):
     with (
         patch.object(ImageEditTarget, "bind", return_value=ImageEditTarget.bind(edit_context)),
         patch(f"{operation.__module__}.model_job_parameters", return_value={}),
-        patch.object(operation, "call", predict),
+        patch.object(runtime, "call", predict),
         patch.object(operation, "poll", classmethod(lambda cls, ctx: True)),
     ):
         bpy.utils.register_class(operation)
@@ -98,7 +108,7 @@ def image_edit_undo(operation, edit_context, directory):
 
 def assert_image_actions(menu, context, *, bake=False):
     layout = Mock()
-    with patch("anyimage.operators.ai_setup.ai_status", return_value={"environment_ready": True, "ready": True}):
+    with patch("anyimage.features.ai_setup.ai_status", return_value={"environment_ready": True, "ready": True}):
         menu.draw(SimpleNamespace(layout=layout), context)
     expected = ["anyimage.bake_mesh"] if bake else []
     expected.extend([
@@ -134,10 +144,8 @@ def finish_steps(steps):
 
 def next_call(steps):
     """Advance local work until the operator asks for server processing."""
-    from blendjob.operator import Call
-
     for step in steps:
-        if isinstance(step, Call):
+        if getattr(step, "runtime", None) is runtime:
             return step
     raise AssertionError("Expected a server call")
 

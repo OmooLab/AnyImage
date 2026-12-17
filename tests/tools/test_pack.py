@@ -23,7 +23,7 @@ def test_locked_dependencies_and_manifest():
 
 @pytest.fixture
 def wheel(tmp_path):
-    path = tmp_path / "blendjob-0.2.2-py3-none-any.whl"
+    path = tmp_path / "blendjob-0.3.0-py3-none-any.whl"
     path.write_bytes(b"wheel")
     return path
 
@@ -35,8 +35,9 @@ def source(tmp_path, monkeypatch):
     (root / "assets").mkdir(parents=True)
     (root / "assets/O_AnyImage.blend").write_bytes(b"asset")
     (root / "assets/O_AnyImage.blend1").touch()
-    (root / "__init__.py").touch()
-    (root / "__init_lite__.py").touch()
+    for name in ("__init__", "api", "runtime"):
+        (root / f"{name}.py").touch()
+        (root / f"{name}.lite.py").touch()
     (tmp_path / "LICENSE").touch()
     manifest = "blender_manifest.toml"
     (root / manifest).write_bytes((pack.SOURCE_DIR / manifest).read_bytes())
@@ -96,7 +97,7 @@ def test_downloads_only_universal_extension_dependencies(tmp_path, wheel):
         assert pack.download_wheels(tmp_path) == [wheel]
     run.assert_called_once()
     command = run.call_args.args[0]
-    assert any(value.startswith("blendjob==") for value in command)
+    assert "blendjob==0.3.0" in command
     assert "--no-deps" in command and "--platform=any" in command
     assert not any(value.startswith("numpy") for value in command)
 
@@ -134,7 +135,7 @@ def test_failed_or_incompatible_download_keeps_local_files(source, error):
         target = Path(command[command.index("--dest") + 1])
         if error == "download failed":
             raise RuntimeError(error)
-        (target / "blendjob-0.2.2-cp311-cp311-win_amd64.whl").touch()
+        (target / "blendjob-0.3.0-cp311-cp311-win_amd64.whl").touch()
 
     with patch.object(pack.subprocess, "run", side_effect=fake_run), pytest.raises(RuntimeError, match=error):
         pack.prepare_local_dependencies("windows-x64")

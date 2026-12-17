@@ -1,77 +1,49 @@
 # Blender 公共能力
 
-`src/anyimage/common/` 按业务职责提供公共函数，调用方从对应模块直接导入。
+`src/anyimage/common/` 存放多个功能共用的代码。按职责从对应模块导入。
 
-| 模块 | 职责与主要入口 |
+| 模块 | 职责 |
 | --- | --- |
-| `ai.py` | 模型校验、任务参数，以及 `ImageEditJob` 的输入和环境检查 |
-| `image.py` | `image_rgba()`、Image User 帧设置读取、像素采样与摘要、真实引用检查、结果 Image 和 `replace_image()` |
-| `image_input.py` | 按任务指定路径写入像素快照，准备序列输入 |
-| `animation.py` | 计算素材帧区间、解码视频、读取序列帧、分配输出目录并提交序列 |
-| `color_image.py` | 生成材质和笔刷颜色贴图，计算颜色补偿与高光阈值 |
-| `hdr_image.py` | HDR 分析颜色、EXR 保存和浮点图片创建 |
-| `image_target.py` | Image Empty、带能力标记的 Mesh 与 Shader Image Texture 编辑目标 |
-| `selection.py` | `SelectionPath`、`SelectionMask`、non-zero winding 栅格化与 Alpha 修整 |
-| `viewport.py`、`image_gesture.py` | 原生点选、屏幕投影、`ImageGesture`、**套索** / **画笔** / **折线**与 Overlay |
-| `conversion.py` | 转换源校验、面片创建、坐标变换与源对象替换 |
-| `depth_geometry.py` | 深度与法线贴图加载、相机坐标与显示范围的尺度换算、深度方向拟合与节点坐标转换 |
-| `color_reference.py` | 参考图候选集合、内容摘要、色板和缩略图缓存 |
-| `color_palette.py` | 颜色量化、代表色选择与面积权重 |
-| `color_match.py` | 参考图和目标图采样、色板锚点匹配与亮度曲线 |
-| `color_space.py` | 线性 Rec.709、sRGB 与 OKLab 之间的转换 |
-| `image_preview.py` | GPU 预览纹理、显示编码、布局和 HUD 绘制 |
-| `sampling.py` | 按坐标或规则网格分块执行双线性采样，供图像投影、调色预览、深度与遮罩处理复用 |
-| `projective_image.py` | 透视变换与预乘 Alpha 插值 |
-| `polygon.py` | 屏幕多边形、**画笔**轮廓、扫描线区间和预览网格 |
-| `material.py` | `O Texture to Layer`、Normal、Alpha、**无光照**与全景材质 |
-| `bake.py` | `bake_context()` 创建隔离的 Cycles 烘焙场景并清理临时对象 |
-| `node.py` | `node_asset_path()` 与 `load_node_group()` |
+| `image.py`、`image_target.py` | 图像读写、目标解析、共享引用和 Undo |
+| `animation.py` | 视频解码、帧区间、序列输出与播放设置 |
+| `ai.py`、`image_input.py` | 模型检查、任务参数和推理输入 |
+| `color_image.py`、`color_space.py`、`hdr_image.py` | 材质颜色、亮度阈值、色彩转换与 HDR |
+| `sampling.py`、`projective_image.py` | 分块双线性采样、透视变换与预乘 Alpha 插值 |
+| `selection.py`、`polygon.py` | 选区路径、画笔轮廓、栅格化与预览网格 |
+| `viewport.py`、`image_gesture.py`、`image_preview.py`、`tool_status.py` | 视图投影、手势、GPU 预览与状态栏提示 |
+| `conversion.py`、`panorama.py` | 源对象校验与替换、面片创建、全景裁剪与 World 创建 |
+| `depth_geometry.py` | 加载深度和法线、计算尺度、拟合深度方向 |
+| `material.py`、`node.py`、`bake.py` | 创建图像材质、加载节点组、设置修改器输入与隔离烘焙场景 |
 
 ## 图像生命周期
 
-`image_rgba()` 读取从上到下排列的 RGBA 数组，`create_image_edit_result()` 从数组形状获取尺寸，写入时转换为 Blender 的行序。`image_pixels()` 保留 Blender 原始行序，供内容快照与恢复使用。预乘采样用于投影插值；文件或 Packed 图像的业务读取保留隐藏 RGB。`ImageEditTarget` 确认目标仍绑定原 Image 后，通过 `replace_image()` 提交静态图或序列。未共享的 Image 原地替换内容；其他 Empty、材质或纹理仍引用源图时，为当前目标使用独立 Image，共享材质也按当前对象隔离。失败时回滚源数据。同一静态图目标的排队任务跟随成功提交更新基线，同一 Image 在等待期间的像素编辑允许被结果覆盖。移除背景与高清化在回填时记录 Undo，有未保存像素时先保存其撤销状态。
+`image_rgba()` 读取从上到下排列的 RGBA，`create_image_edit_result()` 写回时转换为 Blender 的行序。`image_pixels()` 保留原始行序，供内容快照和恢复使用。投影插值使用预乘 Alpha，读取打包的字节图像时可从原始数据恢复透明处的 RGB。
 
-动图任务保存工程路径、目标绑定、媒体路径和播放设置。`ExtractFrames` 独立提取视频播放范围并记录 Undo。`edit_inputs()` 管理单次调用的临时输入。Server 按片段推理，提帧、色彩匹配、移除背景和放大共用 `animation.save_frames()` 写出像素、上报进度并提交序列。提交前重新核对工程、绑定与播放设置。
+- 解析目标时，界面调用 `image_edit_owner(context)`，脚本用 `explicit_image_owner(source)` 校验传入的对象或贴图节点。对带材质的对象，`object_image_texture()` 从当前渲染器的材质输出追踪相连的颜色贴图。
+- `ImageEditTarget.bind(context)` 和 `ImageEditTarget.from_source(source)` 分别绑定界面和脚本目标。写回前检查对象、材质、节点和 Image 是否仍匹配。同一静态图目标的排队任务会跟随前一任务成功替换的图像。
+- `replace_image()` 对独占的 Image 原地更新内容。共享图像时为当前目标分配独立 Image。以对象为目标时，`ImageEditTarget.commit()` 还会隔离共享材质。直接编辑节点则影响该节点的所有用户。
+- `prepare_image_undo()` 在覆盖未保存的像素前记录原始状态。需要手动记录撤销的操作在成功后调用 `push_edit_undo()`。
 
-Blender 负责解码视频和读取当前帧像素。`image_size()` 用 OpenImageIO 从序列文件头获取尺寸。材质和序列共用 `save_color_png()` 写出 8 位直通 Alpha 的 PNG，保留全透明像素的 RGB。
+动图用 `current_frame()` 读取当前帧，或通过 `animation_source()` 保存工程路径、媒体路径、帧区间和播放设置。提取帧、移除背景、2倍高清和色彩匹配共用 `save_frames()`，逐帧写出、上报进度，并在提交前复核绑定和播放设置。目录和文件格式见 [Job 产物](outputs.md)。
 
-静态图去背景、2倍高清和 MoGe 共用 `prepare_ai_input()` 准备 RGBA 快照。HDR 识别先按线性亮度压缩高光，再编码为 sRGB。整图与裁剪使用相同的亮度映射。缩放时 OpenImageIO 用 Lanczos3 处理 RGB，Alpha 独立采样，全景使用 BOX，其他输入使用最近邻。
+## 推理输入
 
-静态图的临时输入为 `.npy`。原尺寸的 8 位输入用 `uint8`，缩放后的输入用 `float32`。MoGe 读取归一化浮点值，去背景和高清在模型入口取 8 位 RGB。
+`prepare_ai_input()` 将静态图像或选区写为 RGBA 快照。字节输入通常用 `uint8`，缩放结果用 `float32`。缩放时 RGB 用 Lanczos3，Alpha 独立采样，全景用 Box，其他输入用最近邻。
 
-`color_image.py` 负责静态材质的颜色处理。动态面片逐帧生成线性 EXR 序列。各工具的取图范围见 [Convert To 与 Cutout 的图像流程](operators/index.md)。
+`edit_inputs()` 为**移除背景**和**2倍高清**准备输入。8 位序列直接传入帧路径，静态图和浮点序列使用临时 NPY，在写回完成后释放。HDR 识别按线性亮度压缩高光再编码为 sRGB，HDR 放大则记录原始颜色范围，在放大后还原。
 
-## 颜色参考生命周期
+## 手势与选区
 
-`properties.py` 管理各 Scene 的参考选择、画廊与色板同步，并注册 load、Undo、Redo 回调和 `image_content_handlers` 的编辑通知。公共参考模块准备签名、色板与缩略图，使用像素摘要检查内容身份。长期缓存保留紧凑派生数据，完整像素只在准备及匹配交互期间使用。
+`ImageGesture` 记录屏幕路径，提交时投影到图片空间。脚本直接提供图片像素坐标。两条路径共用 `SelectionPath` 和局部栅格化，生成带范围与覆盖值的 `SelectionMask`，用于局部显隐或立体裁切。
 
-Scene 清空或替换参考时，按其他 Scene 与活动交互的引用释放资源。匹配确认、取消和失败会结束交互引用；扩展注销清理自身 handler 与预览资源。
+简单多边形预览由 `mathutils.geometry.tessellate_polygon()` 三角化，自交轮廓按非零环绕规则填充。画笔预览与提交共用 `brush_footprint_polygons()` 生成的圆形印记和连接条。
 
-## 手势与 Selection
+## 颜色、材质与节点
 
-```mermaid
-flowchart TD
-    A[原生对象点选] --> B[ImageGesture 冻结源图与交互状态]
-    B --> C[屏幕路径与 Overlay]
-    C --> D[提交时投影到图片空间]
-    D --> E[SelectionPath]
-    E --> F[局部 non-zero winding 栅格化]
-    F --> G[SelectionMask values 与 bounds]
-    G --> H[局部显隐 Alpha 运算或立体裁切内容轮廓]
-```
+8 位图像按场景 View Transform 选择 OCIO 逆变换，在场景线性空间与 sRGB 解码结果混合。**Color Compensation** 默认 0.3。补偿结果写为 16 位浮点 EXR。关闭补偿或缺少逆变换时，普通贴图可保存为 sRGB PNG，要求线性输出的面片仍写 EXR。
 
-简单多边形预览由 Blender 的 `mathutils.geometry.tessellate_polygon()` 三角化；自交轮廓使用 non-zero winding 扫描线填充。
+`material_highlight_threshold()` 用完整源图的亮度分布和空间对比估计高光阈值。普通图比较四角和中心，全景比较下方和上方区域。统计保留透明区域的 RGB，无有效像素、数据非有限或亮度一致时返回 1。
 
-**画笔**的圆形印记和连接条由 `brush_footprint_polygons()` 生成，供预览与提交共用。拖动时维护屏幕路径与局部 Overlay，提交时生成覆盖值。**局部显隐**、**透视校正**与**立体裁切**的空命中保留 active Image Empty；点中另一对象时完成原生选择。
+`create_image_material()` 连接颜色、Alpha 和法线。`load_node_group()` 从 `src/anyimage/assets/O_AnyImage.blend` 按名称加载资产，`set_modifier_input()` 写入修改器参数。构建与验证见[节点资产](node-assets.md)。
 
-## 材质、节点与对象
-
-`create_image_material()` 按**无光照**、法线空间和全景用途组合节点、连接颜色与 Alpha。材质与笔刷共用颜色补偿。对于 8 位图像，按场景 View Transform 选择逆变换，在场景线性空间将 sRGB 解码值与逆变换结果混合。偏好设置中的 **Color Compensation** 默认值为 0.3，值为 1 时完全采用逆变换结果。补偿结果保存为 16 位浮点 EXR，使用 Linear Rec.709 和 Straight Alpha。强度为 0 或缺少对应逆变换时使用 sRGB PNG。浮点源图沿用 HDR 处理流程。
-
-`set_modifier_input()` 按 Blender 版本的实际输入 API 设置值，`finalize_object_result()` 完成结果对象激活和源对象处理。Image 替换路径保留 Empty 的矩阵、显示尺寸、偏移和 Image User 帧设置。
-
-`linear_color_rgba()` 统一读取直通 Alpha 的线性 RGB，供高光阈值统计使用。`Highlight Threshold` 根据完整原图的亮度直方图和空间对比估计：普通物体比较四角与中心，全景比较下方与上方区域。统计包含透明区域保留的 RGB；Alpha 用于确认是否存在 `alpha > 0.1` 的有效区域。没有有效区域、数据非有限或亮度完全一致时返回 1。裁切材质沿用完整原图在相同颜色解释下算出的阈值。
-
-`O Texture to Layer` 在阈值 `t` 到 `4t` 之间平滑增加发光。颜色凹凸由 `Bump Scale` 独立控制，默认 0，创建全景材质时设为 1。取值范围为 -10 到 10，乘以 0.01 作为凹凸距离，正负控制方向。Roughness 使用独立的亮度映射。
-
-Geometry Nodes 从 `src/anyimage/assets/O_AnyImage.blend` 按公开名称加载。构建与布局职责见[节点资产](node-assets.md)，深度字段见[Job 产物](outputs.md)。
+[色彩匹配](operators/color-match.md)的参考缓存、色板和匹配算法分别位于 `features/color_match/` 下的 `reference.py`、`palette.py` 和 `matching.py`。场景切换参考时释放无引用的缓存，重新加载工程、撤销或重做时清空缓存。

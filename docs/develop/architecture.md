@@ -1,46 +1,30 @@
 # 程序架构
 
+## 从入口到功能
+
+源码位于 `src/anyimage/`。界面通过 Operator 读取交互上下文，脚本通过 [Python API](api.md) 传入目标。两者在 `features/` 复用图像处理、几何创建和结果写回逻辑。
+
 | 模块 | 职责 |
 | --- | --- |
-| `__init_lite__.py`、`__init__.py` | Lite 版与完整版的类型、工具、菜单、快捷键注册，以及各自的 Runtime 生命周期 |
-| `menus.py`、`panels.py` | Lite 菜单、无缝组菜单与公共面板 |
-| `preferences.py`、`ai_preferences.py` | 公共工具设置、AI 设置、设备与模型枚举及读取入口 |
-| `properties.py` | 基础 Scene 属性、手势与参考状态、参考生命周期和 Operator 属性构造 |
-| `tools.py` | 3D View WorkspaceTool 声明 |
-| `ai_ui.py` | 完整版菜单、服务器面板、场景设置与立体裁切工具 |
-| `keymaps.py` | 扩展快捷键的注册与清理 |
-| `common/` | Blender 侧公共能力 |
-| `operators/` | 交互、任务参数、结果导入和 Undo |
-| `server/` | 独立环境内的媒体处理、推理和产物写出 |
+| `__init__.py`、`__init__.lite.py` | 注册和注销各版插件，导出公开函数 |
+| `api.py`、`api.lite.py` | 汇总各版本的公开函数，用 `__all__` 指定导出名称 |
+| `features/` | 按功能组织 Operator 和执行代码，复杂功能包以 `operators.py` 为入口 |
+| `common/` | [多个功能共用的 Blender 侧代码](common.md) |
+| `runtime.py`、`runtime.lite.py` | 配置本版的 BlendJob Runtime，提供 `JobOperator` |
+| `server/` | 在独立进程内管理模型、推理和写出[任务产物](outputs.md) |
 
-## 注册与配置
+普通编辑直接执行并返回结果。逐帧处理或 Server 推理使用生成器。Operator 在 `run(context)` 中执行生成器，API 通过 `runtime.submit(steps)` 提交生成器并返回 Job。生成器在 Blender 主线程运行，使用 `yield from runtime.call(...)` 把可序列化的参数交给 Server。收到结果后，主线程检查目标，再写回 Blender 数据。详见 [BlendJob 与 Server](runtime.md)。
 
-`__init_lite__.py` 与 `__init__.py` 分别直接导入本版的类型，在各自的 `CLASSES` 中按设置、Operator、Menu、Panel 逐项列出，并各自直接遍历静态清单注册，注销时反序遍历同一清单。`CompositeFrame` 在调用它的 `FrameImages` 之前注册。完整版从公共与 AI 翻译目录组合译文。
+## 注册与版本
 
-顶层入口注册类型后，通过 `tools.py` 组织 WorkspaceTool，通过 `keymaps.py` 注册快捷键。注销时关闭 Runtime、清理参考资源、快捷键、菜单、Scene 属性和工具，最后按 `CLASSES` 逆序注销类型。公共设置与 AI 设置分别在 `preferences.py`、`ai_preferences.py` 定义，均通过 `addon_preferences()` 读取。基础文件只依赖基础能力，AI 文件在其上扩展。
+完整版与 Lite 各自维护 `CLASSES`、`TOOLS` 和 `MENUS`。类型按设置、Operator、Menu、Panel 的顺序注册，注销时反序遍历。两个入口分别组合翻译分组，挂接快捷键、参考图缓存和融合组更新回调。Runtime 最后注册，最先注销。
 
-**处理分辨率上限** 限制模型分析输入和**2倍高清**可提交源图的长边。**画框分辨率上限** 限制**重设画框**输出长边。**最小相对边长** 与 **边界扩展** 控制**立体裁切**的网格密度和轮廓边界采样。
+`tools/editions.py` 将 Lite 的 `__init__.lite.py`、`api.lite.py`、`runtime.lite.py` 分别打包为 `__init__.py`、`api.py`、`runtime.py`。
 
-## 执行边界
+## 设置与界面
 
-```mermaid
-flowchart TD
-    A[主线程进入 JobOperator.run] --> B[读取目标和输入]
-    B --> C{需要 Server？}
-    C -->|是| D[通过 self.call 提交参数]
-    D --> E[Server 处理媒体并写入任务目录]
-    E --> F[主线程读取结果]
-    C -->|否| G[本地逐帧处理并上报进度]
-    F --> H[提交 Blender 数据与 Undo]
-    G --> H
-```
+- `preferences.py` 定义公共偏好，`ai_preferences.py` 增加模型、设备和推理设置。通过 `addon_preferences()` 读取。
+- `properties.py` 定义基础场景设置 `SettingsLite` 和工具属性，`ai_ui.py` 定义完整版 `Settings`。两版均使用 `Scene.anyimage_settings`。
+- `menus.py`、`panels.py` 和 `tools.py` 提供公共及 Lite 界面，`ai_ui.py` 提供完整版菜单、面板和立体裁切工具。`keymaps.py` 管理快捷键。
 
-**提取帧**、**面片**、**重设画框**、**局部显隐**、**透视校正**、**色彩匹配**、**烘焙网格**和无需推理的**立体裁切**在 Blender 内执行。Server 的 `jobs.py` 处理去背景和放大，`models/` 负责模型适配，`geometry/` 处理深度、法线和全景任务。Server 模块通过内部相对导入共享能力，Blender 侧通过 `common/` 复用。
-
-MoGe-2 与 MoGe-3 共用几何后处理，返回包含深度、三维坐标、法线、遮罩和相机内参的预测字典。深度平面和全景分别从预测结果中读取所需数据。参见 [Runtime](runtime.md) 与 [产物协议](outputs.md)。
-
-## 对象与模型状态
-
-Any Image 创建的图片 Mesh 通过 `o_image_object` 提供对象图片操作。Bake 成功后固化网格并移除该标记，结果成为普通 Mesh。Undo 恢复原节点栈和能力。Shader Editor 的贴图节点继续按活动编辑树解析目标。
-
-`runtime.py` 的 `ai_status()` 汇总模型安装状态和 Runtime 快照，同一次 UI 绘制复用一份状态。模型枚举与档位来自静态目录。服务端在创建 Session 前校验文件内容，并以模型 key 发布状态。流程见 [Runtime](runtime.md)。
+Any Image 创建的图片网格带有 `o_image_object` 标记。烘焙完成后移除标记，保留普通网格和材质。Undo 可恢复原修改器和标记。

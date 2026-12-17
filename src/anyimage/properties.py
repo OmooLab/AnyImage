@@ -1,5 +1,5 @@
 import bpy
-from .common.color_reference import get_color_reference, release_unused_references
+from .features.color_match.reference import get_color_reference, release_unused_references
 
 
 def color_reference_swatch(index):
@@ -120,6 +120,9 @@ def _set_cutout_edge_length(owner, value):
     owner["cutout_edge_length_meters"] = value * _cutout_length_scale(owner)
 
 
+MIN_CUTOUT_EDGE_LENGTH = 1e-6
+
+
 def cutout_edge_length_property(*, store_meters=False, **options):
     if store_meters:
         options.update(get=_get_cutout_edge_length, set=_set_cutout_edge_length)
@@ -127,7 +130,7 @@ def cutout_edge_length_property(*, store_meters=False, **options):
         name="Edge Length",
         description="Target mesh edge length in world space",
         default=0.1,
-        min=1e-6,
+        min=MIN_CUTOUT_EDGE_LENGTH,
         soft_min=0.01,
         soft_max=1.0,
         unit="LENGTH",

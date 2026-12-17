@@ -1,10 +1,10 @@
 import bpy
 
-from . import runtime
-from .common.color_reference import get_color_reference
+from .runtime import runtime
+from .features.color_match.reference import get_color_reference
 from .common.image import is_static_image
-from .operators.clean_sequences import CleanUnusedSequences
-from .operators.seamless import seamless_groups
+from .features.sequences import CleanUnusedSequences
+from .features.seamless import seamless_groups
 
 
 class JobsPanel(bpy.types.Panel):

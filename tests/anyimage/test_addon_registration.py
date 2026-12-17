@@ -70,7 +70,7 @@ class AddonRegistrationTest(BlenderTestCase):
     def test_running_jobs_pass_escape_to_the_active_tool(self):
         event = SimpleNamespace(type="ESC", value="PRESS")
         for operator_type in self.anyimage.CLASSES:
-            if issubclass(operator_type, self.anyimage.JobOperator):
+            if issubclass(operator_type, self.anyimage.runtime.JobOperator):
                 with self.subTest(operator=operator_type.bl_idname):
                     operator = operator_type()
                     operator._job = SimpleNamespace(done=False)
@@ -141,7 +141,7 @@ class AddonRegistrationTest(BlenderTestCase):
             self.assertIn(cls, self.registered)
             self.assertIn(cls, self.lite_addon.CLASSES)
         self.assertIn(self.anyimage.redraw_seamless_groups, self.fake_bpy.app.handlers.depsgraph_update_post)
-        cache = self.anyimage.common.color_reference
+        cache = self.anyimage.features.color_match.reference
         self.assertIn(cache.clear_color_references, self.fake_bpy.app.handlers.load_post)
         registered_ids = {getattr(cls, "bl_idname", None) for cls in self.registered}
         self.assertTrue({"anyimage.cancel_job", "anyimage.setup_server", "anyimage.start_server"} <= registered_ids)

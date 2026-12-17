@@ -2,6 +2,7 @@ from pathlib import Path
 
 import bpy
 from blendjob import JobRuntime
+
 from .preferences import server_location
 from .server import model_catalog
 
@@ -20,8 +21,13 @@ ENVIRONMENT = {
 }
 
 
+def request_required_models(runtime):
+    result = yield from runtime.call("download_required_models", {"online": bpy.app.online_access})
+    return result.value["downloaded"]
+
+
 def prepare_models(runtime):
-    runtime.submit("download_required_models", {"online": bpy.app.online_access})
+    runtime.submit(request_required_models(runtime))
 
 
 runtime = JobRuntime(
@@ -49,7 +55,7 @@ def model_files_installed(root, model):
 
 
 def ai_status():
-    """Read installation and validation state once per UI draw."""
+    """Return environment readiness, installed models and validation errors."""
     environment_ready = runtime.is_ready()
     errors = runtime.resource("model_manager").get("validation_errors", {})
     root = runtime.root()

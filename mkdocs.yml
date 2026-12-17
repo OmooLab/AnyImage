@@ -21,6 +21,7 @@ nav:
       - AI 小工具: ai-image-tools.md
   - 开发文档:
       - 总览: develop/index.md
+      - Python API: develop/api.md
       - 程序架构: develop/architecture.md
       - 公共函数: develop/common.md
       - 基础设施:
@@ -30,15 +31,15 @@ nav:
           - 总览: develop/operators/index.md
           - AI 环境管理: develop/operators/ai-setup.md
           - 粘贴剪贴板图像: develop/operators/clipboard-image.md
-          - 转为面片: develop/operators/convert-to-plane.md
-          - 转为立体全景: develop/operators/convert-to-panorama.md
+          - 面片、凹凸面与浮雕: develop/operators/convert-to-plane.md
+          - 世界环境与立体全景: develop/operators/convert-to-panorama.md
           - 立体裁切: develop/operators/cutout-tool.md
           - 重设画框: develop/operators/frame.md
           - 局部显隐: develop/operators/mask.md
           - 透视校正: develop/operators/rectify.md
           - 色彩匹配: develop/operators/color-match.md
           - 烘焙网格: develop/operators/bake-mesh.md
-          - Job 文件清理: develop/operators/job-files.md
+          - 序列与 Job 文件清理: develop/operators/job-files.md
           - 移除背景: develop/operators/remove-background.md
           - 2倍高清: develop/operators/upscale.md
       - 开发维护:

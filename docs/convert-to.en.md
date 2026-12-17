@@ -4,7 +4,7 @@ Turn an entire reference image into a textured mesh. Choose a plane, depth plane
 
 Select a reference image (Image Empty), right-click to open **Any Image**, and choose one of the conversions below. After conversion, you can keep adjusting the shape in its modifiers.
 
-For video or image sequences, save the project before using **Convert to Plane**. It writes the playback range as a linear EXR sequence. The other conversions use the current frame.
+For animation, save the project first. For a video, [extract frames](image-tools.md) before converting it. **Convert to Plane** writes the playback range of an image sequence as linear EXR frames. The other conversions use the current frame.
 
 ## Convert to Plane
 
@@ -28,11 +28,13 @@ Turn the image's shapes into raised details on a flat base, suitable for reliefs
 
 ## Convert to Panorama
 
-Start with a **2:1 equirectangular panorama** and turn it into a surrounding scene with depth. Move the viewpoint inside the result to look around.
+Start with a **2:1 equirectangular panorama**. The conversion creates a panorama mesh with depth and a matching World. Rotating the mesh rotates the environment with it.
+
+For background and lighting alone, choose **Convert to World**. It replaces the reference image with the scene's World and is also available in Lite. Both conversions crop the image to a centered 2:1 region.
 
 <!-- TODO: Landscape demo showing a panorama converted into a scene with depth. -->
 
-**Depth Scale** adjusts the depth variation. At **0**, the result is a spherical panorama whose size is controlled by **Dome Radius**. Images with other aspect ratios are center-cropped to 2:1 first.
+In the panorama mesh modifier, **Depth Scale** adjusts the depth variation. At **0**, the result is a spherical panorama whose size is controlled by **Dome Radius**.
 
 **Maximum AI Input Size** in Preferences caps the width of the depth and normal textures. The default is **2048**. The material has separate **Normal Scale** and **Bump Scale** controls.
 

@@ -18,7 +18,13 @@ Save the project and select the video, the image mesh that uses it, or its textu
 
 While jobs are queued or running, open **Any Image > Jobs** in the 3D View sidebar. Click **×** to cancel a specific job. **Esc** cancels only the running job shown in the status bar. If several jobs are running, the one submitted first appears there.
 
-Each output gets its own folder under `AnyImage/` next to the project. Copy these folders when moving your project. After reopening the project, go to **Any Image > Danger Zone > Clean Unused Sequences** in the 3D View sidebar to review the count and size of unused sequences. Deletion is permanent. Check whether other projects or backups still need the files first.
+## Clean unused sequences
+
+Each output gets its own folder under `AnyImage/` next to the project. Copy the sequences you use when moving the project.
+
+Open **Any Image > Danger Zone > Clean Unused Sequences** in the 3D View sidebar to review the count and size of sequences the current project no longer references. This can include a sequence you just replaced.
+
+**Deletion is permanent.** Check whether undo history, other projects in the same folder, or backups still need these files.
 
 ## 🖌️ Image Visibility
 

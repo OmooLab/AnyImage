@@ -1,49 +1,63 @@
 # BlendJob 与 Server
 
-## 任务入口
+一次 Job 覆盖从读取输入到写回 Blender 的全部工作。本地任务可以逐帧报告进度，推理任务还可以在中途等待 Server。两者都用 Python 生成器保留执行位置。
 
-`runtime.lite.py` 创建 `JobRuntime("anyimage")`，负责本地任务。完整版的 `runtime.py` 还配置了存储目录、独立的 Python 3.12 环境和安装回调。
+## 一张静图的移除背景任务
 
-| 调用方式 | 入口和返回值 |
+界面从 `RemoveBg.run()` 进入，脚本从 `remove_bg()` 进入。两者执行 `features/remove_bg.py` 中的同一个生成器 `_remove_bg()`。
+
+```mermaid
+sequenceDiagram
+    participant B as Blender 主线程
+    participant R as BlendJob Runtime
+    participant S as AI Server
+    B->>R: 提交生成器
+    R->>B: 立即执行到第一次暂停
+    B->>B: 绑定目标，保存原图像素，写入识别图
+    B->>R: yield from runtime.call
+    R->>S: remove_bg，输入路径和模型参数
+    S-->>R: 推理进度
+    S-->>R: 完成，返回 alpha.npy 的相对路径
+    R->>B: 将 JobResult 送回生成器
+    B->>B: 复核绑定，合成 Alpha，写回并记录撤销
+    B-->>R: 生成器结束
+```
+
+这里的 Runtime 在 Blender 进程中运行。等待推理时，主线程可以继续处理鼠标、重绘和其他任务。`JobResult` 代表**一次 Server 调用**的产物，`job.result` 则是**整个生成器**的返回值。上例中前者提供遮罩文件，后者是脚本传入的物体或节点。
+
+## 生成器的三个出口
+
+| 生成器中的语句 | Runtime 的处理 |
 | --- | --- |
-| 界面任务 | Operator 继承 `JobOperator, bpy.types.Operator`，在 `run(self, context)` 中执行生成器，返回完成提示或 `None` |
-| 脚本任务 | `runtime.submit(steps, on_done=...)` 接收尚未启动的生成器，返回 Job。生成器的返回值写入 `job.result` |
-| Server 调用 | 在生成器内用 `result = yield from runtime.call(name, parameters)`，恢复执行时得到 `JobResult` |
+| `yield (progress, message)` | 更新进度，把控制权交回 Blender，下一次调度时继续 |
+| `yield from runtime.call(name, parameters)` | 提交可序列化的参数，等 Server 成功返回后从原处继续 |
+| `return value` | 结束任务。API 把值交给调用者，`JobOperator.run()` 返回提示文字或 `None` |
 
-以移除背景为例，界面的 `RemoveImageBackground.run()` 与脚本的 `anyimage.remove_background(target)` 都使用 `features/remove_background.py` 中的 `_remove_background()`。前者从编辑器上下文选取目标，后者使用传入的对象或节点。同步操作直接调用功能函数，详见 [Python API](api.md)。
+`runtime.submit()` 接收尚未开始执行的生成器。提交时立即执行第一段代码，目标和输入可以在下一个 Blender 事件到来前确定。Lite 的本地立体裁切就在这一步完成。
 
-## 执行与取消
+## 结果顺序和取消
 
-1. Runtime 立即推进生成器，主线程在首次暂停前绑定目标、读取设置并准备输入。能一次完成的任务会立即返回已完成的 Job。
-2. 本地逐帧处理用 `yield (progress, message)` 报告进度并交还控制权。`progress` 取 0 到 1。
-3. 调用 Server 时传入可序列化的普通字典。推理完成后，用 `result.file(key)` 获取文件路径，或用 `result.value` 读取元数据。
-4. 主线程复核目标并提交结果。用 `with` 或 `try/finally` 管理临时文件，任务取消或失败时一并释放。
+两次移除背景任务 A、B 按顺序提交。若 A 已拿到推理结果，还在逐帧保存序列，即使 B 已经推理完，Runtime 也会暂存 B 的成功结果。等 A 结束后，B 才恢复执行。纯本地任务可以在此期间继续推进。
 
-界面通过 `poll()` 限定可用目标，按需在 `invoke()` 检查输入和环境。BlendJob 管理 `execute()`、`modal()` 与 `cancel()`。`JobsPanel` 调用 `runtime.draw_jobs(layout)`，每行的 **×** 取消对应任务。状态栏优先显示最早提交且正在运行的任务，**Esc** 可取消该任务。
+`JobsPanel` 通过 `runtime.draw_jobs()` 列出未完成的任务。每行的取消按钮作用于该任务，Esc 作用于最早提交且正在运行的任务。
+
+| 结束状态 | 发生的事 |
+| --- | --- |
+| `succeeded` | 生成器正常返回，结果保存在 `job.result` |
+| `failed` | 记录 `job.error`，清空结果 |
+| `cancelled` | 取消请求生效，关闭生成器，释放临时输入 |
+
+需要跨越 `yield` 保留的临时文件放在 `with` 或 `try/finally` 中。生成器因失败或取消而关闭时，这些清理代码仍会运行。`on_done` 在任务结束后收到 Job，回调自身的异常由 BlendJob 记入日志，已完成的任务保持原状态。
 
 ## Server 函数
 
-`server/__init__.py` 用 `@server.function` 注册函数。Server 通过 `context.progress()` 报告进度，在阶段边界和分块推理循环中调用 `context.check_cancelled()`。文件格式见 [Job 产物](outputs.md)。
+`server/__init__.py` 通过 `@server.function` 注册可调用的函数。Server 用 `context.progress()` 报告进度，在阶段切换和推理分块之间调用 `context.check_cancelled()`。
 
-| 函数 | 实现与用途 |
+| 请求 | Server 内的实现 |
 | --- | --- |
-| `download_model`、`download_required_models` | `model_manager.py` 下载单个模型或补齐默认模型 |
-| `remove_background`、`upscale_image` | `jobs.py` 逐帧移除背景或放大到两倍尺寸 |
-| `generate_depth_plane_geometry`、`generate_cutout_artifacts` | `geometry/prediction_artifacts.py` 按请求生成深度、内参和法线 |
-| `generate_panorama_geometry` | `geometry/panorama.py` 融合多视角预测，生成径向深度、法线和烘焙权重 |
+| `remove_bg`、`upscale_image` | `functions.py` 逐帧处理图像 |
+| `generate_depth_plane_geometry`、`generate_cutout_artifacts` | `geometry/prediction_artifacts.py` 生成透视深度和法线 |
+| `generate_panorama_geometry` | `geometry/panorama.py` 融合多个视角 |
+| `download_model`、`download_required_models` | `model_manager.py` 校验和下载模型 |
 
-## 环境与模型
-
-完整版默认将环境、模型、Job 产物和日志保存在 `~/.anyimage`。安装完成后，`post_setup` 回调 `prepare_models(runtime)` 调用 `runtime.submit(request_required_models(runtime))`。这个生成器调用 Server 的 `download_required_models`，按 `DEFAULT_MODEL_KEYS` 补齐默认模型。
-
-| 用途 | 默认模型 | 可选模型 |
-| --- | --- | --- |
-| 深度与法线 | MoGe-2 ViT-S Normal | MoGe-2 ViT-B Normal、MoGe-3 ViT-L |
-| 移除背景 | BiRefNet Lite | BEN2 Base、BiRefNet HR-matting (CPU) |
-| 2倍高清 | Real-ESRGAN General WDN x4v3 | Real-ESRGAN x4plus、HAT Sharper |
-
-`server/model_catalog.py` 声明模型档位、文件大小与 SHA-256。`ai_status()` 结合环境状态、本地文件大小和 Server 校验错误判断默认模型是否就绪。`ModelManager` 在加载时校验文件并缓存校验结果，每类模型保留一个 Session，切换模型或设备时释放该类旧 Session。
-
-`runtime.resource("model_manager")` 提供已加载模型和校验错误的快照。校验失败时可在偏好设置中重新下载。**Unload Models** 释放 Session 并保留校验结果，关闭 Server 则清空缓存。
-
-`runtime.state()` 提供服务器状态，`runtime.can_submit()` 判断能否排队。停止、重启或迁移 Server 时，BlendJob 取消依赖 Server 的任务，纯本地任务继续运行。安装和控制入口见 [AI 环境管理](operators/ai-setup.md)。
+文件格式、通道含义和清理范围见 [Job 产物](outputs.md)。环境安装和模型卸载走独立的 Operation，详见 [AI 环境管理](features/ai-setup.md)。

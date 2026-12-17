@@ -27,21 +27,29 @@ nav:
       - 基础设施:
           - Job Runtime 与 Server: develop/runtime.md
           - Job 产物: develop/outputs.md
-      - Operators:
-          - 总览: develop/operators/index.md
-          - AI 环境管理: develop/operators/ai-setup.md
-          - 粘贴剪贴板图像: develop/operators/clipboard-image.md
-          - 面片、凹凸面与浮雕: develop/operators/convert-to-plane.md
-          - 世界环境与立体全景: develop/operators/convert-to-panorama.md
-          - 立体裁切: develop/operators/cutout-tool.md
-          - 重设画框: develop/operators/frame.md
-          - 局部显隐: develop/operators/mask.md
-          - 透视校正: develop/operators/rectify.md
-          - 色彩匹配: develop/operators/color-match.md
-          - 烘焙网格: develop/operators/bake-mesh.md
-          - 序列与 Job 文件清理: develop/operators/job-files.md
-          - 移除背景: develop/operators/remove-background.md
-          - 2倍高清: develop/operators/upscale.md
+      - Features:
+          - 功能索引: develop/features/index.md
+          - 图片编辑:
+              - 粘贴剪贴板图像: develop/features/paste-clipboard-image.md
+              - 重设画框: develop/features/frame.md
+              - 局部显隐: develop/features/mask.md
+              - 透视校正: develop/features/rectify.md
+              - 色彩匹配: develop/features/color-match.md
+              - 移除背景: develop/features/remove-bg.md
+              - 2倍高清: develop/features/upscale.md
+          - 建模、环境与合成:
+              - 立体裁切: develop/features/cutout.md
+              - 转为面片: develop/features/to-plane.md
+              - 转为凹凸面: develop/features/to-depth-plane.md
+              - 转为浮雕: develop/features/to-relief-plane.md
+              - 转为世界环境: develop/features/to-world.md
+              - 转为立体全景: develop/features/to-panorama.md
+              - 烘焙网格: develop/features/bake-mesh.md
+              - 融合组: develop/features/seamless.md
+          - 序列与维护:
+              - 提取帧: develop/features/extract-frames.md
+              - 清理未使用的序列: develop/features/clean-unused-sequences.md
+              - AI 环境管理: develop/features/ai-setup.md
       - 开发维护:
           - 开发与发布: develop/development.md
           - 节点资产: develop/node-assets.md

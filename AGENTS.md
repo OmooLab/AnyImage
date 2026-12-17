@@ -5,6 +5,7 @@
 **不管是代码还是文档，遵循 KISS 原则，以好理解为首要要求**
 
 - 说明性内容以中文为主，专有名词和约定俗成的表达可使用英文
+- 禁止使用间隔号 `·` 作为分隔符。
 - 修改代码、依赖或执行方式后，
   - 不保留旧路径、转发函数、兼容层或胶水代码
   - 仅更新并运行相关测试，但不主动同步说明文档、构建文档或打包扩展
@@ -61,7 +62,7 @@ tools/                       构建、打包、文档与模型管理工具
 - [总览](docs/develop/index.md)：内部实现的总览
 - [程序架构](docs/develop/architecture.md)：进程边界、职责与调用主链
 - [Python API](docs/develop/api.md)：公开函数、返回值与调用方式
-- [Operator 索引](docs/develop/operators/index.md)：Operator 实现功能和对应源码
+- [功能索引](docs/develop/features/index.md)：各功能的实现和对应源码
 - [节点资产](docs/develop/node-assets.md)：节点组的构建与验证（节点组不在运行时新建）
 
 ## 常见命令

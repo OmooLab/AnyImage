@@ -1,74 +1,57 @@
 # Python API
 
-在 Blender 主线程中调用 `anyimage.函数名(...)`。`src/anyimage/api.py` 列出完整版的 25 个公开接口，`api.lite.py` 列出 Lite 的 15 个。
+Python API 让脚本直接指定要处理的物体、节点或选区。界面从鼠标、编辑器和当前选择里取得这些信息。两者在功能模块里共用计算和写回逻辑。
 
-## 从参考图做出网格
+## 公开函数的来源
 
-先启用插件，选中一个 Image Empty。在 Blender 文本编辑器中运行下面的脚本。示例使用扩展仓库模块名 `user_default`，其他仓库请换成实际模块名。直接从项目 `src/` 加载插件时用 `import anyimage`。
-
-```python
-import bpy
-from bl_ext.user_default import anyimage
-
-def on_cutout(job):
-    if job.state == "succeeded":
-        print("Created", job.result.name)
-    else:
-        print(job.state, job.error)
-
-source = bpy.context.active_object
-job = anyimage.cutout(source, shape="SOLID", on_done=on_cutout)
-```
-
-`cutout` 保留原图，默认按整张图的透明度生成 `FLAT`。指定 `points` 时传至少三个像素坐标，原点在左上角。`mode` 可选 `BALLOON` 或 `SHELL`。
-
-可用 `edge_length`、`alpha_threshold` 和 `fine_outline` 单独设置边长、透明度阈值和精细轮廓。省略时沿用场景工具设置。Lite 支持 `FLAT` 和 `SOLID`。完整版还可以用 `generate_normal` 控制这两种形状的 AI 法线，深度形状始终请求法线。
-
-**交互模式**下，Blender 主线程通过定时器推进任务。需要完成通知时传 `on_done`，也可以保留 Job，稍后检查 `job.done`。本地任务可能在函数返回前完成，回调里直接读取传入的 `job`。取消任务用 `job.cancel()`。
-
-**后台脚本**可用 `job.wait()` 取得结果，失败或取消时抛出 `RuntimeError`。下面的例子使用已配置 AI 的完整版，`source` 为图像空物体。
+以[局部显隐](features/mask.md)为例。`features/mask.py` 同时定义了 Blender 的 Operator 类 `Mask` 和脚本函数 `mask`。两者各有一个公开入口。
 
 ```python
-anyimage.remove_background(source).wait()
-mesh = anyimage.cutout(source, shape="DEPTH_SOLID").wait()
-anyimage.bake_mesh(mesh)
+# api.py
+from .features.mask import mask
+
+# __init__.py
+from .api import *
 ```
 
-## 两个版本共用
+`api.py` 的 `__all__` 决定哪些函数出现在插件顶层。`anyimage.mask` 就是功能模块里的原函数，签名和文档字符串也来自同一处。`bpy.ops.anyimage.mask` 则由 Blender 注册 `Mask` 类时生成。
 
-同步函数直接返回结果，失败时抛出异常。下表中标为 Job 的函数均支持 `on_done=`，结果列表示任务成功后的 `job.result`。
+## 界面和脚本共用选区处理
 
-| 函数 | 返回方式 | 结果 |
+```mermaid
+flowchart TD
+    ui["Mask 工具"] --> gesture["屏幕笔迹投影到图片"]
+    api["anyimage.mask"] --> polygon["原图像素坐标组成多边形"]
+    gesture --> selection["SelectionMask 保存范围和覆盖率"]
+    polygon --> selection
+    selection --> apply["apply_mask 修改 Alpha 并提交图像"]
+```
+
+画笔半径以屏幕像素为单位，只在生成笔迹轮廓时使用。脚本直接提供图片上的轮廓。省略 `mode` 时，函数读取当前场景的工具设置。
+
+编辑目标也有类似的区别。传给 `remove_bg` 的目标可以是物体，也可以是纹理节点。传物体时，写回逻辑会隔离共享材质。传节点时，所有使用该节点的物体都能看到更新。具体引用关系见 [Blender 公共能力](common.md)。
+
+## 两个版本的接口
+
+打包时，`tools/editions.py` 选择当前版本的入口文件。以[立体裁切](features/cutout.md)为例，两个版本都公开 `anyimage.cutout`，各自的函数签名直接表达本版能力。
+
+| 立体裁切 | 完整版 | Lite |
 | --- | --- | --- |
-| `paste_clipboard_image(target=None, *, location=None)` | 同步 | 新建或替换的目标。省略目标时新建 Image Empty |
-| `mask(source, points, *, mode=None)` | 同步 | 编辑透明度后的原物体 |
-| `rectify(source, points, *, aspect_ratio=None)` | 同步 | 透视校正后的原物体 |
-| `frame(source, bounds=None, *, layers=())` | Job | 裁切或合成后的原物体，成功后移除附加图层 |
-| `set_color_reference(target)` | 同步 | 原目标，参考图取当前帧 |
-| `match_color_reference(target, *, color=0.5, lightness=0.0)` | Job | 匹配颜色后的原目标 |
-| `cutout(source, points=None, *, shape="FLAT", mode="BALLOON")` | Job | 新建的网格物体，其他可选参数见上文 |
-| `bake_mesh(obj)` | 同步 | 原地烘焙后的物体 |
-| `convert_to_plane(source)` | Job | 替换参考图的面片 |
-| `convert_to_world(source)` | 同步 | 替换参考图并赋给场景的 World |
-| `create_seamless_group(objects, *, name=None)` | 同步 | 新建的合成器节点 |
-| `set_seamless_group(objects, group)` | 同步 | 传入物体的元组，`group=None` 表示退出所有融合组 |
-| `extract_frames(target)` | Job | 换成 PNG 序列的原目标 |
-| `unused_sequences()` | 同步 | 未使用的序列目录和文件大小快照 |
-| `clean_unused_sequences(preview)` | 同步 | 复核快照后永久删除的目录数 |
+| 导出清单 | `api.py` | `api.lite.py` |
+| 函数定义 | `features/cutout/ai_operators.py` | `features/cutout/operators.py` |
+| 形状 | 面片、体块、凹凸体块、对称凹凸 | 面片、体块 |
+| 法线贴图 | 面片和体块可选，深度形状自动生成 | 采用网格法线 |
 
-`source` 使用 Image Empty。`frame` 的 `bounds` 为 `(left, top, right, bottom)`。调色、提帧、去背景和放大可用 Image Empty、带贴图的物体或着色器纹理节点作为 `target`。传物体按需隔离共享材质，传节点会影响该节点的所有使用者。
+两版都用 `prepare_cutout()` 解析选区和工具参数。本地形状交给 `create_local_cutout()`，需要推理时由完整版调用 `create_ai_cutout()`。最终都用 `create_cutout_shape()` 建立物体。
 
-整段处理视频前先保存工程并提取帧。删除前请核对[序列清理范围](operators/job-files.md)，撤销历史、其他工程和备份可能仍依赖这些文件。
+## 返回值与完成时机
 
-## 完整版独有
-
-| 函数 | 返回方式 | 结果 |
+| 返回值 | 确定完成的时机 | 典型接口 |
 | --- | --- | --- |
-| `remove_background(target)`、`upscale(target)` | Job | 编辑后的原目标 |
-| `convert_to_depth_plane(source)`、`convert_to_relief_plane(source)` | Job | 替换参考图的凹凸面或浮雕 |
-| `convert_to_panorama(source)` | Job | 立体全景物体，同时设置场景 World |
-| `ai_status()` | 同步 | 环境、模型及就绪状态字典 |
-| `download_model(model)`、`download_required_models()` | Job | 单个模型键或本次下载的模型键列表 |
-| `setup_ai_server(location=None, *, use_mirror=False)`、`unload_models()` | Operation | 在 `on_done(operation)` 中检查 `state` 和 `error` |
+| Blender 数据或普通 Python 值 | 函数返回时已完成 | `mask`、`bake_mesh`、`unused_sequences` |
+| Job | 生成器结束，返回值写入 `job.result` | `frame`、`cutout`、`remove_bg` |
+| Operation | Server 管理操作结束，状态记录在 `state` 和 `error` | `setup_ai_server`、`unload_models` |
 
-完整版的 `cutout` 还支持 `DEPTH_SOLID`、`DEPTH_SYMMETRY` 和 AI 法线。安装环境后，默认模型会单独下载。可用 `anyimage.ai_status()["ready"]` 检查默认模型是否就绪。详见 [BlendJob 与 Server](runtime.md)。
+`cutout` 在 Lite 中可以一次执行完，返回的仍是已完成的 Job。**回调可能先于函数返回。** `on_done` 应直接读取传入的任务对象，此时调用方用于接收返回值的变量可能还没赋值。
+
+所有涉及 Blender 数据的调用都在主线程执行。交互界面由定时器推进 Job，后台脚本可用 `job.wait()` 等待结果。任务失败、取消和回调处理见 [BlendJob 与 Server](runtime.md)。

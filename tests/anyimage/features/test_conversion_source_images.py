@@ -40,7 +40,7 @@ def share_image(source, sharing):
 
 def run_conversion(source, entry, monkeypatch):
     if entry == "PLANE":
-        assert not list(image_job_state(operators.ConvertToPlane).run(bpy.context))
+        assert not list(image_job_state(operators.ToPlane).run(bpy.context))
     else:
         def load_depth(*_, **kwargs):
             image = bpy.data.images.new("Depth", width=2, height=1, float_buffer=True)
@@ -49,7 +49,7 @@ def run_conversion(source, entry, monkeypatch):
             return image
         monkeypatch.setattr(conversion, "load_geometry_image", load_depth)
         monkeypatch.setattr(conversion, "push_edit_undo", lambda label: None)
-        operator = image_job_state(conversion.ConvertToDepthPlane if entry == "DEPTH" else conversion.ConvertToReliefPlane)
+        operator = image_job_state(conversion.ToDepthPlane if entry == "DEPTH" else conversion.ToReliefPlane)
         monkeypatch.setattr(conversion, "geometry_job_parameters", lambda _: {})
         steps = operator.run(bpy.context)
         assert next(steps).name == "generate_depth_plane_geometry"
@@ -177,7 +177,7 @@ def test_depth_result_rejects_replaced_source_image(source, entry, monkeypatch):
 @pytest.mark.parametrize("switch_scene", [False, True])
 def test_depth_result_rechecks_scene_ownership_before_replacement(source, monkeypatch, switch_scene):
     monkeypatch.setattr(conversion, "geometry_job_parameters", lambda _: {})
-    steps = image_job_state(conversion.ConvertToDepthPlane).run(bpy.context)
+    steps = image_job_state(conversion.ToDepthPlane).run(bpy.context)
     assert next(steps).name == "generate_depth_plane_geometry"
     scene = bpy.data.scenes.new("Other scene")
     scene.collection.objects.link(source)
@@ -196,10 +196,10 @@ def test_plane_undo_redo_restores_image_configuration(source, monkeypatch, share
     original_name = source.data.name
     expected = images.image_pixels(source.data)
     bpy.context.preferences.edit.use_global_undo = True
-    bpy.utils.register_class(operators.ConvertToPlane)
+    bpy.utils.register_class(operators.ToPlane)
     try:
         bpy.ops.ed.undo_push(message="Before Plane")
-        assert bpy.ops.anyimage.convert_to_plane("EXEC_DEFAULT", True) == {"FINISHED"}
+        assert bpy.ops.anyimage.to_plane("EXEC_DEFAULT", True) == {"FINISHED"}
         color_name = "Source_color.exr"
         assert bpy.data.images[color_name].alpha_mode == "STRAIGHT"
         assert bpy.data.images[color_name].colorspace_settings.name == "Linear Rec.709"
@@ -212,7 +212,7 @@ def test_plane_undo_redo_restores_image_configuration(source, monkeypatch, share
         assert bpy.data.images[color_name].alpha_mode == "STRAIGHT"
         assert bpy.data.images[color_name].colorspace_settings.name == "Linear Rec.709"
     finally:
-        bpy.utils.unregister_class(operators.ConvertToPlane)
+        bpy.utils.unregister_class(operators.ToPlane)
 
 
 def test_conversion_source_survives_object_and_image_renaming(source):

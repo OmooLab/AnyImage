@@ -178,7 +178,7 @@ def test_object_commit_isolates_shared_data(sharing):
         assert other.data == source
 
 
-@pytest.mark.parametrize("operation", [upscale.UpscaleImage, remove_bg.RemoveImageBackground])
+@pytest.mark.parametrize("operation", [upscale.Upscale, remove_bg.RemoveBg])
 def test_object_action_undo_redo_restores_shared_material(tmp_path, operation):
     material, source = _material()
     first = _image_object(material, "First")
@@ -222,5 +222,5 @@ def test_object_menu_and_operator_polls_use_marked_object():
         "configured_max_ai_input_size",
         return_value=2048,
     ):
-        assert remove_bg.RemoveImageBackground.poll(context)
-        assert upscale.UpscaleImage.poll(context)
+        assert remove_bg.RemoveBg.poll(context)
+        assert upscale.Upscale.poll(context)

@@ -11,14 +11,14 @@ from ..common.panorama import create_panorama_world, panorama_crop_bounds, repor
 from ..common.viewport import apply_material_preview
 
 
-def convert_to_world(source):
+def to_world(source):
     """Replace an Image Empty with the scene World from its centered 2:1 crop and return the World."""
-    world = _convert_to_world(bpy.context, source)
-    push_edit_undo(ConvertToWorld.bl_label)
+    world = _to_world(bpy.context, source)
+    push_edit_undo(ToWorld.bl_label)
     return world
 
 
-def _convert_to_world(context, source, operator=None):
+def _to_world(context, source, operator=None):
     validate_conversion(context, source)
     with current_frame(source) as image:
         bounds = panorama_crop_bounds(*image.size)
@@ -38,8 +38,8 @@ def _convert_to_world(context, source, operator=None):
     return world
 
 
-class ConvertToWorld(bpy.types.Operator):
-    bl_idname = "anyimage.convert_to_world"
+class ToWorld(bpy.types.Operator):
+    bl_idname = "anyimage.to_world"
     bl_label = "Convert to World"
     bl_description = "Use the Image Empty as the scene environment"
     bl_options = {"REGISTER", "UNDO"}
@@ -54,7 +54,7 @@ class ConvertToWorld(bpy.types.Operator):
 
     def execute(self, context):
         try:
-            _convert_to_world(context, context.object, self)
+            _to_world(context, context.object, self)
         except ValueError as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}

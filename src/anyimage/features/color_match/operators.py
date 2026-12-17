@@ -154,8 +154,8 @@ def set_color_ref(target):
     return target
 
 
-class SetColorReference(bpy.types.Operator):
-    bl_idname = "anyimage.set_color_reference"
+class SetColorRef(bpy.types.Operator):
+    bl_idname = "anyimage.set_color_ref"
     bl_label = "Set Color Reference"
 
     @classmethod
@@ -207,12 +207,12 @@ def _match_color_ref_job(target, color, lightness):
         yield from _match_sequence(binding, source, mapping, color, lightness)
     else:
         _match_still(binding, linear, mapping, color, lightness, prepare_undo=True)
-    push_edit_undo(MatchColorReference.bl_label)
+    push_edit_undo(MatchColorRef.bl_label)
     return target
 
 
-class MatchColorReference(bpy.types.Operator):
-    bl_idname = "anyimage.match_color_reference"
+class MatchColorRef(bpy.types.Operator):
+    bl_idname = "anyimage.match_color_ref"
     bl_label = "Match Color Reference"
     bl_description = "Match this image to the current color reference"
     bl_options = {"UNDO"}

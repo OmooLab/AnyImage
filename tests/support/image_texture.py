@@ -9,7 +9,7 @@ import pytest
 from anyimage.common.animation import current_frame
 from anyimage.common.image import image_rgba
 from anyimage.common.image_target import ImageEditTarget
-from anyimage.features.upscale import UpscaleImage, load_upscale_result
+from anyimage.features.upscale import Upscale, load_upscale_result
 from anyimage.runtime import runtime
 
 
@@ -82,7 +82,7 @@ def commit_upscale(target, directory):
 @contextmanager
 def image_edit_undo(operation, edit_context, directory):
     """Run the operator inside Blender's undo stack with a local AI result."""
-    upscale = operation == UpscaleImage
+    upscale = operation == Upscale
     path = write_result(directory, "upscale.npy" if upscale else "alpha.npy")
 
     def predict(name, parameters):
@@ -112,15 +112,15 @@ def assert_image_actions(menu, context, *, bake=False):
         menu.draw(SimpleNamespace(layout=layout), context)
     expected = ["anyimage.bake_mesh"] if bake else []
     expected.extend([
-        "anyimage.remove_image_background",
-        "anyimage.upscale_image",
-        "anyimage.set_color_reference",
-        "anyimage.match_color_reference",
+        "anyimage.remove_bg",
+        "anyimage.upscale",
+        "anyimage.set_color_ref",
+        "anyimage.match_color_ref",
         "anyimage.open_ai_environment_settings",
     ])
     calls = layout.operator.call_args_list
     assert [call.args[0] for call in calls] == expected
-    assert calls[expected.index("anyimage.upscale_image")].kwargs["text"] == "Upscale (8 × 6)"
+    assert calls[expected.index("anyimage.upscale")].kwargs["text"] == "Upscale (8 × 6)"
     return layout
 
 

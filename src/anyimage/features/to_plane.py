@@ -26,18 +26,18 @@ def convert_plane(context, owner, image, size, timing=None):
         raise
 
 
-def convert_to_plane(source, *, on_done=None):
+def to_plane(source, *, on_done=None):
     """Return a Job replacing an Image Empty with a plane, preserving sequence playback."""
-    return runtime.submit(_convert_to_plane_job(source), on_done=on_done)
+    return runtime.submit(_to_plane_job(source), on_done=on_done)
 
 
-def _convert_to_plane_job(source):
-    obj = yield from _convert_to_plane(bpy.context, source)
-    push_edit_undo(ConvertToPlane.bl_label)
+def _to_plane_job(source):
+    obj = yield from _to_plane(bpy.context, source)
+    push_edit_undo(ToPlane.bl_label)
     return obj
 
 
-def _convert_to_plane(context, owner):
+def _to_plane(context, owner):
     validate_conversion(context, owner)
     original = owner.data
     if not is_animated_image(original):
@@ -61,8 +61,8 @@ def _convert_to_plane(context, owner):
     return obj
 
 
-class ConvertToPlane(JobOperator, bpy.types.Operator):
-    bl_idname = "anyimage.convert_to_plane"
+class ToPlane(JobOperator, bpy.types.Operator):
+    bl_idname = "anyimage.to_plane"
     bl_label = "Convert to Plane"
     bl_description = "Convert the complete Image Empty into a rectangular plane"
     bl_options = {"REGISTER", "UNDO"}
@@ -78,4 +78,4 @@ class ConvertToPlane(JobOperator, bpy.types.Operator):
         return self.execute(context)
 
     def run(self, context):
-        yield from _convert_to_plane(context, context.object)
+        yield from _to_plane(context, context.object)

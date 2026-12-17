@@ -1,3 +1,3 @@
-from .operators import MatchColorReference, MatchColorSequence, SetColorReference
+from .operators import MatchColorRef, MatchColorSequence, SetColorRef
 
-__all__ = ("MatchColorReference", "MatchColorSequence", "SetColorReference")
+__all__ = ("MatchColorRef", "MatchColorSequence", "SetColorRef")

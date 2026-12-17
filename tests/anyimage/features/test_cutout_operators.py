@@ -28,7 +28,7 @@ class CutoutOperatorsTest(BlenderTestCase):
             for gesture in ("LASSO", "POLYLINE"):
                 with self.subTest(gesture=gesture):
                     context.scene.anyimage_settings.cutout_gesture = gesture
-                    operator = self.cutout_operators.SelectCutoutSelection()
+                    operator = self.cutout_operators.CutoutGesture()
                     operator.report = Mock()
                     event.value = "PRESS" if gesture == "LASSO" else "CLICK_DRAG"
                     self.assertEqual(operator.invoke(context, event), {"PASS_THROUGH"})
@@ -76,7 +76,7 @@ class CutoutOperatorsTest(BlenderTestCase):
                 patch.object(self.cutout_object, "create_shape_object",
                              side_effect=lambda *args, **kw: self.assertEqual(shading.type, "MATERIAL")) as create,
             ):
-                self.assertEqual(module.CreateCutoutShape.execute(operator, context), {"FINISHED"})
+                self.assertEqual(module.Cutout.execute(operator, context), {"FINISHED"})
             self.assertFalse(shading.use_scene_world)
             self.assertEqual(create.call_args.args, (context, source, shape, mesh))
             self.assertEqual(create.call_args.kwargs["color_image"], color)
@@ -99,7 +99,7 @@ class CutoutOperatorsTest(BlenderTestCase):
             np.full((2, 6), 0.75, dtype=np.float32),
             (1, 1, 7, 3),
         )
-        operator = self.cutout_main.CutoutSelectionToShape()
+        operator = self.cutout_main.CutoutAI()
         operator.alpha_threshold = 0.25
         operator.fine_outline = False
         operator.source_object_name = "Source"
@@ -152,8 +152,8 @@ class CutoutOperatorsTest(BlenderTestCase):
         rgba = np.ones((8, 8, 4), dtype=np.float32)
         rgba[1:7, 1:7, 3] = 0
         for operator_type, shape in (
-            (self.cutout_operators.CreateCutoutShape, "FLAT"),
-            (self.cutout_main.CutoutSelectionToShape, "DEPTH_SOLID"),
+            (self.cutout_operators.Cutout, "FLAT"),
+            (self.cutout_main.CutoutAI, "DEPTH_SOLID"),
         ):
             with self.subTest(shape=shape):
                 operator = operator_type()
@@ -178,7 +178,7 @@ class CutoutOperatorsTest(BlenderTestCase):
 
 
     def test_cutout_request_only_adds_depth_for_depth_shapes(self):
-        operator = self.cutout_main.CutoutSelectionToShape()
+        operator = self.cutout_main.CutoutAI()
         operator.gesture = "LASSO"
         operator.edge_length = 0.1
         operator.alpha_threshold = 0.25
@@ -259,7 +259,7 @@ class CutoutOperatorsTest(BlenderTestCase):
         content_values = np.ones((3, 4), dtype=np.float32)
         content_values[:, 0] = 0.0
         bounds = (10, 20, 14, 23)
-        operator = self.cutout_main.CutoutSelectionToShape()
+        operator = self.cutout_main.CutoutAI()
         operator.alpha_threshold = 0.25
         operator.fine_outline = False
         operator.source_object_name = "Source"

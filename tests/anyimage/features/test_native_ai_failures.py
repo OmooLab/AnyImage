@@ -25,9 +25,9 @@ def test_native_server_controls_are_disabled_during_migration():
 
 
 @pytest.mark.parametrize("module,operator,plane_type", [
-    (conversion, conversion.ConvertToDepthPlane, "DEPTH"),
-    (conversion, conversion.ConvertToReliefPlane, "RELIEF"),
-    (to_panorama, to_panorama.ConvertToPanorama, None),
+    (conversion, conversion.ToDepthPlane, "DEPTH"),
+    (conversion, conversion.ToReliefPlane, "RELIEF"),
+    (to_panorama, to_panorama.ToPanorama, None),
 ])
 def test_geometry_job_caps_hdr_before_submission_and_cleans_failed_input(module, operator, plane_type, monkeypatch, capfd):
     from anyimage.common import ai

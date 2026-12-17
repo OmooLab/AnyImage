@@ -1,10 +1,9 @@
 import bpy
 
-from .features.cutout import SelectCutoutSelection
-from .features.frame import FrameImages
-from .features.frame.operators import FRAME_TOOL_ID
-from .features.mask import EditImageAlpha, MASK_TOOL_ID
-from .features.rectify import RECTIFY_TOOL_ID, RectifyImagePerspective
+from .features.cutout import Cutout, CutoutGesture
+from .features.frame import Frame, FrameGesture
+from .features.mask import Mask
+from .features.rectify import Rectify
 
 
 def image_edit_keymap(operator_id, *events):
@@ -20,7 +19,7 @@ def image_edit_keymap(operator_id, *events):
 class FrameTool(bpy.types.WorkSpaceTool):
     bl_space_type = "VIEW_3D"
     bl_context_mode = "OBJECT"
-    bl_idname = FRAME_TOOL_ID
+    bl_idname = Frame.bl_idname
     # Blender uses its Operator translation context for tool labels. The
     # zero-width suffix gives our short labels their own translation keys.
     bl_label = "Frame\u200b"
@@ -28,20 +27,20 @@ class FrameTool(bpy.types.WorkSpaceTool):
         "Draw a rectangle to combine selected images into one image from the current view."
     )
     bl_icon = "ops.sculpt.border_mask"
-    bl_operator = FrameImages.bl_idname
-    bl_keymap = image_edit_keymap(FrameImages.bl_idname, "CLICK_DRAG")
+    bl_operator = FrameGesture.bl_idname
+    bl_keymap = image_edit_keymap(FrameGesture.bl_idname, "CLICK_DRAG")
 
 
 class MaskTool(bpy.types.WorkSpaceTool):
     bl_space_type = "VIEW_3D"
     bl_context_mode = "OBJECT"
-    bl_idname = MASK_TOOL_ID
+    bl_idname = Mask.bl_idname
     bl_label = "Mask\u200b"
     bl_description = "Hide or reveal image areas with a lasso, brush, or polyline."
     bl_icon = "ops.sculpt.lasso_mask"
-    bl_operator = EditImageAlpha.bl_idname
+    bl_operator = Mask.bl_idname
     bl_cursor = "PAINT_CROSS"
-    bl_keymap = image_edit_keymap(EditImageAlpha.bl_idname, "PRESS", "CLICK_DRAG")
+    bl_keymap = image_edit_keymap(Mask.bl_idname, "PRESS", "CLICK_DRAG")
 
     def draw_settings(context, layout, _tool):
         settings = context.scene.anyimage_settings
@@ -54,25 +53,25 @@ class MaskTool(bpy.types.WorkSpaceTool):
 class RectifyTool(bpy.types.WorkSpaceTool):
     bl_space_type = "VIEW_3D"
     bl_context_mode = "OBJECT"
-    bl_idname = RECTIFY_TOOL_ID
+    bl_idname = Rectify.bl_idname
     bl_label = "Rectify"
     bl_description = (
         "Select four corners of an image area to correct its perspective into a rectangle."
     )
     bl_icon = "ops.sculpt.line_project"
-    bl_operator = RectifyImagePerspective.bl_idname
-    bl_keymap = image_edit_keymap(RectifyImagePerspective.bl_idname, "PRESS")
+    bl_operator = Rectify.bl_idname
+    bl_keymap = image_edit_keymap(Rectify.bl_idname, "PRESS")
 
 
 class CutoutTool(bpy.types.WorkSpaceTool):
     bl_space_type = "VIEW_3D"
     bl_context_mode = "OBJECT"
-    bl_idname = SelectCutoutSelection.active_tool_id
+    bl_idname = Cutout.bl_idname
     bl_label = "Cutout"
     bl_description = "Select an Image Empty area with a lasso or polyline and choose a mesh shape"
     bl_icon = "ops.mesh.primitive_sphere_add_gizmo"
-    bl_operator = SelectCutoutSelection.bl_idname
-    bl_keymap = image_edit_keymap(SelectCutoutSelection.bl_idname, "PRESS", "CLICK_DRAG")
+    bl_operator = CutoutGesture.bl_idname
+    bl_keymap = image_edit_keymap(CutoutGesture.bl_idname, "PRESS", "CLICK_DRAG")
 
     def draw_settings(context, layout, _tool):
         settings = context.scene.anyimage_settings

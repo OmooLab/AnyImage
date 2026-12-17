@@ -30,10 +30,10 @@ def source():
 
 
 @pytest.mark.parametrize("convert,group", [
-    (anyimage.convert_to_plane, "O Plane"),
-    (anyimage.convert_to_depth_plane, "O Depth Plane"),
-    (anyimage.convert_to_relief_plane, "O Depth Relief"),
-    (anyimage.convert_to_panorama, "O Depth Panorama"),
+    (anyimage.to_plane, "O Plane"),
+    (anyimage.to_depth_plane, "O Depth Plane"),
+    (anyimage.to_relief_plane, "O Depth Relief"),
+    (anyimage.to_panorama, "O Depth Panorama"),
 ])
 def test_conversion_returns_result_without_changing_other_selection(source, tmp_path, monkeypatch, convert, group):
     def predict(name, parameters):
@@ -75,10 +75,10 @@ def test_conversion_returns_result_without_changing_other_selection(source, tmp_
         assert environment.image in [n.image for n in result.active_material.node_tree.nodes if n.type == "TEX_IMAGE"]
 
 
-def test_convert_to_world_returns_world_without_changing_other_selection(source):
+def test_to_world_returns_world_without_changing_other_selection(source):
     other = bpy.context.object
     image, name = source.data, source.name
-    world = anyimage.convert_to_world(source)
+    world = anyimage.to_world(source)
     assert world == bpy.context.scene.world and name not in bpy.data.objects
     assert bpy.context.object == other and other.select_get() and other.data == image
 
@@ -87,9 +87,9 @@ def test_conversion_rejects_source_shared_between_scenes(source):
     other = bpy.data.scenes.new("Other")
     other.collection.objects.link(source)
     with pytest.raises(ValueError, match="Make a copy"):
-        anyimage.convert_to_world(source)
-    for convert in (anyimage.convert_to_plane, anyimage.convert_to_depth_plane,
-                    anyimage.convert_to_relief_plane, anyimage.convert_to_panorama):
+        anyimage.to_world(source)
+    for convert in (anyimage.to_plane, anyimage.to_depth_plane,
+                    anyimage.to_relief_plane, anyimage.to_panorama):
         with pytest.raises(RuntimeError, match="Make a copy"):
             convert(source).wait()
     assert set(source.users_scene) == {bpy.context.scene, other}
@@ -101,9 +101,9 @@ def test_invalid_conversion_never_uses_active_image(source):
     bpy.context.collection.objects.unlink(source)
     for target in (None, active.data, source):
         with pytest.raises(ValueError, match="Image Empty"):
-            anyimage.convert_to_world(target)
-        for convert in (anyimage.convert_to_plane, anyimage.convert_to_depth_plane,
-                        anyimage.convert_to_relief_plane, anyimage.convert_to_panorama):
+            anyimage.to_world(target)
+        for convert in (anyimage.to_plane, anyimage.to_depth_plane,
+                        anyimage.to_relief_plane, anyimage.to_panorama):
             job = convert(target)
             assert job.state == "failed" and "Image Empty" in job.error
     assert bpy.context.object == active and active.type == "EMPTY" and not bpy.context.scene.world
@@ -111,9 +111,9 @@ def test_invalid_conversion_never_uses_active_image(source):
 
 def test_plane_job_uses_pending_source_transform(source):
     other = bpy.context.object
-    anyimage.convert_to_plane(source).wait()
+    anyimage.to_plane(source).wait()
     other.location = (4, 5, 6)
-    plane = anyimage.convert_to_plane(other).wait()
+    plane = anyimage.to_plane(other).wait()
     assert tuple(plane.location) == (4, 5, 6)
 
 
@@ -124,12 +124,12 @@ def test_plane_keeps_excluded_collection_without_selecting_result(source):
     bpy.context.collection.objects.unlink(source)
     bpy.context.view_layer.layer_collection.children[collection.name].exclude = True
     bpy.context.view_layer.objects.active = None
-    plane = anyimage.convert_to_plane(source).wait()
+    plane = anyimage.to_plane(source).wait()
     assert plane.users_collection == (collection,)
     assert bpy.context.object is None
 
 
-@pytest.mark.parametrize("convert", [lambda obj: anyimage.convert_to_plane(obj).wait(), anyimage.convert_to_world])
+@pytest.mark.parametrize("convert", [lambda obj: anyimage.to_plane(obj).wait(), anyimage.to_world])
 def test_undo_conversion_restores_unsaved_image(source, convert):
     bpy.context.object.data = source.data.copy()
     name = source.name

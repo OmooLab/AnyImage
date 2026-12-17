@@ -42,7 +42,7 @@ def test_rectify_preview_keeps_its_source_and_rejects_external_changes(change):
         image.alpha_mode = "CHANNEL_PACKED"
     current = source.data
     before = image_rgba(current)
-    result = operators.RectifyImagePerspective.execute(operator, SimpleNamespace())
+    result = operators.Rectify.execute(operator, SimpleNamespace())
     if change == "rename":
         assert result == {"FINISHED"}
         assert operator.source_object_name == "Renamed during preview"
@@ -78,11 +78,11 @@ def test_rectify_preview_and_confirm_use_the_same_linear_image(monkeypatch, floa
     quad = ((0, 0), (4, 0), (4, 4), (0, 4))
     image_quad = np.asarray(quad) + (.5, 0)
     class PreviewOperator(SimpleNamespace):
-        _modal_points = operators.RectifyImagePerspective._modal_points
-        _modal_aspect = operators.RectifyImagePerspective._modal_aspect
-        _update_aspect = operators.RectifyImagePerspective._update_aspect
-        _begin_aspect_preview = operators.RectifyImagePerspective._begin_aspect_preview
-        execute = operators.RectifyImagePerspective.execute
+        _modal_points = operators.Rectify._modal_points
+        _modal_aspect = operators.Rectify._modal_aspect
+        _update_aspect = operators.Rectify._update_aspect
+        _begin_aspect_preview = operators.Rectify._begin_aspect_preview
+        execute = operators.Rectify.execute
 
     operator = PreviewOperator(
         _source_object=source, _source_image=image, _source_signature=image_content_signature(image),
@@ -96,22 +96,22 @@ def test_rectify_preview_and_confirm_use_the_same_linear_image(monkeypatch, floa
     monkeypatch.setattr(operators, "drawing_in_region", lambda *_: True)
     monkeypatch.setattr(operators, "screen_path_to_image_pixels", lambda *_: image_quad)
     monkeypatch.setattr(operators, "create_preview_texture", lambda pixels: pixels)
-    assert operators.RectifyImagePerspective.modal(operator, context, event) == {"RUNNING_MODAL"}
+    assert operators.Rectify.modal(operator, context, event) == {"RUNNING_MODAL"}
     if thin_line:
         assert operator._preview_texture[..., 3].max() == 0
     else:
         np.testing.assert_allclose(operator._preview_texture[256, 0, :3], dark + (1 - dark) / 256, atol=1e-6)
     event.type, event.mouse_x, event.ctrl = "MOUSEMOVE", operator._aspect_anchor_x + 160, False
-    assert operators.RectifyImagePerspective.modal(operator, context, event) == {"RUNNING_MODAL"}
+    assert operators.Rectify.modal(operator, context, event) == {"RUNNING_MODAL"}
     assert 1.5 < operator.aspect_ratio < 1.7
     event.type, event.ctrl = "LEFT_CTRL", True
-    assert operators.RectifyImagePerspective.modal(operator, context, event) == {"RUNNING_MODAL"}
+    assert operators.Rectify.modal(operator, context, event) == {"RUNNING_MODAL"}
     assert operator.aspect_ratio == pytest.approx(16 / 9)
     event.value, event.mouse_x, event.ctrl = "RELEASE", operator._aspect_anchor_x, False
-    assert operators.RectifyImagePerspective.modal(operator, context, event) == {"RUNNING_MODAL"}
+    assert operators.Rectify.modal(operator, context, event) == {"RUNNING_MODAL"}
     assert operator.aspect_ratio == pytest.approx(1)
     event.type, event.value = "LEFTMOUSE", "PRESS"
-    assert operators.RectifyImagePerspective.modal(operator, context, event) == {"FINISHED"}
+    assert operators.Rectify.modal(operator, context, event) == {"FINISHED"}
     if thin_line:
         assert tuple(source.data.size) == (4, 1)
     average = (1 + dark) * .5
@@ -122,7 +122,7 @@ def test_rectify_preview_and_confirm_use_the_same_linear_image(monkeypatch, floa
 
 class RectifyToolTest(BlenderTestCase):
     def test_concave_screen_selection_is_rejected_before_reading_pixels(self):
-        operator = self.rectify.RectifyImagePerspective()
+        operator = self.rectify.Rectify()
         operator._points = [(0, 0), (20, 0), (4, 4), (0, 20)]
         with patch.object(self.rectify, "read_rectify_source") as read:
             with self.assertRaisesRegex(ValueError, "convex"):
@@ -130,7 +130,7 @@ class RectifyToolTest(BlenderTestCase):
         read.assert_not_called()
 
     def test_right_click_removes_corners_then_cancels_at_first_point(self):
-        operator = self.rectify.RectifyImagePerspective()
+        operator = self.rectify.Rectify()
         operator._phase = "POINTS"
         operator._points = [(0, 0), (10, 0)]
         operator._set_point_status = Mock()

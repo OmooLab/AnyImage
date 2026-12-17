@@ -436,12 +436,12 @@ def api_source():
     source.data.pixels.foreach_set(np.ones(64 * 64 * 4, dtype=np.float32))
     bpy.utils.register_class(anyimage.Settings)
     bpy.types.Scene.anyimage_settings = bpy.props.PointerProperty(type=anyimage.Settings)
-    bpy.utils.register_class(anyimage.CreateCutoutShape)
+    bpy.utils.register_class(anyimage.Cutout)
     try:
         yield source
     finally:
         anyimage.runtime.disable()
-        bpy.utils.unregister_class(anyimage.CreateCutoutShape)
+        bpy.utils.unregister_class(anyimage.Cutout)
         del bpy.types.Scene.anyimage_settings
         bpy.utils.unregister_class(anyimage.Settings)
 
@@ -479,7 +479,7 @@ def test_cutout_api_matches_operator_without_changing_tool(api_source, gesture, 
     obj = job.wait()
     assert completed == [job] and obj is job.result and obj.type == "MESH"
     assert settings.cutout_gesture != gesture
-    assert bpy.ops.anyimage.create_cutout_shape(
+    assert bpy.ops.anyimage.cutout(
         source_object_name=api_source.name, selection_path_json=SelectionPath(points).to_json(),
         shape="SOLID", gesture=gesture, edge_length=settings.cutout_edge_length,
         alpha_threshold=settings.cutout_alpha_threshold, fine_outline=settings.cutout_fine_outline,
@@ -563,7 +563,7 @@ def test_job_creates_cutout_after_source_is_deleted(tmp_path, monkeypatch, switc
     bpy.context.view_layer.update()
     rgba = image_data.image_rgba(image)
     selection = cutout_geometry.cutout_selection_mask(rgba, SelectionPath(((4, 4), (28, 4), (28, 28), (4, 28))))
-    op = image_job_state(ai_operators.CutoutSelectionToShape,
+    op = image_job_state(ai_operators.CutoutAI,
                          shape="FLAT", edge_length=.1, alpha_threshold=.25, fine_outline=False,
                          boundary_padding=0, gesture="LASSO", report=lambda *_: None)
     monkeypatch.setattr(ai_operators, "read_cutout_selection", lambda *_: (owner, rgba, selection))

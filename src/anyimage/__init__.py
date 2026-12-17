@@ -8,24 +8,24 @@ from .common.image import is_image_empty
 from .common.image_target import active_texture_node, is_image_object, object_image_texture
 from .features.bake_mesh import BakeMesh
 from .features.clipboard import PasteClipboardImage
-from .features.color_match import MatchColorReference, MatchColorSequence, SetColorReference
+from .features.color_match import MatchColorRef, MatchColorSequence, SetColorRef
 from .features.color_match.reference import register_color_references, unregister_color_references
-from .features.frame import CompositeFrame, FrameImages
-from .features.mask import EditImageAlpha
-from .features.rectify import RectifyImagePerspective
+from .features.frame import Frame, FrameGesture
+from .features.mask import Mask
+from .features.rectify import Rectify
 from .features.seamless import OBJECT_TYPES, CreateSeamlessGroup, SetSeamlessGroup
 from .features.sequences import CleanUnusedSequences, ExtractFrames
-from .features.to_plane import ConvertToPlane
-from .features.to_world import ConvertToWorld
+from .features.to_plane import ToPlane
+from .features.to_world import ToWorld
 from .features.ai_setup import (
     DownloadModel, DownloadRequiredModels, OpenAIEnvironmentSettings, SetupAIServer, UnloadModels,
 )
-from .features.cutout import CreateCutoutShape
-from .features.cutout.ai_operators import CutoutSelectionToShape, SelectCutoutSelection
-from .features.to_depth_plane import ConvertToDepthPlane, ConvertToReliefPlane
-from .features.to_panorama import ConvertToPanorama
-from .features.remove_bg import RemoveImageBackground
-from .features.upscale import UpscaleImage
+from .features.cutout import Cutout
+from .features.cutout.ai_operators import CutoutAI, CutoutGesture
+from .features.to_depth_plane import ToDepthPlane, ToReliefPlane
+from .features.to_panorama import ToPanorama
+from .features.remove_bg import RemoveBg
+from .features.upscale import Upscale
 from .ai_preferences import Preferences
 from .ai_ui import CutoutTool, DangerZonePanel, ImageMenu, ObjectMenu, ServerPanel, Settings, TextureNodeMenu
 from .menus import SeamlessGroupMenu
@@ -86,30 +86,30 @@ CLASSES = (
     SetSeamlessGroup,
     PasteClipboardImage,
     BakeMesh,
-    SetColorReference,
+    SetColorRef,
     MatchColorSequence,
-    MatchColorReference,
-    ConvertToPlane,
+    MatchColorRef,
+    ToPlane,
     ExtractFrames,
     CleanUnusedSequences,
-    ConvertToWorld,
-    CreateCutoutShape,
-    SelectCutoutSelection,
-    CompositeFrame,
-    FrameImages,
-    EditImageAlpha,
-    RectifyImagePerspective,
-    ConvertToDepthPlane,
-    ConvertToReliefPlane,
-    CutoutSelectionToShape,
-    ConvertToPanorama,
+    ToWorld,
+    Cutout,
+    CutoutGesture,
+    Frame,
+    FrameGesture,
+    Mask,
+    Rectify,
+    ToDepthPlane,
+    ToReliefPlane,
+    CutoutAI,
+    ToPanorama,
     SetupAIServer,
     OpenAIEnvironmentSettings,
     DownloadModel,
     DownloadRequiredModels,
     UnloadModels,
-    RemoveImageBackground,
-    UpscaleImage,
+    RemoveBg,
+    Upscale,
 
     # Menus
     SeamlessGroupMenu,

@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from anyimage.common.image import image_pixels
-from anyimage.features.upscale import UpscaleImage
+from anyimage.features.upscale import Upscale
 from tests.support.blender import BlenderTestCase
 from tests.support.image_texture import image_job_state, next_call, resume_job
 
@@ -14,7 +14,7 @@ from tests.support.image_texture import image_job_state, next_call, resume_job
 class UpscaleOperatorTest(BlenderTestCase):
     def test_upscale_operator_opens_setup_when_required_ai_is_missing(self):
         expected = {"CANCELLED"}
-        operator = self.upscale.UpscaleImage()
+        operator = self.upscale.Upscale()
         with patch(
             "anyimage.common.ai.invoke_ai_setup_if_needed",
             return_value=expected,
@@ -25,7 +25,7 @@ class UpscaleOperatorTest(BlenderTestCase):
         self.assertIs(result, expected)
 
     def test_upscale_operator_runs_immediately_when_ai_is_ready(self):
-        operator = self.upscale.UpscaleImage()
+        operator = self.upscale.Upscale()
         context = object()
         expected = {"FINISHED"}
         with (
@@ -66,7 +66,7 @@ def test_upscale_result_replacement_undo_restores_source(tmp_path, shared, float
     bpy.context.preferences.edit.use_global_undo = True
     try:
         bpy.ops.ed.undo_push(message="Before Upscale")
-        operator = image_job_state(UpscaleImage)
+        operator = image_job_state(Upscale)
         steps = operator.run(SimpleNamespace(object=owner))
         with (
             patch("anyimage.features.upscale.model_job_parameters", side_effect=lambda model: {"model": model}),

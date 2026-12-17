@@ -1,3 +1,3 @@
-from .operators import CompositeFrame, FrameImages
+from .operators import Frame, FrameGesture
 
-__all__ = ("CompositeFrame", "FrameImages")
+__all__ = ("Frame", "FrameGesture")

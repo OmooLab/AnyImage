@@ -55,7 +55,7 @@ class FrameToolTest(BlenderTestCase):
             selected_objects=(image, mesh),
             area=SimpleNamespace(type="VIEW_3D"),
         )
-        operator = self.image_frame.FrameImages()
+        operator = self.image_frame.FrameGesture()
         operator.report = Mock()
 
         self.assertTrue(operator.poll(context))
@@ -83,7 +83,7 @@ class FrameToolTest(BlenderTestCase):
             draw_handler_add=Mock(return_value="handle"),
             draw_handler_remove=Mock(),
         )
-        operator = self.image_frame.FrameImages()
+        operator = self.image_frame.FrameGesture()
 
         with (
             patch.object(
@@ -118,7 +118,7 @@ class FrameToolTest(BlenderTestCase):
 
     def test_drag_dispatches_independent_frame_job(self):
         module = self.image_frame
-        operator = module.FrameImages()
+        operator = module.FrameGesture()
         video = Mock(data=Mock(source="MOVIE"))
         active = Mock(data=Mock(source="FILE"))
         operator._sources = (video, active)
@@ -135,10 +135,10 @@ class FrameToolTest(BlenderTestCase):
             patch.object(module, "tool_cancelled", return_value=False),
             patch.object(module, "selected_frame_sources", return_value=(video, active)),
             patch.object(module, "apply_frame", return_value=frames),
-            patch.object(module.bpy, "ops", SimpleNamespace(anyimage=SimpleNamespace(composite_frame=start)), create=True),
+            patch.object(module.bpy, "ops", SimpleNamespace(anyimage=SimpleNamespace(frame=start)), create=True),
         ):
             self.assertEqual(operator.modal(context, release), {"FINISHED"})
-            task = module.CompositeFrame()
+            task = module.Frame()
             task.bounds = (0, 0, 20, 20)
             self.assertEqual(list(task.run(context)), [(0, "Frame Images"), (.5, "Frame Images"), (1, "Frame Images")])
         start.assert_called_once_with("EXEC_DEFAULT", True, bounds=(0, 0, 20, 20))

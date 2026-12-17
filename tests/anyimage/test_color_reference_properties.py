@@ -17,7 +17,7 @@ def test_set_reference_previews_current_image_and_colors(registered_color_refere
     image = create_clipboard_image("Reference", np.full((3, 4, 4), (.8, .2, .1, .5)))
     owner = create_image_empty("Selected reference", image)
     bpy.context.view_layer.objects.active = owner
-    assert bpy.ops.anyimage.set_color_reference() == {"FINISHED"}
+    assert bpy.ops.anyimage.set_color_ref() == {"FINISHED"}
     assert bpy.context.scene.anyimage_settings.color_reference == image
     layout = Mock(spec_set=["label", "template_icon", "row"])
     row = layout.row.return_value
@@ -42,7 +42,7 @@ def test_setting_reference_does_not_add_an_undo_step(registered_color_reference)
     bpy.ops.ed.undo_push(message="Before move")
     owner.location.x = 2
     bpy.ops.ed.undo_push(message="Move")
-    assert bpy.ops.anyimage.set_color_reference() == {"FINISHED"}
+    assert bpy.ops.anyimage.set_color_ref() == {"FINISHED"}
     assert bpy.ops.ed.undo() == {"FINISHED"}
     assert bpy.data.objects["Movable reference"].location.x == 0
 

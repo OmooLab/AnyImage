@@ -62,11 +62,11 @@ def test_three_jobs_submit_the_same_half_transparent_color(texture, monkeypatch,
     monkeypatch.setattr(to_depth_plane, "validate_conversion", lambda *_: None)
     monkeypatch.setattr(to_depth_plane, "geometry_job_parameters", lambda _: {})
     snapshots = []
-    for operation in (background.RemoveImageBackground, upscale.UpscaleImage, to_depth_plane.ConvertToDepthPlane):
+    for operation in (background.RemoveBg, upscale.Upscale, to_depth_plane.ToDepthPlane):
         steps = image_job_state(operation).run(context)
         try:
             request = next_call(steps).parameters
-            path = request["input"] if operation is to_depth_plane.ConvertToDepthPlane else request["inputs"][0]
+            path = request["input"] if operation is to_depth_plane.ToDepthPlane else request["inputs"][0]
             snapshots.append(np.load(path))
             np.testing.assert_array_equal(snapshots[-1][0, 0], (128, 64, 26, 128))
         finally:
@@ -84,7 +84,7 @@ def test_inverse_material_edits_roundtrip_source_samples(texture, tmp_path, monk
     original = np.tile(swatches, (3, 1, 1))
     image.pixels.foreach_set((original[::-1].astype(np.float32) / 255).ravel())
     context = texture_context(texture)
-    state = image_job_state(upscale.UpscaleImage)
+    state = image_job_state(upscale.Upscale)
     monkeypatch.setattr(upscale, "model_job_parameters", lambda model: {"model": model})
     try:
         steps = state.run(context)
@@ -146,7 +146,7 @@ def test_job_submits_visible_pixels_after_external_overwrite(module, tmp_path, m
         submitted.append(path)
         raise RuntimeError("End of submission check")
 
-    cls = upscale.UpscaleImage if module is upscale else background.RemoveImageBackground
+    cls = upscale.Upscale if module is upscale else background.RemoveBg
     monkeypatch.setattr(runtime, "call", submit)
     bpy.utils.register_class(cls)
     try:
@@ -162,7 +162,7 @@ def test_job_submits_visible_pixels_after_external_overwrite(module, tmp_path, m
         bpy.data.images.remove(image)
 
 
-@pytest.mark.parametrize("operation", [background.RemoveImageBackground, upscale.UpscaleImage])
+@pytest.mark.parametrize("operation", [background.RemoveBg, upscale.Upscale])
 def test_missing_model_stops_before_image_capture(operation, monkeypatch):
     from unittest.mock import Mock
 
@@ -191,9 +191,9 @@ def test_upscale_preserves_16bit_sdr_and_checks_hdr_edit_space(tmp_path, monkeyp
     bpy.context.view_layer.objects.active = owner
     monkeypatch.setattr(runtime, "can_submit", lambda: True)
     monkeypatch.setattr(upscale, "model_job_parameters", lambda model: {"model": model})
-    operation = image_job_state(upscale.UpscaleImage)
+    operation = image_job_state(upscale.Upscale)
     try:
-        assert image.is_float and upscale.UpscaleImage.poll(bpy.context)
+        assert image.is_float and upscale.Upscale.poll(bpy.context)
         steps = operation.run(bpy.context)
         parameters = next_call(steps).parameters
         snapshot = np.load(parameters["inputs"][0])
@@ -268,15 +268,15 @@ def test_upscale_accepts_only_linear_rec709_hdr(tmp_path, monkeypatch, kind):
     bpy.context.collection.objects.link(owner)
     bpy.context.view_layer.objects.active = owner
     monkeypatch.setattr(runtime, "can_submit", lambda: True)
-    bpy.utils.register_class(upscale.UpscaleImage)
+    bpy.utils.register_class(upscale.Upscale)
     try:
-        assert bpy.ops.anyimage.upscale_image.poll()
+        assert bpy.ops.anyimage.upscale.poll()
         image.colorspace_settings.name = "Non-Color"
-        assert not bpy.ops.anyimage.upscale_image.poll()
+        assert not bpy.ops.anyimage.upscale.poll()
         image.colorspace_settings.name = "Linear Rec.709"
-        assert background.RemoveImageBackground.poll(bpy.context)
+        assert background.RemoveBg.poll(bpy.context)
     finally:
-        bpy.utils.unregister_class(upscale.UpscaleImage)
+        bpy.utils.unregister_class(upscale.Upscale)
         bpy.data.objects.remove(owner, do_unlink=True)
         bpy.data.images.remove(image)
 
@@ -300,7 +300,7 @@ def test_linear_upscale_restores_signed_colors_and_alpha(tmp_path, monkeypatch, 
     owner.data = image
     bpy.context.collection.objects.link(owner)
     monkeypatch.setattr(upscale, "model_job_parameters", lambda model: {"model": model})
-    state = image_job_state(upscale.UpscaleImage)
+    state = image_job_state(upscale.Upscale)
     try:
         steps = state.run(SimpleNamespace(object=owner))
         request = next_call(steps).parameters

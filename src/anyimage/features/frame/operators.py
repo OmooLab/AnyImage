@@ -53,9 +53,6 @@ from .projection import (
 from .compositing import composite_frame_blocks, composite_frame_pixels
 
 
-FRAME_TOOL_ID = "anyimage.frame"
-
-
 def _project_frame_object(source_object, view3d, region_size):
     return frame_source_projection(
         view3d.perspective_matrix,
@@ -125,7 +122,7 @@ def _frame_job(source, bounds, layers):
     output_size = frame_output_size(quad, region_size, configured_max_frame_resolution(bpy.context))
     prepare_image_undo(*(obj.data for obj in objects))
     yield from _composite_frame(source, objects, sources, quad, output_size, matrix, display_size)
-    push_edit_undo(FrameImages.bl_label)
+    push_edit_undo(FrameGesture.bl_label)
     return source
 
 
@@ -265,8 +262,8 @@ def _commit_frame(active, source_objects, result_image, matrix, display_size, ti
             bpy.data.objects.remove(source, do_unlink=True)
 
 
-class CompositeFrame(JobOperator, bpy.types.Operator):
-    bl_idname = "anyimage.composite_frame"
+class Frame(JobOperator, bpy.types.Operator):
+    bl_idname = "anyimage.frame"
     bl_label = "Frame Images"
     bl_options = {"INTERNAL", "UNDO"}
 
@@ -279,8 +276,8 @@ class CompositeFrame(JobOperator, bpy.types.Operator):
         yield from apply_frame(context, selected_frame_sources(context), frame)
 
 
-class FrameImages(bpy.types.Operator):
-    bl_idname = "anyimage.frame_images"
+class FrameGesture(bpy.types.Operator):
+    bl_idname = "anyimage.frame_gesture"
     bl_label = "Frame Images"
     bl_description = "Draw a rectangle to combine selected images into one image from the current view."
 
@@ -316,7 +313,7 @@ class FrameImages(bpy.types.Operator):
         return start_tool_overlay(self, context)
 
     def modal(self, context, event):
-        if tool_cancelled(context, event, FRAME_TOOL_ID) or (event.type == "RIGHTMOUSE" and event.value == "PRESS"):
+        if tool_cancelled(context, event, Frame.bl_idname) or (event.type == "RIGHTMOUSE" and event.value == "PRESS"):
             self._finish(context)
             return {"CANCELLED"}
         if event.type == "MOUSEMOVE":
@@ -342,7 +339,7 @@ class FrameImages(bpy.types.Operator):
                 image = next((obj.data for obj in current if obj.data.source == "MOVIE"), image)
             if not sequence_input_ready(self, image):
                 return {"CANCELLED"}
-            status = bpy.ops.anyimage.composite_frame("EXEC_DEFAULT", True, bounds=(*self._start, *self._cursor))
+            status = bpy.ops.anyimage.frame("EXEC_DEFAULT", True, bounds=(*self._start, *self._cursor))
             return {"CANCELLED"} if "CANCELLED" in status else {"FINISHED"}
         except ReferenceError:
             self.report({"ERROR"}, "The selected Image Empties changed during Frame")

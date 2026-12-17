@@ -1,3 +1,3 @@
-from .operators import CreateCutoutShape, SelectCutoutSelection
+from .operators import Cutout, CutoutGesture
 
-__all__ = ("CreateCutoutShape", "SelectCutoutSelection")
+__all__ = ("Cutout", "CutoutGesture")

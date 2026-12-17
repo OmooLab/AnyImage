@@ -20,13 +20,13 @@ def test_frame_job_receives_drag_bounds_through_blender(monkeypatch):
     frames = ((i / 2, "Frame Images") for i in (1, 2))
     composite = Mock(return_value=frames)
     monkeypatch.setattr(edit_frame, "apply_frame", composite)
-    bpy.utils.register_class(edit_frame.CompositeFrame)
+    bpy.utils.register_class(edit_frame.Frame)
     try:
-        assert bpy.ops.anyimage.composite_frame("EXEC_DEFAULT", True, bounds=(25, 4, 2, 16)) == {"FINISHED"}
+        assert bpy.ops.anyimage.frame("EXEC_DEFAULT", True, bounds=(25, 4, 2, 16)) == {"FINISHED"}
         assert composite.call_args.args[2] == ((2, 16), (25, 16), (25, 4), (2, 4))
         assert list(frames) == []
     finally:
-        bpy.utils.unregister_class(edit_frame.CompositeFrame)
+        bpy.utils.unregister_class(edit_frame.Frame)
 
 
 @pytest.mark.parametrize("change", ["rename", "delete", "deselect", "add"])
@@ -50,9 +50,9 @@ def test_frame_drag_requires_the_same_selected_sources(monkeypatch, change):
     operator = SimpleNamespace(_draw_overlay=Mock(), _finish=Mock(), report=Mock())
     monkeypatch.setattr(bpy.types.SpaceView3D, "draw_handler_add", Mock())
     composite = Mock(return_value={"FINISHED"})
-    monkeypatch.setattr(edit_frame, "bpy", SimpleNamespace(ops=SimpleNamespace(anyimage=SimpleNamespace(composite_frame=composite))))
+    monkeypatch.setattr(edit_frame, "bpy", SimpleNamespace(ops=SimpleNamespace(anyimage=SimpleNamespace(frame=composite))))
     press = SimpleNamespace(mouse_region_x=0, mouse_region_y=0)
-    assert edit_frame.FrameImages.invoke(operator, context, press) == {"RUNNING_MODAL"}
+    assert edit_frame.FrameGesture.invoke(operator, context, press) == {"RUNNING_MODAL"}
     if change == "delete":
         bpy.data.objects.remove(original, do_unlink=True)
         context.selected_objects = (active, image_empty("Other"))
@@ -64,7 +64,7 @@ def test_frame_drag_requires_the_same_selected_sources(monkeypatch, change):
     else:
         context.selected_objects += (image_empty("New"),)
     release = SimpleNamespace(type="LEFTMOUSE", value="RELEASE", mouse_region_x=10, mouse_region_y=10)
-    result = edit_frame.FrameImages.modal(operator, context, release)
+    result = edit_frame.FrameGesture.modal(operator, context, release)
     if change != "rename":
         assert result == {"CANCELLED"}
         composite.assert_not_called()
@@ -138,7 +138,7 @@ def test_mask_frame_mask_extend_preserves_packed_hidden_rgb(monkeypatch):
     bpy.context.collection.objects.link(source)
     selection = SelectionMask(np.ones((4, 4), dtype=np.float32), (0, 0, 4, 4))
     operator = SimpleNamespace(mode="SUBTRACT", report=lambda *_args: None)
-    assert edit_mask.EditImageAlpha._apply_mask(
+    assert edit_mask.Mask._apply_mask(
         operator, SimpleNamespace(), source, selection
     ) == {"FINISHED"}
     result = apply_frame(
@@ -154,7 +154,7 @@ def test_mask_frame_mask_extend_preserves_packed_hidden_rgb(monkeypatch):
     result.reload()
     assert result.alpha_mode == "STRAIGHT"
     operator.mode = "EXTEND"
-    assert edit_mask.EditImageAlpha._apply_mask(
+    assert edit_mask.Mask._apply_mask(
         operator, SimpleNamespace(), source, selection
     ) == {"FINISHED"}
     restored = image_data.image_rgba(source.data)
@@ -203,7 +203,7 @@ def test_frame_restored_alpha_keeps_foreground_blended_into_white(monkeypatch):
     np.testing.assert_allclose(encoded[..., 3:4], source_alpha, atol=1 / 255)
     selection = SelectionMask(np.ones((2, 6), dtype=np.float32), (0, 0, 6, 2))
     operator = SimpleNamespace(mode="EXTEND", report=lambda *_args: None)
-    assert edit_mask.EditImageAlpha._apply_mask(
+    assert edit_mask.Mask._apply_mask(
         operator, SimpleNamespace(), front, selection
     ) == {"FINISHED"}
     restored = image_data.image_rgba(front.data)
@@ -238,7 +238,7 @@ def test_brush_release_commits_one_packed_image_without_touching_shared_source()
         (2, 1, 5, 3),
     )
     operator = SimpleNamespace(mode="SUBTRACT", report=lambda *_args: None)
-    status = edit_mask.EditImageAlpha._apply_mask(
+    status = edit_mask.Mask._apply_mask(
         operator,
         SimpleNamespace(),
         source,
@@ -291,17 +291,17 @@ def test_cancelled_brush_stroke_releases_preview_and_preserves_shared_image(monk
         assert operator._path is operator._path_samples is operator._brush_preview is None
         return result
 
-    monkeypatch.setattr(viewport, "active_view3d_tool_id", lambda _: edit_mask.MASK_TOOL_ID)
+    monkeypatch.setattr(viewport, "active_view3d_tool_id", lambda _: edit_mask.Mask.bl_idname)
     monkeypatch.setattr(edit_mask.BrushPreview, "draw", lambda *_: None)
-    monkeypatch.setattr(edit_mask.EditImageAlpha, "poll", classmethod(lambda cls, context: True))
-    monkeypatch.setattr(edit_mask.EditImageAlpha, "execute", execute, raising=False)
-    bpy.utils.register_class(edit_mask.EditImageAlpha)
+    monkeypatch.setattr(edit_mask.Mask, "poll", classmethod(lambda cls, context: True))
+    monkeypatch.setattr(edit_mask.Mask, "execute", execute, raising=False)
+    bpy.utils.register_class(edit_mask.Mask)
     try:
         area = next(area for area in bpy.context.screen.areas if area.type == "VIEW_3D")
         with bpy.context.temp_override(area=area):
-            assert bpy.ops.anyimage.edit_image_alpha() == {"CANCELLED"}
+            assert bpy.ops.anyimage.mask() == {"CANCELLED"}
     finally:
-        bpy.utils.unregister_class(edit_mask.EditImageAlpha)
+        bpy.utils.unregister_class(edit_mask.Mask)
     assert source.data == shared.data == source_image
     np.testing.assert_array_equal(source_image.pixels[:], before)
     assert len(bpy.data.images) == image_count

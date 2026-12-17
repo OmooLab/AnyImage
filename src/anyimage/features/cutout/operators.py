@@ -106,8 +106,8 @@ def prepare_cutout(source, points, shapes, *, shape, mode, edge_length, alpha_th
     return inputs, options
 
 
-class CreateCutoutShape(bpy.types.Operator):
-    bl_idname = "anyimage.create_cutout_shape"
+class Cutout(bpy.types.Operator):
+    bl_idname = "anyimage.cutout"
     bl_label = "Cutout Selection to Shape"
     bl_options = {"INTERNAL"}
 
@@ -149,7 +149,7 @@ def open_shape_pie(
     buttons=None,
 ):
     if buttons is None:
-        buttons = flat_and_solid_buttons(CreateCutoutShape)
+        buttons = flat_and_solid_buttons(Cutout)
     settings = context.scene.anyimage_settings
     parameters = {
         "source_object_name": source_object.name,
@@ -178,15 +178,15 @@ def open_shape_pie(
     )
 
 
-class SelectCutoutSelection(ImageGesture, bpy.types.Operator):
-    bl_idname = "anyimage.select_cutout_selection"
+class CutoutGesture(ImageGesture, bpy.types.Operator):
+    bl_idname = "anyimage.cutout_gesture"
     bl_label = "Start Cutout Selection"
     bl_description = (
         "Select an Image Empty area with a lasso or polyline, then choose its mesh shape"
     )
     bl_options = {"INTERNAL"}
     finish_label = "Choose Shape"
-    active_tool_id = "anyimage.cutout_lasso"
+    active_tool_id = Cutout.bl_idname
     gesture: cutout_gesture_property()
     confirm_on_release = True
     show_shape_menu = staticmethod(open_shape_pie)

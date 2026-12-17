@@ -19,7 +19,7 @@ class ImageEditToolTest(BlenderTestCase):
         context.area.as_pointer.return_value = 1
         context.region.as_pointer.return_value = 2
         space = Mock()
-        operator = self.image_frame.FrameImages()
+        operator = self.image_frame.FrameGesture()
         operator._draw_overlay = Mock()
         with (patch.object(self.fake_bpy.types, "SpaceView3D", space, create=True),
               patch.object(self.fake_bpy, "context", context)):
@@ -60,8 +60,8 @@ class ImageEditToolTest(BlenderTestCase):
         with patch.object(self.fake_bpy.types, "SpaceView3D", Mock(), create=True), \
              patch.object(self.rectify, "image_rgba"), \
              patch.object(self.rectify, "image_content_signature", return_value=()):
-            for operator in (self.rectify.RectifyImagePerspective(), self.edit_mask.EditImageAlpha(),
-                             self.cutout_operators.SelectCutoutSelection()):
+            for operator in (self.rectify.Rectify(), self.edit_mask.Mask(),
+                             self.cutout_operators.CutoutGesture()):
                 self.assertEqual(operator.invoke(context, outside), {"PASS_THROUGH"})
                 self.assertEqual(operator.invoke(context, center), {"RUNNING_MODAL"})
                 context.window_manager.modal_handler_add.assert_called_with(operator)

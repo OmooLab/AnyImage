@@ -22,9 +22,6 @@ from ..properties import (
     mask_radius_property,
 )
 
-MASK_TOOL_ID = "anyimage.mask"
-
-
 def apply_alpha_mask(source_rgba, selection_mask, mode):
     """Edit alpha in the supplied top-down RGBA buffer."""
     import numpy as np
@@ -81,7 +78,7 @@ def mask(source, points, *, mode=None):
     if mode is None:
         mode = bpy.context.scene.anyimage_settings.mask_mode
     apply_mask(source, _polygon_mask(source, SelectionPath(points)), mode, prepare_undo=True)
-    push_edit_undo(EditImageAlpha.bl_label)
+    push_edit_undo(Mask.bl_label)
     return source
 
 
@@ -174,13 +171,13 @@ class BrushPreview:
             gpu.state.blend_set("NONE")
 
 
-class EditImageAlpha(ImageGesture, bpy.types.Operator):
-    bl_idname = "anyimage.edit_image_alpha"
+class Mask(ImageGesture, bpy.types.Operator):
+    bl_idname = "anyimage.mask"
     bl_label = "Edit Image Alpha"
     bl_description = "Hide or reveal image areas with a lasso, brush, or polyline."
     bl_options = {"UNDO"}
     finish_label = "Apply Mask"
-    active_tool_id = MASK_TOOL_ID
+    active_tool_id = bl_idname
     _brush_preview = None
 
     gesture: mask_gesture_property()

@@ -61,12 +61,12 @@ def create_depth_plane_object(
     return create_plane_object(context, source_object, material, bounds, group, inputs)
 
 
-def convert_to_depth_plane(source, *, on_done=None):
+def to_depth_plane(source, *, on_done=None):
     """Return a Job replacing an Image Empty with a perspective depth mesh."""
     return runtime.submit(_depth_plane_job(bpy.context, source, "DEPTH"), on_done=on_done)
 
 
-def convert_to_relief_plane(source, *, on_done=None):
+def to_relief_plane(source, *, on_done=None):
     """Return a Job replacing an Image Empty with a raised relief mesh."""
     return runtime.submit(_depth_plane_job(bpy.context, source, "RELIEF"), on_done=on_done)
 
@@ -118,7 +118,7 @@ def create_plane(context, source_object, result, color_path, color_format, plane
             if image is not None and image.users == 0:
                 bpy.data.images.remove(image, do_unlink=True)
         raise
-    push_edit_undo(ConvertToDepthPlane.bl_label if plane_type == "DEPTH" else ConvertToReliefPlane.bl_label)
+    push_edit_undo(ToDepthPlane.bl_label if plane_type == "DEPTH" else ToReliefPlane.bl_label)
     apply_material_preview(context)
     return obj
 
@@ -140,8 +140,8 @@ class DepthPlaneJob(JobOperator):
         return self.ready_message
 
 
-class ConvertToDepthPlane(DepthPlaneJob, bpy.types.Operator):
-    bl_idname = "anyimage.convert_to_depth_plane"
+class ToDepthPlane(DepthPlaneJob, bpy.types.Operator):
+    bl_idname = "anyimage.to_depth_plane"
     bl_label = "Convert to Depth Plane"
     bl_description = (
         "Use AI-estimated depth to turn the image into a 3D surface "
@@ -151,8 +151,8 @@ class ConvertToDepthPlane(DepthPlaneJob, bpy.types.Operator):
     ready_message = "Depth Plane is ready"
 
 
-class ConvertToReliefPlane(DepthPlaneJob, bpy.types.Operator):
-    bl_idname = "anyimage.convert_to_relief_plane"
+class ToReliefPlane(DepthPlaneJob, bpy.types.Operator):
+    bl_idname = "anyimage.to_relief_plane"
     bl_label = "Convert to Relief"
     bl_description = "Use AI-estimated depth to create a raised relief on a flat base."
     plane_type = "RELIEF"

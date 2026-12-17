@@ -14,10 +14,10 @@ from .features.rectify import rectify
 from .features.remove_bg import remove_bg
 from .features.seamless import create_seamless_group, set_seamless_group
 from .features.sequences import clean_unused_sequences, extract_frames, unused_sequences
-from .features.to_depth_plane import convert_to_depth_plane, convert_to_relief_plane
-from .features.to_panorama import convert_to_panorama
-from .features.to_plane import convert_to_plane
-from .features.to_world import convert_to_world
+from .features.to_depth_plane import to_depth_plane, to_relief_plane
+from .features.to_panorama import to_panorama
+from .features.to_plane import to_plane
+from .features.to_world import to_world
 from .features.upscale import upscale
 from .runtime import ai_status
 
@@ -25,10 +25,10 @@ from .runtime import ai_status
 __all__ = (
     "paste_clipboard_image", "frame", "mask", "rectify",
     "set_color_ref", "match_color_ref",
-    "cutout", "bake_mesh", "convert_to_plane", "convert_to_world",
+    "cutout", "bake_mesh", "to_plane", "to_world",
     "create_seamless_group", "set_seamless_group",
     "extract_frames", "unused_sequences", "clean_unused_sequences",
     "remove_bg", "upscale",
-    "convert_to_depth_plane", "convert_to_relief_plane", "convert_to_panorama",
+    "to_depth_plane", "to_relief_plane", "to_panorama",
     "ai_status", "setup_ai_server", "download_model", "download_required_models", "unload_models",
 )

@@ -39,7 +39,7 @@ def test_undo_move_after_removing_rgb_background(tmp_path, move_image):
     try:
         bpy.ops.ed.undo_push(message="Original image")
         rgba = image_rgba(owner.data)
-        operator = image_job_state(remove_bg.RemoveImageBackground)
+        operator = image_job_state(remove_bg.RemoveBg)
         steps = operator.run(bpy.context)
         try:
             with patch.object(remove_bg, "model_job_parameters", return_value={}):
@@ -97,7 +97,7 @@ def test_hdr_background_undo_redo(hdr_texture, tmp_path, owner_kind, shared):
 
     owner = current_owner()
     target_context = SimpleNamespace(object=owner, space_data=None) if owner_kind == "empty" else texture_context(owner)
-    operation = remove_bg.RemoveImageBackground
+    operation = remove_bg.RemoveBg
     bpy.context.preferences.edit.use_global_undo = True
     with (
         patch.object(ImageEditTarget, "bind", return_value=ImageEditTarget.bind(target_context)),
@@ -108,7 +108,7 @@ def test_hdr_background_undo_redo(hdr_texture, tmp_path, owner_kind, shared):
         bpy.utils.register_class(operation)
         try:
             bpy.ops.ed.undo_push(message="Before HDR removal")
-            assert bpy.ops.anyimage.remove_image_background("EXEC_DEFAULT", True) == {"FINISHED"}
+            assert bpy.ops.anyimage.remove_bg("EXEC_DEFAULT", True) == {"FINISHED"}
             after = image_rgba(current_image()).copy()
             np.testing.assert_array_equal(after[..., :3], before[..., :3] * np.float32(0.37123))
             np.testing.assert_allclose(after[..., 3], before[..., 3] * np.float32(0.37123), atol=1e-7)
@@ -125,7 +125,7 @@ def test_hdr_background_undo_redo(hdr_texture, tmp_path, owner_kind, shared):
 def test_hdr_submission_failure_releases_preview_and_snapshot(hdr_texture, outcome):
     target = ImageEditTarget.bind(texture_context(hdr_texture))
     paths = []
-    operation = remove_bg.RemoveImageBackground
+    operation = remove_bg.RemoveBg
     original_call = runtime.call
 
     def call(name, parameters):
@@ -146,7 +146,7 @@ def test_hdr_submission_failure_releases_preview_and_snapshot(hdr_texture, outco
         try:
             message = "Submission failed" if outcome == "raise" else "Cannot call"
             with pytest.raises(RuntimeError, match=message):
-                bpy.ops.anyimage.remove_image_background("EXEC_DEFAULT")
+                bpy.ops.anyimage.remove_bg("EXEC_DEFAULT")
         finally:
             bpy.utils.unregister_class(operation)
     assert len(paths) == 1 and not paths[0].exists()
@@ -154,7 +154,7 @@ def test_hdr_submission_failure_releases_preview_and_snapshot(hdr_texture, outco
 
 
 def test_hdr_request_uses_alpha_output_and_current_still(hdr_texture):
-    operation = remove_bg.RemoveImageBackground
+    operation = remove_bg.RemoveBg
     operator = image_job_state(operation)
     steps = operator.run(texture_context(hdr_texture))
     try:

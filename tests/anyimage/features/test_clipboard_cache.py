@@ -12,7 +12,7 @@ from PIL import Image
 from anyimage.common import image as images
 from anyimage.common.selection import SelectionMask
 from anyimage.features.clipboard import actions
-from anyimage.features.mask import EditImageAlpha
+from anyimage.features.mask import Mask
 
 
 @pytest.fixture
@@ -72,7 +72,7 @@ def test_mask_edit_then_paste_preserves_original_clipboard_content(clipboard, sh
         other = owner.copy()
         bpy.context.collection.objects.link(other)
     mask = SelectionMask(np.full((1, 2), .5, np.float32), (0, 0, 2, 1))
-    assert EditImageAlpha._apply_mask(SimpleNamespace(mode="SUBTRACT"), bpy.context, owner, mask) == {"FINISHED"}
+    assert Mask._apply_mask(SimpleNamespace(mode="SUBTRACT"), bpy.context, owner, mask) == {"FINISHED"}
     edited = owner.data
     edited_pixels = images.image_pixels(edited)
     assert edited.packed_file

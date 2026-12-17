@@ -126,12 +126,12 @@ assert not hasattr(lite.PreferencesLite, 'storage_root')
 assert lite.runtime.server is None
 shared_api = (
     'paste_clipboard_image', 'cutout', 'bake_mesh', 'frame', 'mask', 'rectify',
-    'convert_to_plane', 'convert_to_world', 'extract_frames', 'set_color_ref', 'match_color_ref',
+    'to_plane', 'to_world', 'extract_frames', 'set_color_ref', 'match_color_ref',
     'create_seamless_group', 'set_seamless_group', 'unused_sequences', 'clean_unused_sequences',
 )
 ai_api = (
-    'remove_bg', 'upscale', 'convert_to_depth_plane', 'convert_to_relief_plane',
-    'convert_to_panorama', 'ai_status', 'setup_ai_server', 'download_model',
+    'remove_bg', 'upscale', 'to_depth_plane', 'to_relief_plane',
+    'to_panorama', 'ai_status', 'setup_ai_server', 'download_model',
     'download_required_models', 'unload_models',
 )
 
@@ -176,14 +176,14 @@ assert bpy.ops.anyimage.bake_mesh() == {'FINISHED'} and not result.modifiers
 bpy.context.view_layer.objects.active = source
 plane_source = source.copy()
 bpy.context.collection.objects.link(plane_source)
-assert bpy.ops.anyimage.convert_to_world() == {'FINISHED'}
+assert bpy.ops.anyimage.to_world() == {'FINISHED'}
 world = bpy.context.scene.world
 assert world.name == image.name
 texture = next(node for node in world.node_tree.nodes if node.type == 'TEX_ENVIRONMENT')
 assert tuple(texture.image.size) == (4, 2)
 assert bpy.data.objects.get('Lite source') is None
 bpy.context.view_layer.objects.active = plane_source
-assert bpy.ops.anyimage.convert_to_plane() == {'FINISHED'}
+assert bpy.ops.anyimage.to_plane() == {'FINISHED'}
 from second_repo.anyimage.common.color_image import save_color_png
 folder = Path(__file__).parent
 for number in (4, 5):
@@ -201,7 +201,7 @@ clip.image_user.frame_offset = 3
 bpy.context.collection.objects.link(clip)
 bpy.context.view_layer.objects.active = clip
 bpy.ops.wm.save_as_mainfile(filepath=str(folder / 'lite.blend'))
-assert bpy.ops.anyimage.convert_to_plane() == {'FINISHED'}
+assert bpy.ops.anyimage.to_plane() == {'FINISHED'}
 node = next(n for n in bpy.context.object.active_material.node_tree.nodes if n.type == 'TEX_IMAGE')
 assert node.image.source == 'SEQUENCE' and node.image.colorspace_settings.name == 'Linear Rec.709'
 assert node.image_user.use_cyclic and node.image_user.use_auto_refresh
@@ -249,7 +249,10 @@ assert not first.JobsPanel.poll(bpy.context)
 assert bpy.types.ANYIMAGE_PT_color_match is first.ColorMatchPanel
 assert hasattr(bpy.types, 'ANYIMAGE_PT_server') == (first is full)
 assert bpy.types.ANYIMAGE_PT_danger_zone is (full.DangerZonePanel if first is full else lite.DangerZonePanelLite)
-selection = next(cls for cls in first.CLASSES if getattr(cls, 'bl_idname', '') == 'anyimage.select_cutout_selection')
+for name in first.api.__all__:
+    if name not in {'ai_status', 'unused_sequences'}:
+        assert name in dir(bpy.ops.anyimage), name
+selection = first.CutoutGesture
 assert bpy.types.Operator.bl_rna_get_subclass_py(selection.bl_rna.identifier) is selection
 assert selection.show_shape_menu.__module__.endswith('.ai_operators' if first is full else '.operators')
 assert hasattr(bpy.context.scene.anyimage_settings, 'cutout_generate_normal') == (first is full)

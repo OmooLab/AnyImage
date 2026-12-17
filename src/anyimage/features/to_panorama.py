@@ -94,7 +94,7 @@ def bake_panorama_normal(context, obj, normal, depth):
     normal.pack()
 
 
-def convert_to_panorama(source, *, on_done=None):
+def to_panorama(source, *, on_done=None):
     """Return a Job replacing an Image Empty with a panorama mesh and setting the matching World."""
     return runtime.submit(_panorama_job(bpy.context, source), on_done=on_done)
 
@@ -194,13 +194,13 @@ def create_panorama(context, source, result, color_path, color_format, highlight
             if image is not None and image.users == 0:
                 bpy.data.images.remove(image, do_unlink=True)
         raise
-    push_edit_undo(ConvertToPanorama.bl_label)
+    push_edit_undo(ToPanorama.bl_label)
     apply_material_preview(context, use_scene_world=True)
     return obj
 
 
-class ConvertToPanorama(JobOperator, bpy.types.Operator):
-    bl_idname = "anyimage.convert_to_panorama"
+class ToPanorama(JobOperator, bpy.types.Operator):
+    bl_idname = "anyimage.to_panorama"
     bl_label = "Convert to Panorama"
     bl_description = "Turn a still panoramic image into a surrounding 3D surface using AI-estimated depth."
     bl_options = {"REGISTER"}

@@ -296,9 +296,9 @@ def test_baked_color_texture_supports_object_and_node_actions(image_object):
     import anyimage
     from anyimage import ai_ui as menu
     from anyimage.common.image_target import active_texture_node, image_edit_owner
-    from anyimage.features.color_match import MatchColorReference
-    from anyimage.features.remove_bg import RemoveImageBackground
-    from anyimage.features.upscale import UpscaleImage
+    from anyimage.features.color_match import MatchColorRef
+    from anyimage.features.remove_bg import RemoveBg
+    from anyimage.features.upscale import Upscale
     from anyimage.runtime import runtime
     from unittest.mock import patch
 
@@ -311,9 +311,9 @@ def test_baked_color_texture_supports_object_and_node_actions(image_object):
     layout.menu.assert_called_once_with(menu.TextureNodeMenu.bl_idname, icon="OUTLINER_OB_IMAGE")
     layout.reset_mock()
     with patch.object(runtime, "state", return_value="IDLE"):
-        assert RemoveImageBackground.poll(context)
-        assert not UpscaleImage.poll(context)
-        assert not MatchColorReference.poll(context)
+        assert RemoveBg.poll(context)
+        assert not Upscale.poll(context)
+        assert not MatchColorRef.poll(context)
     material = obj.active_material
     node = next(n for n in material.node_tree.nodes if n.type == "TEX_IMAGE" and n.image.name == "Color")
     material.node_tree.nodes.active = node

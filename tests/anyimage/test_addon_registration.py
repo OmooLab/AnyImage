@@ -38,34 +38,26 @@ class AddonRegistrationTest(BlenderTestCase):
 
 
     def test_image_edit_tools_and_operators_are_registered(self):
-        operator = self.edit_mask.EditImageAlpha
-        frame_operator = self.image_frame.FrameImages
-        self.assertIn(operator, self.anyimage.CLASSES)
-        self.assertIn(frame_operator, self.anyimage.CLASSES)
-        self.assertIn(self.anyimage.ExtractFrames, self.anyimage.CLASSES)
         for addon in (self.anyimage, self.lite_addon):
+            for tool, operator, entry in (
+                (addon.FrameTool, addon.Frame, addon.FrameGesture),
+                (addon.MaskTool, addon.Mask, addon.Mask),
+                (addon.RectifyTool, addon.Rectify, addon.Rectify),
+                (addon.CutoutTool, addon.Cutout, addon.CutoutGesture),
+            ):
+                with self.subTest(addon=addon.__name__, tool=tool.__name__):
+                    self.assertIn(operator, addon.CLASSES)
+                    self.assertIn(entry, addon.CLASSES)
+                    self.assertNotIn(tool, addon.CLASSES)
+                    self.assertEqual(tool.bl_idname, operator.bl_idname)
+                    self.assertEqual(tool.bl_operator, entry.bl_idname)
+            self.assertEqual(addon.Mask.bl_options, {"UNDO"})
+            self.assertEqual(addon.Frame.bl_options, {"INTERNAL", "UNDO"})
+            self.assertIn(addon.ExtractFrames, addon.CLASSES)
             self.assertIn(addon.CleanUnusedSequences, addon.CLASSES)
-        self.assertIn(
-            self.rectify.RectifyImagePerspective,
-            self.anyimage.CLASSES,
-        )
-        mask_tool = self.tools.MaskTool
-        self.assertNotIn(mask_tool, self.anyimage.CLASSES)
-        self.assertEqual(mask_tool.bl_operator, operator.bl_idname)
-        self.assertEqual(operator.bl_options, {"UNDO"})
-        frame_tool = self.tools.FrameTool
-        self.assertNotIn(frame_tool, self.anyimage.CLASSES)
-        self.assertEqual(frame_tool.bl_operator, frame_operator.bl_idname)
-        for addon in (self.anyimage, self.lite_addon):
             self.assertIn(addon.MatchColorSequence, addon.CLASSES)
-            self.assertIn(addon.CompositeFrame, addon.CLASSES)
-            self.assertEqual(addon.CompositeFrame.bl_options, {"INTERNAL", "UNDO"})
-        rectify_tool = self.tools.RectifyTool
-        self.assertNotIn(rectify_tool, self.anyimage.CLASSES)
-        self.assertEqual(
-            rectify_tool.bl_operator,
-            self.rectify.RectifyImagePerspective.bl_idname,
-        )
+        self.assertIn(self.anyimage.CutoutAI, self.anyimage.CLASSES)
+        self.assertNotIn(self.anyimage.CutoutAI, self.lite_addon.CLASSES)
 
     def test_running_jobs_pass_escape_to_the_active_tool(self):
         event = SimpleNamespace(type="ESC", value="PRESS")

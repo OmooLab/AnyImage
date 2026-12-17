@@ -1,4 +1,4 @@
-from anyimage.features.upscale import UpscaleImage, load_upscale_result
+from anyimage.features.upscale import Upscale, load_upscale_result
 from unittest.mock import patch
 
 import bpy
@@ -94,7 +94,7 @@ def test_invalid_node_context_does_not_fall_back_to_empty(texture, invalid):
 
 @pytest.mark.parametrize("change", ["delete", "recreate", "rebind", "delete_material", "delete_image", "identity"])
 def test_target_rejects_changed_identity_before_loading_result(texture, change):
-    job = image_job_state(UpscaleImage)
+    job = image_job_state(Upscale)
     steps = job.run(texture_context(texture))
     with patch("anyimage.features.upscale.model_job_parameters", return_value={}):
         next_call(steps)

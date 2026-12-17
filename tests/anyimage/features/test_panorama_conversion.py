@@ -11,7 +11,7 @@ from PIL import Image
 from mathutils import Matrix
 
 from anyimage.features import to_panorama as panorama_feature
-from anyimage.features.to_world import ConvertToWorld
+from anyimage.features.to_world import ToWorld
 from server.media import write_float_exr
 from anyimage.common.image import image_rgba
 from tests.support.image_texture import finish_steps, image_job_state, resume_job
@@ -47,17 +47,17 @@ def source():
 
 
 def test_world_conversion_requires_readable_panorama_dimensions(source):
-    assert ConvertToWorld.poll(bpy.context)
+    assert ToWorld.poll(bpy.context)
     source.data.scale(1, 8)
-    assert not ConvertToWorld.poll(bpy.context)
+    assert not ToWorld.poll(bpy.context)
     area = next(area for area in bpy.context.screen.areas if area.type == "VIEW_3D")
     with bpy.context.temp_override(area=area):
-        assert ConvertToWorld.execute(SimpleNamespace(report=Mock()), bpy.context) == {"CANCELLED"}
+        assert ToWorld.execute(SimpleNamespace(report=Mock()), bpy.context) == {"CANCELLED"}
         assert bpy.context.space_data.shading.type == "SOLID"
         assert not bpy.context.space_data.shading.use_scene_world
     source.data.scale(16, 8)
     source.data.source = "SEQUENCE"
-    assert not ConvertToWorld.poll(bpy.context)
+    assert not ToWorld.poll(bpy.context)
 
 
 def test_entry_crops_arbitrary_aspect_before_submitting_and_warns(source, monkeypatch, capfd):
@@ -75,12 +75,12 @@ def test_entry_crops_arbitrary_aspect_before_submitting_and_warns(source, monkey
     monkeypatch.setattr(panorama_feature, "invoke_ai_setup_if_needed", lambda _operator, _model: None)
     monkeypatch.setattr(runtime, "can_submit", lambda: True)
     monkeypatch.setattr(runtime, "call", submit)
-    bpy.utils.register_class(panorama_feature.ConvertToPanorama)
+    bpy.utils.register_class(panorama_feature.ToPanorama)
     try:
-        assert bpy.ops.anyimage.convert_to_panorama() == {"FINISHED"}
+        assert bpy.ops.anyimage.to_panorama() == {"FINISHED"}
         assert "Panorama input cropped from 31 x 20 to 30 x 15" in capfd.readouterr().out
     finally:
-        bpy.utils.unregister_class(panorama_feature.ConvertToPanorama)
+        bpy.utils.unregister_class(panorama_feature.ToPanorama)
 
 
 @pytest.mark.parametrize("image_source,size", [("MOVIE", (1, 32)), ("SEQUENCE", (32, 16)), ("FILE", (1, 32))])
@@ -92,7 +92,7 @@ def test_direct_execution_rejects_invalid_input(image_source, size, monkeypatch)
     shading = SimpleNamespace(type="SOLID", use_scene_world=False)
     context = SimpleNamespace(object=obj, space_data=SimpleNamespace(type="VIEW_3D", shading=shading))
     with pytest.raises(ValueError):
-        next(panorama_feature.ConvertToPanorama.run(SimpleNamespace(report=Mock()), context))
+        next(panorama_feature.ToPanorama.run(SimpleNamespace(report=Mock()), context))
     assert shading.type == "SOLID" and not shading.use_scene_world
     setup.assert_not_called()
 
@@ -111,7 +111,7 @@ def artifacts(tmp_path, source, monkeypatch):
 
 
 def start_panorama():
-    steps = image_job_state(panorama_feature.ConvertToPanorama, report=Mock()).run(bpy.context)
+    steps = image_job_state(panorama_feature.ToPanorama, report=Mock()).run(bpy.context)
     assert next(steps).name == "generate_panorama_geometry"
     return steps
 
@@ -127,7 +127,7 @@ def test_world_and_panorama_interpret_the_same_srgb_image(source, artifacts, vie
     area = next(area for area in bpy.context.screen.areas if area.type == "VIEW_3D")
     shading = area.spaces.active.shading
     with bpy.context.temp_override(area=area):
-        assert ConvertToWorld.execute(SimpleNamespace(), bpy.context) == {"FINISHED"}
+        assert ToWorld.execute(SimpleNamespace(), bpy.context) == {"FINISHED"}
     assert shading.type == "MATERIAL" and shading.use_scene_world
     standalone = next(n.image for n in scene.world.node_tree.nodes if n.type == "TEX_ENVIRONMENT")
 
@@ -297,14 +297,14 @@ def test_panorama_conversion_undo_restores_empty(source, artifacts, monkeypatch)
         return artifacts
 
     with patch.object(runtime, "call", call):
-        bpy.utils.register_class(panorama_feature.ConvertToPanorama)
+        bpy.utils.register_class(panorama_feature.ToPanorama)
         try:
             bpy.ops.ed.undo_push(message="Before Panorama")
             source.data.alpha_mode = "CHANNEL_PACKED"
             source.data.pixels[0] = .25
             source.data.update()
             painted = image_rgba(source.data)
-            assert bpy.ops.anyimage.convert_to_panorama("EXEC_DEFAULT") == {"FINISHED"}
+            assert bpy.ops.anyimage.to_panorama("EXEC_DEFAULT") == {"FINISHED"}
             assert bpy.data.objects[name].type == "MESH"
             world_name = bpy.context.scene.world.name
             assert world_name != "Original World"
@@ -319,7 +319,7 @@ def test_panorama_conversion_undo_restores_empty(source, artifacts, monkeypatch)
             assert bpy.data.objects[name].type == "MESH"
             assert not bpy.data.objects[name].children
         finally:
-            bpy.utils.unregister_class(panorama_feature.ConvertToPanorama)
+            bpy.utils.unregister_class(panorama_feature.ToPanorama)
 
 
 def test_depth_mask_default_removes_background_dome(source, artifacts, monkeypatch):

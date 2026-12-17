@@ -147,7 +147,6 @@ def extract_perspective_pixels(premultiplied, quad, aspect_ratio):
 
 
 MIN_QUAD_AREA = 16.0
-RECTIFY_TOOL_ID = "anyimage.rectify"
 PREVIEW_TEXTURE_SIZE = 512
 ASPECT_PIXELS_PER_DOUBLE = 240.0
 ASPECT_PRESETS = (
@@ -238,12 +237,12 @@ def rectify(source, points, *, aspect_ratio=None):
     if not MIN_INTERACTIVE_ASPECT <= aspect_ratio <= MAX_INTERACTIVE_ASPECT:
         raise ValueError("Rectify aspect ratio must be between 0.05 and 20")
     _apply_rectify(source, quad, aspect_ratio, prepare_undo=True)
-    push_edit_undo(RectifyImagePerspective.bl_label)
+    push_edit_undo(Rectify.bl_label)
     return source
 
 
-class RectifyImagePerspective(bpy.types.Operator):
-    bl_idname = "anyimage.rectify_image_perspective"
+class Rectify(bpy.types.Operator):
+    bl_idname = "anyimage.rectify"
     bl_label = "Rectify Image Perspective"
     bl_description = "Select four corners of an image area to correct its perspective into a rectangle."
     bl_options = {"REGISTER", "UNDO"}
@@ -362,7 +361,7 @@ class RectifyImagePerspective(bpy.types.Operator):
         return start_tool_overlay(self, context)
 
     def modal(self, context, event):
-        if tool_cancelled(context, event, RECTIFY_TOOL_ID):
+        if tool_cancelled(context, event, Rectify.bl_idname):
             self._finish(context)
             return {"CANCELLED"}
         if self._phase == "ASPECT":

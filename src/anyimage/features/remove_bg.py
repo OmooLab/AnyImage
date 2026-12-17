@@ -82,7 +82,7 @@ def remove_bg(target, *, on_done=None):
 
 
 def _background_parameters(context):
-    model = configured_model(RemoveImageBackground.model_property, addon_preferences(context))
+    model = configured_model(RemoveBg.model_property, addon_preferences(context))
     return model_job_parameters(model)
 
 
@@ -107,12 +107,12 @@ def _remove_bg(target, parameters):
             yield from save_frames(target, sequence, masked_frames(sequence, result), "removebg", show_alpha=True)
         else:
             background_input.apply(target, result.file("alpha"), prepare_undo=True)
-    push_edit_undo(RemoveImageBackground.bl_label)
+    push_edit_undo(RemoveBg.bl_label)
 
 
-class RemoveImageBackground(ImageEditJob, bpy.types.Operator):
+class RemoveBg(ImageEditJob, bpy.types.Operator):
     model_property = "background_model"
-    bl_idname = "anyimage.remove_image_background"
+    bl_idname = "anyimage.remove_bg"
     bl_label = "Remove Background"
     bl_description = "Remove the image background with the selected AI model"
     bl_options = {"REGISTER"}

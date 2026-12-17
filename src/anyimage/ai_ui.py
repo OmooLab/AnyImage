@@ -6,15 +6,15 @@ from .ai_preferences import configured_model
 from .common.image import image_size
 from .common.image_target import editable_image, is_image_object
 from .menus import SeamlessGroupMenu, draw_color_actions, draw_image_menu_header
-from .features.to_plane import ConvertToPlane
+from .features.to_plane import ToPlane
 from .features.sequences import CleanUnusedSequences
-from .features.to_world import ConvertToWorld
+from .features.to_world import ToWorld
 from .features.bake_mesh import BakeMesh
 from .features.ai_setup import OpenAIEnvironmentSettings, SetupAIServer, UnloadModels, draw_ai_setup
-from .features.to_panorama import ConvertToPanorama
-from .features.to_depth_plane import ConvertToDepthPlane, ConvertToReliefPlane
-from .features.remove_bg import RemoveImageBackground
-from .features.upscale import UpscaleImage, upscale_output_size
+from .features.to_panorama import ToPanorama
+from .features.to_depth_plane import ToDepthPlane, ToReliefPlane
+from .features.remove_bg import RemoveBg
+from .features.upscale import Upscale, upscale_output_size
 from .preferences import addon_preferences
 from .properties import SettingsLite
 from .tools import CutoutTool as SharedCutoutTool
@@ -29,11 +29,11 @@ class ImageMenu(bpy.types.Menu):
     def draw(self, context):
         layout = self.layout
         draw_image_menu_header(layout, context)
-        layout.operator(ConvertToPlane.bl_idname, icon="IMAGE_PLANE")
-        layout.operator(ConvertToDepthPlane.bl_idname, icon="MOD_DISPLACE")
-        layout.operator(ConvertToReliefPlane.bl_idname, icon="MOD_DISPLACE")
-        layout.operator(ConvertToPanorama.bl_idname, icon="SPHERE")
-        layout.operator(ConvertToWorld.bl_idname, icon="WORLD")
+        layout.operator(ToPlane.bl_idname, icon="IMAGE_PLANE")
+        layout.operator(ToDepthPlane.bl_idname, icon="MOD_DISPLACE")
+        layout.operator(ToReliefPlane.bl_idname, icon="MOD_DISPLACE")
+        layout.operator(ToPanorama.bl_idname, icon="SPHERE")
+        layout.operator(ToWorld.bl_idname, icon="WORLD")
         layout.separator()
         draw_image_actions(layout, context)
 
@@ -64,9 +64,9 @@ class ObjectMenu(bpy.types.Menu):
 
 
 def draw_image_actions(layout, context, *, seamless=False):
-    layout.operator(RemoveImageBackground.bl_idname, icon="IMAGE_ALPHA")
+    layout.operator(RemoveBg.bl_idname, icon="IMAGE_ALPHA")
     layout.operator(
-        UpscaleImage.bl_idname,
+        Upscale.bl_idname,
         text=upscale_menu_label(context),
         icon="FULLSCREEN_ENTER",
     )

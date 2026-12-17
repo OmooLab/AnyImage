@@ -8,16 +8,16 @@ from .common.image import is_image_empty
 from .common.image_target import active_texture_node, is_image_object, object_image_texture
 from .features.bake_mesh import BakeMesh
 from .features.clipboard import PasteClipboardImage
-from .features.color_match import MatchColorReference, MatchColorSequence, SetColorReference
+from .features.color_match import MatchColorRef, MatchColorSequence, SetColorRef
 from .features.color_match.reference import register_color_references, unregister_color_references
-from .features.frame import CompositeFrame, FrameImages
-from .features.mask import EditImageAlpha
-from .features.rectify import RectifyImagePerspective
+from .features.frame import Frame, FrameGesture
+from .features.mask import Mask
+from .features.rectify import Rectify
 from .features.seamless import OBJECT_TYPES, CreateSeamlessGroup, SetSeamlessGroup
 from .features.sequences import CleanUnusedSequences, ExtractFrames
-from .features.to_plane import ConvertToPlane
-from .features.to_world import ConvertToWorld
-from .features.cutout import CreateCutoutShape, SelectCutoutSelection
+from .features.to_plane import ToPlane
+from .features.to_world import ToWorld
+from .features.cutout import Cutout, CutoutGesture
 from .preferences import PreferencesLite
 from .properties import SettingsLite
 from .menus import ImageMenuLite, ObjectMenuLite, SeamlessGroupMenu, TextureNodeMenuLite
@@ -61,19 +61,19 @@ CLASSES = (
     SetSeamlessGroup,
     PasteClipboardImage,
     BakeMesh,
-    SetColorReference,
+    SetColorRef,
     MatchColorSequence,
-    MatchColorReference,
-    ConvertToPlane,
+    MatchColorRef,
+    ToPlane,
     ExtractFrames,
     CleanUnusedSequences,
-    ConvertToWorld,
-    CreateCutoutShape,
-    SelectCutoutSelection,
-    CompositeFrame,
-    FrameImages,
-    EditImageAlpha,
-    RectifyImagePerspective,
+    ToWorld,
+    Cutout,
+    CutoutGesture,
+    Frame,
+    FrameGesture,
+    Mask,
+    Rectify,
 
     # Menus
     SeamlessGroupMenu,

@@ -114,7 +114,7 @@ def upscale(target, *, on_done=None):
 
 
 def _upscale_parameters(context):
-    model = configured_model(UpscaleImage.model_property, addon_preferences(context))
+    model = configured_model(Upscale.model_property, addon_preferences(context))
     return model_job_parameters(model)
 
 
@@ -149,12 +149,12 @@ def _upscale(target, parameters, max_input_size):
                 image, result.file("upscale"), directory, linear_range, output_size=upscale_output_size(size),
             )
             target.commit(output, prepare_undo=True)
-    push_edit_undo(UpscaleImage.bl_label)
+    push_edit_undo(Upscale.bl_label)
 
 
-class UpscaleImage(ImageEditJob, bpy.types.Operator):
+class Upscale(ImageEditJob, bpy.types.Operator):
     model_property = "upscale_model"
-    bl_idname = "anyimage.upscale_image"
+    bl_idname = "anyimage.upscale"
     bl_label = "Upscale"
     bl_description = "Upscale the image by 2x with an AI model"
     bl_options = set()

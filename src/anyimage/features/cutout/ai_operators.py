@@ -20,7 +20,7 @@ from ...common.ai import model_ready, invoke_ai_setup_if_needed, geometry_job_pa
 from ...common.depth_geometry import load_geometry_image
 from .object import CutoutSource, create_cutout_shape
 from .operators import (
-    CreateCutoutShape, SelectCutoutSelection as SharedSelection,
+    Cutout, CutoutGesture as SharedCutoutGesture,
     create_local_cutout, cutout_mode, flat_and_solid_buttons, open_shape_pie, prepare_cutout, read_cutout_selection,
 )
 from .shape import CUTOUT_NODE_GROUP_NAMES, DEPTH_CUTOUT_SHAPES
@@ -114,8 +114,8 @@ def create_ai_cutout(context, source, rgba, selection, *, shape, mode, edge_leng
     return obj
 
 
-class CutoutSelectionToShape(JobOperator, bpy.types.Operator):
-    bl_idname = "anyimage.cutout_selection_to_shape"
+class CutoutAI(JobOperator, bpy.types.Operator):
+    bl_idname = "anyimage.cutout_ai"
     bl_label = "Cutout Selection to Shape"
     bl_description = "Build the image selection as a Cutout shape"
     bl_options = {"INTERNAL"}
@@ -154,19 +154,19 @@ class CutoutSelectionToShape(JobOperator, bpy.types.Operator):
         return f"{self.shape.replace('_', ' ').title()} is ready"
 
 
-class SelectCutoutSelection(SharedSelection):
-    bl_idname = "anyimage.select_cutout_selection"
+class CutoutGesture(SharedCutoutGesture):
+    bl_idname = "anyimage.cutout_gesture"
     bl_label = "Start Cutout Selection"
 
     @staticmethod
     def show_shape_menu(context, event, source_object, selection_path, *, gesture="LASSO"):
         buttons = None
         if model_ready("geometry_model"):
-            basic = CutoutSelectionToShape if context.scene.anyimage_settings.cutout_generate_normal else CreateCutoutShape
+            basic = CutoutAI if context.scene.anyimage_settings.cutout_generate_normal else Cutout
             buttons = (
                 *flat_and_solid_buttons(basic),
-                ("DEPTH_SYMMETRY", "META_BALL", CutoutSelectionToShape),
-                ("DEPTH_SOLID", "SURFACE_NCURVE", CutoutSelectionToShape),
+                ("DEPTH_SYMMETRY", "META_BALL", CutoutAI),
+                ("DEPTH_SOLID", "SURFACE_NCURVE", CutoutAI),
             )
         open_shape_pie(
             context,

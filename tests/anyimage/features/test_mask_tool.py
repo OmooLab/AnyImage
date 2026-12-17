@@ -47,7 +47,7 @@ class MaskToolTest(BlenderTestCase):
         context = SimpleNamespace(scene=SimpleNamespace(anyimage_settings=settings))
         operator = SimpleNamespace(gesture="LASSO", mode="SET", radius=25)
 
-        self.edit_mask.EditImageAlpha._read_gesture_settings(operator, context)
+        self.edit_mask.Mask._read_gesture_settings(operator, context)
 
         self.assertEqual(operator.gesture, "BRUSH")
         self.assertEqual(operator.mode, "EXTEND")
@@ -57,7 +57,7 @@ class MaskToolTest(BlenderTestCase):
         for gesture in ("BRUSH", "LASSO"):
             settings = SimpleNamespace(mask_gesture=gesture, mask_mode="SUBTRACT", mask_radius=25)
             context = SimpleNamespace(scene=SimpleNamespace(anyimage_settings=settings))
-            result = self.edit_mask.EditImageAlpha().invoke(context, SimpleNamespace(value="PRESS"))
+            result = self.edit_mask.Mask().invoke(context, SimpleNamespace(value="PRESS"))
             self.assertEqual(result, {"PASS_THROUGH"})
 
     def test_image_mask_fill_triangulates_a_concave_polygon_without_overlap(self):

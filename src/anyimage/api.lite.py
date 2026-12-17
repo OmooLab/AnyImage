@@ -12,14 +12,14 @@ from .features.mask import mask
 from .features.rectify import rectify
 from .features.seamless import create_seamless_group, set_seamless_group
 from .features.sequences import clean_unused_sequences, extract_frames, unused_sequences
-from .features.to_plane import convert_to_plane
-from .features.to_world import convert_to_world
+from .features.to_plane import to_plane
+from .features.to_world import to_world
 
 
 __all__ = (
     "paste_clipboard_image", "frame", "mask", "rectify",
     "set_color_ref", "match_color_ref",
-    "cutout", "bake_mesh", "convert_to_plane", "convert_to_world",
+    "cutout", "bake_mesh", "to_plane", "to_world",
     "create_seamless_group", "set_seamless_group",
     "extract_frames", "unused_sequences", "clean_unused_sequences",
 )

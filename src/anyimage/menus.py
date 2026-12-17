@@ -3,10 +3,10 @@ from .common.image_target import is_image_object
 from .features.seamless import (
     CreateSeamlessGroup, SetSeamlessGroup, group_crypto, members, seamless_groups, selected_names,
 )
-from .features.to_plane import ConvertToPlane
+from .features.to_plane import ToPlane
 from .features.sequences import ExtractFrames
-from .features.to_world import ConvertToWorld
-from .features.color_match import MatchColorReference, SetColorReference
+from .features.to_world import ToWorld
+from .features.color_match import MatchColorRef, SetColorRef
 from .features.bake_mesh import BakeMesh
 
 
@@ -18,8 +18,8 @@ def draw_image_menu_header(layout, context):
 
 
 def draw_color_actions(layout):
-    layout.operator(SetColorReference.bl_idname, icon="EYEDROPPER")
-    layout.operator(MatchColorReference.bl_idname, icon="COLOR")
+    layout.operator(SetColorRef.bl_idname, icon="EYEDROPPER")
+    layout.operator(MatchColorRef.bl_idname, icon="COLOR")
 
 
 class ImageMenuLite(bpy.types.Menu):
@@ -29,8 +29,8 @@ class ImageMenuLite(bpy.types.Menu):
     def draw(self, context):
         layout = self.layout
         draw_image_menu_header(layout, context)
-        layout.operator(ConvertToPlane.bl_idname, icon="IMAGE_PLANE")
-        layout.operator(ConvertToWorld.bl_idname, icon="WORLD")
+        layout.operator(ToPlane.bl_idname, icon="IMAGE_PLANE")
+        layout.operator(ToWorld.bl_idname, icon="WORLD")
         draw_color_actions(layout)
 
 

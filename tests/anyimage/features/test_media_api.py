@@ -57,7 +57,7 @@ def test_match_color_ref_explicit_object_matches_operator(texture, registered_co
     np.testing.assert_array_equal(actual[..., 3], before[..., 3])
     np.testing.assert_array_equal(image_rgba(object_image_texture(other).image), before)
     assert bpy.context.object == other
-    assert bpy.ops.anyimage.match_color_reference() == {"FINISHED"}
+    assert bpy.ops.anyimage.match_color_ref() == {"FINISHED"}
     np.testing.assert_array_equal(image_rgba(object_image_texture(other).image), actual)
 
 

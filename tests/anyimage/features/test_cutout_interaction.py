@@ -76,12 +76,12 @@ def test_shape_menu_captures_selection_and_settings_before_redraw(monkeypatch, r
     monkeypatch.setattr(SelectionPath, "to_json", record_to_json)
     manager.popup_menu_pie = delayed_popup
     path = SelectionPath(points=((0, 0), (10, 0), (0, 10)))
-    ai_operators.SelectCutoutSelection.show_shape_menu(
+    ai_operators.CutoutGesture.show_shape_menu(
         context, object(), cutout_source(), path, gesture="POLYLINE",
     )
     calls = manager.pie.calls
-    local = "anyimage.create_cutout_shape"
-    ai = "anyimage.cutout_selection_to_shape"
+    local = "anyimage.cutout"
+    ai = "anyimage.cutout_ai"
     expected = [ai if ready and generate_normal else local] * 2
     assert [call[0] for call in calls] == expected + ([ai, ai] if ready else [])
     assert [call[2].shape for call in calls] == ["FLAT", "SOLID"] + (["DEPTH_SYMMETRY", "DEPTH_SOLID"] if ready else [])
@@ -107,8 +107,8 @@ def test_cutout_lasso_submission_passes_only_the_selected_path(monkeypatch):
     monkeypatch.setattr(ai_operators, "model_ready", lambda _: False)
     path = SelectionPath(points=((0, 0), (10, 0), (0, 10)))
     operator = SimpleNamespace(source_object_name=source.name, gesture="LASSO",
-                               show_shape_menu=ai_operators.SelectCutoutSelection.show_shape_menu)
-    result = cutout_main.SelectCutoutSelection._submit_selection_path(operator, context, object(), source, path)
+                               show_shape_menu=ai_operators.CutoutGesture.show_shape_menu)
+    result = cutout_main.CutoutGesture._submit_selection_path(operator, context, object(), source, path)
     assert result == {"FINISHED"}
     assert SelectionPath.from_json(window_manager.pie.calls[0][2].selection_path_json) == path
 
@@ -126,20 +126,20 @@ def test_cutout_polyline_edits_and_submits_through_shared_gesture(monkeypatch, f
     monkeypatch.setattr(image_gesture, "screen_path_to_image_pixels", lambda path, *_args: path)
     monkeypatch.setattr(ai_operators, "model_ready", lambda _: False)
     class Gesture(image_gesture.ImageGesture, SimpleNamespace):
-        confirm_on_release = cutout_main.SelectCutoutSelection.confirm_on_release
-        _submit_selection_path = cutout_main.SelectCutoutSelection._submit_selection_path
+        confirm_on_release = cutout_main.CutoutGesture.confirm_on_release
+        _submit_selection_path = cutout_main.CutoutGesture._submit_selection_path
 
     operator = Gesture(
         _source_object=source, _source_image=source.data, _source_matrix=None,
-        active_tool_id="anyimage.cutout_lasso", _path=[(0, 0)],
+        active_tool_id="anyimage.cutout", _path=[(0, 0)],
         _double_click_interval=0.35,
         _finish=Mock(),
-        show_shape_menu=ai_operators.SelectCutoutSelection.show_shape_menu,
+        show_shape_menu=ai_operators.CutoutGesture.show_shape_menu,
     )
-    cutout_main.SelectCutoutSelection._read_gesture_settings(operator, context)
+    cutout_main.CutoutGesture._read_gesture_settings(operator, context)
 
     def event(kind, value="PRESS", point=(100, 100)):
-        return cutout_main.SelectCutoutSelection.modal(operator, context, SimpleNamespace(
+        return cutout_main.CutoutGesture.modal(operator, context, SimpleNamespace(
             type=kind, value=value, mouse_region_x=point[0], mouse_region_y=point[1],
         ))
 
@@ -180,10 +180,10 @@ def test_cutout_polyline_edits_and_submits_through_shared_gesture(monkeypatch, f
 def test_cutout_polyline_cancel_cleans_preview(monkeypatch, reason):
     context = SimpleNamespace()
     operator = SimpleNamespace(
-        gesture="POLYLINE", active_tool_id="anyimage.cutout_lasso", _finish=Mock(),
+        gesture="POLYLINE", active_tool_id="anyimage.cutout", _finish=Mock(),
         _polyline_confirm_type="LEFTMOUSE",
     )
     monkeypatch.setattr(viewport, "active_view3d_tool_id", lambda _context: "other" if reason == "TOOL_SWITCH" else None)
-    result = cutout_main.SelectCutoutSelection.modal(operator, context, SimpleNamespace(type=reason, value="PRESS"))
+    result = cutout_main.CutoutGesture.modal(operator, context, SimpleNamespace(type=reason, value="PRESS"))
     assert result == {"CANCELLED"}
     operator._finish.assert_called_once_with(context)

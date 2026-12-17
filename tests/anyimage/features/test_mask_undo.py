@@ -24,7 +24,7 @@ def test_mask_commit_is_one_undo_transaction(gesture, alpha_mode):
     bpy.context.scene.collection.objects.link(shared)
     owner_name, shared_name, source_name = owner.name, shared.name, source.name
     before = image.image_pixels(source)
-    options = mask.EditImageAlpha.bl_options
+    options = mask.Mask.bl_options
     assert options == {"UNDO"}
 
     def execute(operator, context):
@@ -38,15 +38,15 @@ def test_mask_commit_is_one_undo_transaction(gesture, alpha_mode):
         return operator._complete(context, None)
 
     bpy.context.preferences.edit.use_global_undo = True
-    with patch.object(mask.EditImageAlpha, "execute", execute, create=True), patch.object(
-        mask.EditImageAlpha, "poll", classmethod(lambda cls, context: True)
+    with patch.object(mask.Mask, "execute", execute, create=True), patch.object(
+        mask.Mask, "poll", classmethod(lambda cls, context: True)
     ), patch.object(image_gesture, "screen_path_to_image_pixels", side_effect=lambda path, *args, **kwargs: path), patch.object(
         mask, "screen_path_to_image_pixels", side_effect=lambda path, *args, **kwargs: path
     ), patch.object(mask, "create_image_edit_result", wraps=mask.create_image_edit_result) as create:
-        bpy.utils.register_class(mask.EditImageAlpha)
+        bpy.utils.register_class(mask.Mask)
         try:
             bpy.ops.ed.undo_push(message="Before Mask")
-            assert bpy.ops.anyimage.edit_image_alpha("EXEC_DEFAULT", True) == {"FINISHED"}
+            assert bpy.ops.anyimage.mask("EXEC_DEFAULT", True) == {"FINISHED"}
             create.assert_called_once()
             result = bpy.data.objects[owner_name].data
             assert result.packed_file is not None and result.alpha_mode == alpha_mode
@@ -57,7 +57,7 @@ def test_mask_commit_is_one_undo_transaction(gesture, alpha_mode):
             assert bpy.data.objects[owner_name].data.alpha_mode == alpha_mode
             np.testing.assert_array_equal(image.image_pixels(bpy.data.objects[owner_name].data), before)
         finally:
-            bpy.utils.unregister_class(mask.EditImageAlpha)
+            bpy.utils.unregister_class(mask.Mask)
             for name in (owner_name, shared_name):
                 obj = bpy.data.objects.get(name)
                 if obj is not None:

@@ -12,7 +12,7 @@ class PlaneOperatorsTest(BlenderTestCase):
                               ("SEQUENCE", "Animated image requires a readable external file")):
             for duration in (1, 24):
                 source = SimpleNamespace(data=SimpleNamespace(source=kind, frame_duration=duration))
-                operator = self.to_plane.ConvertToPlane()
+                operator = self.to_plane.ToPlane()
                 with patch.object(self.to_plane, "validate_conversion"), self.assertRaisesRegex(ValueError, message):
                     next(operator.run(SimpleNamespace(object=source)))
 
@@ -22,7 +22,7 @@ class PlaneOperatorsTest(BlenderTestCase):
             context = SimpleNamespace(object=SimpleNamespace(data=SimpleNamespace(source=kind)))
             with patch.object(module, "invoke_ai_setup_if_needed", return_value={"FINISHED"}) as setup:
                 operator = Mock()
-                self.assertEqual(module.ConvertToDepthPlane.invoke(operator, context, None), {"FINISHED"})
+                self.assertEqual(module.ToDepthPlane.invoke(operator, context, None), {"FINISHED"})
                 operator.execute.assert_not_called()
                 setup.assert_called_once_with(operator, "geometry_model")
 
@@ -32,7 +32,7 @@ class PlaneOperatorsTest(BlenderTestCase):
         context = SimpleNamespace(scene=object())
         result = SimpleNamespace(file=lambda key: Path("result") / key, value={"intrinsics": Mock()})
         for kind, space, failed in (("DEPTH", "OBJECT", False), ("RELIEF", "TANGENT", False), ("DEPTH", "OBJECT", True)):
-            operator = module.ConvertToDepthPlane if kind == "DEPTH" else module.ConvertToReliefPlane
+            operator = module.ToDepthPlane if kind == "DEPTH" else module.ToReliefPlane
             color, depth, normal, material = (Mock(users=0) for _ in range(4))
             with (
                 self.subTest(kind=kind, failed=failed),

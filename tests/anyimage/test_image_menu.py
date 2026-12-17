@@ -7,11 +7,11 @@ class ImageMenuTest(BlenderTestCase):
     def test_base_menus_keep_local_actions_and_shared_product_label(self):
         for base_type, full_type, expected in (
             (self.lite_addon.ImageMenuLite, self.anyimage.ImageMenu,
-             ["anyimage.convert_to_plane", "anyimage.convert_to_world", "anyimage.set_color_reference", "anyimage.match_color_reference"]),
+             ["anyimage.to_plane", "anyimage.to_world", "anyimage.set_color_ref", "anyimage.match_color_ref"]),
             (self.lite_addon.ObjectMenuLite, self.anyimage.ObjectMenu,
-             ["anyimage.bake_mesh", "anyimage.set_color_reference", "anyimage.match_color_reference"]),
+             ["anyimage.bake_mesh", "anyimage.set_color_ref", "anyimage.match_color_ref"]),
             (self.lite_addon.TextureNodeMenuLite, self.anyimage.TextureNodeMenu,
-             ["anyimage.set_color_reference", "anyimage.match_color_reference"]),
+             ["anyimage.set_color_ref", "anyimage.match_color_ref"]),
         ):
             with self.subTest(menu=base_type.__name__):
                 calls = []
@@ -72,7 +72,7 @@ class ImageMenuTest(BlenderTestCase):
                     self.anyimage.ImageMenu.draw(SimpleNamespace(layout=layout), context)
                 actions = {call.args[0]: call.kwargs for call in layout.operator.call_args_list}
                 self.assertIn(action, actions)
-                self.assertEqual(actions["anyimage.upscale_image"]["text"], "Upscale (1280 × 960)")
+                self.assertEqual(actions["anyimage.upscale"]["text"], "Upscale (1280 × 960)")
                 self.assertEqual(layout.operator_context, "INVOKE_DEFAULT")
 
     def test_image_operators_accept_jobs_while_processing(self):
@@ -81,9 +81,9 @@ class ImageMenuTest(BlenderTestCase):
                                    data=SimpleNamespace(size=(640, 480), source="FILE", is_editable=True, get={}.get)),
         )
         operators = (
-            self.to_depth_plane.ConvertToDepthPlane,
-            self.to_depth_plane.ConvertToReliefPlane,
-            self.remove_bg.RemoveImageBackground,
+            self.to_depth_plane.ToDepthPlane,
+            self.to_depth_plane.ToReliefPlane,
+            self.remove_bg.RemoveBg,
         )
 
         for busy, expected in ((False, True), (True, True)):

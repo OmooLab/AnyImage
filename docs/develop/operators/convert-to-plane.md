@@ -1,6 +1,6 @@
 # 转为面片、转为凹凸面与转为浮雕
 
-普通面片入口位于 `features/plane.py`。凹凸面与浮雕共用 `features/depth_plane.py` 的 `depth_plane_job()`。三种面片都由 `common/conversion.py` 创建网格、配置修改器并替换源 Image Empty。三个 Python 接口均返回 Job，结果是新网格对象。
+普通面片入口位于 `features/plane.py`。凹凸面与浮雕共用 `features/depth_plane.py` 的 `_depth_plane_job()`。三种面片都由 `common/conversion.py` 创建网格、配置修改器并替换源 Image Empty。三个 Python 接口均返回 Job，新网格继承源物体的全部集合。若源物体由多个场景共享，先在当前场景创建独立副本。
 
 ```mermaid
 flowchart TD

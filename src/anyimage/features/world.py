@@ -4,7 +4,7 @@ import bpy
 
 from ..common.color_image import material_color_image
 from ..common.animation import current_frame
-from ..common.conversion import conversion_context
+from ..common.conversion import validate_conversion
 from ..common.image import image_size, image_rgba, is_image_empty
 from ..common.image_target import push_edit_undo
 from ..common.panorama import create_panorama_world, panorama_crop_bounds, report_panorama_crop
@@ -13,12 +13,13 @@ from ..common.viewport import apply_material_preview
 
 def convert_to_world(source):
     """Replace an Image Empty with the scene World from its centered 2:1 crop and return the World."""
-    world = _convert_to_world(conversion_context(source), source)
+    world = _convert_to_world(bpy.context, source)
     push_edit_undo(ConvertToWorld.bl_label)
     return world
 
 
 def _convert_to_world(context, source, operator=None):
+    validate_conversion(context, source)
     with current_frame(source) as image:
         bounds = panorama_crop_bounds(*image.size)
         if operator is not None:

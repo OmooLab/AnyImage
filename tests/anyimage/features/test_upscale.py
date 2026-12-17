@@ -21,7 +21,7 @@ class UpscaleOperatorTest(BlenderTestCase):
         ) as setup:
             result = operator.invoke(None, None)
 
-        setup.assert_called_once_with(operator)
+        setup.assert_called_once_with(operator, "upscale_model")
         self.assertIs(result, expected)
 
     def test_upscale_operator_runs_immediately_when_ai_is_ready(self):
@@ -69,7 +69,7 @@ def test_upscale_result_replacement_undo_restores_source(tmp_path, shared, float
         operator = image_job_state(UpscaleImage)
         steps = operator.run(SimpleNamespace(object=owner))
         with (
-            patch("anyimage.features.upscale.model_job_parameters", return_value={}),
+            patch("anyimage.features.upscale.model_job_parameters", side_effect=lambda model: {"model": model}),
             patch("anyimage.features.upscale.prepare_still", return_value=None),
         ):
             next_call(steps)

@@ -59,7 +59,7 @@ def test_geometry_job_caps_hdr_before_submission_and_cleans_failed_input(module,
     monkeypatch.setattr(ai, "configured_model", lambda name, preferences: "MOGE3_VITL")
     monkeypatch.setattr(ai, "addon_preferences", lambda context: SimpleNamespace(geometry_resolution_level=2, geometry_refine_steps=3))
     monkeypatch.setattr(operator, "poll", classmethod(lambda cls, context: True))
-    monkeypatch.setattr(module, "invoke_ai_setup_if_needed", lambda _operator: None)
+    monkeypatch.setattr(module, "invoke_ai_setup_if_needed", lambda _operator, _model: None)
     owner = bpy.data.objects.new("Native validation source", None)
     image = bpy.data.images.new("Native validation image", width=4, height=3, alpha=True, float_buffer=True)
     image.alpha_mode = "PREMUL"

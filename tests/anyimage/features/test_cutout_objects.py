@@ -510,7 +510,7 @@ def test_cutout_api_uses_current_settings_and_keeps_one_job(api_source, shape, m
         yield .5, "Processing"
         return Mock(value={"intrinsics": "Camera"})
 
-    monkeypatch.setattr("anyimage.common.ai.ai_ready", lambda: True)
+    monkeypatch.setattr(ai_operators, "model_ready", lambda name: name == "geometry_model")
     monkeypatch.setattr(ai_operators, "geometry_job_parameters", lambda _: {})
     monkeypatch.setattr(runtime, "call", predict)
     with (
@@ -543,6 +543,7 @@ def test_cutout_api_rejects_invalid_input_before_ai_or_scene_changes(api_source)
 @pytest.mark.parametrize("switch_selection", [False, True])
 def test_job_creates_cutout_after_source_is_deleted(tmp_path, monkeypatch, switch_selection):
     from types import SimpleNamespace
+    from anyimage.common.image_target import object_image_texture
     from anyimage.features.cutout import ai_operators
     from tests.support.image_texture import image_job_state, resume_job
     from PIL import Image
@@ -550,6 +551,10 @@ def test_job_creates_cutout_after_source_is_deleted(tmp_path, monkeypatch, switc
     bpy.ops.wm.read_factory_settings(use_empty=True)
     image = bpy.data.images.new("Crop source", 32, 32, alpha=True)
     image.pixels.foreach_set(np.tile(np.array([.5, .2, .1, 1], np.float32), 32 * 32))
+    bpy.context.scene.view_settings.view_transform = "AgX"
+    prefs = SimpleNamespace(color_compensation=.6)
+    monkeypatch.setattr("anyimage.preferences.addon_preferences", lambda context=None: prefs)
+    expected = image_data.image_rgba(create_material_color_image(image))[0, 0]
     owner = bpy.data.objects.new("Cutout placement", None)
     owner.empty_display_type = "IMAGE"
     owner.data = image
@@ -573,6 +578,8 @@ def test_job_creates_cutout_after_source_is_deleted(tmp_path, monkeypatch, switc
         assert next(steps).name == "generate_cutout_artifacts"
     assert origin.spaces.active.shading.type == "SOLID"
     try:
+        prefs.color_compensation = 0
+        bpy.context.scene.view_settings.view_transform = "Standard"
         bpy.data.objects.remove(owner, do_unlink=True)
         bpy.data.images.remove(image)
         if switch_selection:
@@ -594,6 +601,7 @@ def test_job_creates_cutout_after_source_is_deleted(tmp_path, monkeypatch, switc
         else:
             assert bpy.context.object == obj
         assert obj.type == "MESH" and obj.active_material.name == "Crop source"
+        np.testing.assert_array_equal(image_data.image_rgba(object_image_texture(obj).image)[12, 12], expected)
         np.testing.assert_allclose(obj.matrix_world.translation, (2, 3, 4), atol=.1)
         assert bpy.ops.ed.undo() == {"FINISHED"}
         assert "Cutout placement" not in bpy.data.objects

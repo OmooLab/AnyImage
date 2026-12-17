@@ -72,7 +72,7 @@ def test_entry_crops_arbitrary_aspect_before_submitting_and_warns(source, monkey
 
     monkeypatch.setattr(panorama_feature, "geometry_job_parameters", lambda _: {})
     monkeypatch.setattr(panorama_feature, "create_panorama", lambda *_: None)
-    monkeypatch.setattr(panorama_feature, "invoke_ai_setup_if_needed", lambda _operator: None)
+    monkeypatch.setattr(panorama_feature, "invoke_ai_setup_if_needed", lambda _operator, _model: None)
     monkeypatch.setattr(runtime, "can_submit", lambda: True)
     monkeypatch.setattr(runtime, "call", submit)
     bpy.utils.register_class(panorama_feature.ConvertToPanorama)
@@ -86,6 +86,7 @@ def test_entry_crops_arbitrary_aspect_before_submitting_and_warns(source, monkey
 @pytest.mark.parametrize("image_source,size", [("MOVIE", (1, 32)), ("SEQUENCE", (32, 16)), ("FILE", (1, 32))])
 def test_direct_execution_rejects_invalid_input(image_source, size, monkeypatch):
     setup = Mock()
+    monkeypatch.setattr(panorama_feature, "validate_conversion", lambda *_: None)
     monkeypatch.setattr(panorama_feature, "invoke_ai_setup_if_needed", setup)
     obj = SimpleNamespace(data=SimpleNamespace(source=image_source, size=size))
     shading = SimpleNamespace(type="SOLID", use_scene_world=False)

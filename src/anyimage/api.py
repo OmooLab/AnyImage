@@ -1,13 +1,13 @@
 """Public Python API for Any Image in Blender.
 
-Use on_done(job) in the interactive UI or job.wait() in background mode.
+For functions returning a Job, use on_done(job) in the UI or job.wait() in background mode.
 """
 
 from .features.ai_setup import download_model, download_required_models, setup_ai_server, unload_models
 from .features.bake_mesh.operators import bake_mesh
 from .features.clipboard.operators import paste_clipboard_image
 from .features.color_match.operators import match_color_reference, set_color_reference
-from .features.cutout.operators import cutout
+from .features.cutout.ai_operators import cutout
 from .features.depth_plane import convert_to_depth_plane, convert_to_relief_plane
 from .features.frame.operators import frame
 from .features.mask import mask

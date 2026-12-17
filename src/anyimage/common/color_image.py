@@ -25,14 +25,18 @@ VIEW_TRANSFORM_COLOR_SPACES = (
 )
 
 
-def material_color_space_name(scene):
+def color_compensation(scene) -> tuple[str, float]:
+    """Capture the view color space and compensation strength for one conversion."""
+    from ..preferences import addon_preferences
+
+    factor = getattr(addon_preferences(), "color_compensation", 0.3)
     view_settings = getattr(scene, "view_settings", None)
     view_transform = getattr(view_settings, "view_transform", "")
     normalized = str(view_transform).strip().casefold()
     for view_name, color_space in VIEW_TRANSFORM_COLOR_SPACES:
         if normalized.startswith(view_name.casefold()):
-            return color_space
-    return "sRGB"
+            return color_space, factor
+    return "sRGB", factor
 
 
 def _view_processor(space):
@@ -45,14 +49,11 @@ def _view_processor(space):
     return config.getProcessor(space, "scene_linear").getDefaultCPUProcessor()
 
 
-def compensated_rgba(rgba, scene):
+def compensated_rgba(rgba, space, factor):
     """Return straight scene-linear colors, or None for plain sRGB."""
     from concurrent.futures import ThreadPoolExecutor
-    from ..preferences import addon_preferences
     from .color_space import srgb_to_linear_rgb
 
-    factor = getattr(addon_preferences(), "color_compensation", 0.3)
-    space = material_color_space_name(scene)
     if not factor or space == "sRGB":
         return None
     processor = _view_processor(space)
@@ -274,17 +275,17 @@ def create_material_color_image(source, bounds=None, rgba=None, *, linear=False)
     return create_crop_color_image(image_base_name(source), ImageFormat.capture(source), cropped, linear=linear)
 
 
-def material_highlight_threshold(source, rgba, scene, *, panorama=False):
+def material_highlight_threshold(source, rgba, compensation, *, panorama=False):
     """Evaluate the full source using the material crop's color interpretation."""
     if not source.is_float:
-        linear = compensated_rgba(rgba, scene)
+        linear = compensated_rgba(rgba, *compensation)
         if linear is not None:
             return _highlight_threshold(linear, panorama)
     space = "Linear Rec.709" if source.is_float else "sRGB"
     return estimate_highlight_threshold(source, rgba=rgba, material_space=space, panorama=panorama)
 
 
-def write_material_color(path, fmt, rgba):
+def write_material_color(path, fmt, rgba, compensation=None):
     """An explicit EXR path requires linear output. A stem allows PNG fallback."""
     from .hdr_image import save_hdr_image
 
@@ -296,7 +297,9 @@ def write_material_color(path, fmt, rgba):
     if require_linear and fmt.color_space == "Linear Rec.709":
         save_hdr_image(rgba, path, depth="16")
         return path
-    linear = compensated_rgba(rgba, bpy.context.scene)
+    if compensation is None:
+        compensation = color_compensation(bpy.context.scene)
+    linear = compensated_rgba(rgba, *compensation)
     if linear is None and require_linear:
         from .color_space import srgb_to_linear_rgb
 
@@ -329,11 +332,11 @@ def load_material_color(path, name, fmt, *, sequence=False):
         raise
 
 
-def create_crop_color_image(name, fmt, cropped, *, linear=False):
+def create_crop_color_image(name, fmt, cropped, compensation=None, *, linear=False):
     """Pack a captured material crop without accessing its source datablock."""
     with tempfile.TemporaryDirectory(prefix="anyimage-color-") as directory:
         filename = "color.exr" if linear else "color"
-        path = write_material_color(Path(directory) / filename, fmt, cropped)
+        path = write_material_color(Path(directory) / filename, fmt, cropped, compensation)
         return load_material_color(path, name, fmt)
 
 

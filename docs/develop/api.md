@@ -17,14 +17,14 @@ def on_cutout(job):
         print(job.state, job.error)
 
 source = bpy.context.active_object
-job = anyimage.cutout(source, shape="SOLID", generate_normal=False, on_done=on_cutout)
+job = anyimage.cutout(source, shape="SOLID", on_done=on_cutout)
 ```
 
 `cutout` 保留原图，默认按整张图的透明度生成 `FLAT`。指定 `points` 时传至少三个像素坐标，原点在左上角。`mode` 可选 `BALLOON` 或 `SHELL`。
 
-可用 `edge_length`、`alpha_threshold` 和 `fine_outline` 单独设置边长、透明度阈值和精细轮廓。省略时沿用场景工具设置。面片和体块可用 `generate_normal` 控制 AI 法线，深度形状始终请求法线。
+可用 `edge_length`、`alpha_threshold` 和 `fine_outline` 单独设置边长、透明度阈值和精细轮廓。省略时沿用场景工具设置。Lite 支持 `FLAT` 和 `SOLID`。完整版还可以用 `generate_normal` 控制这两种形状的 AI 法线，深度形状始终请求法线。
 
-**交互模式**用 `on_done(job)` 接收结果。纯本地分支可能立即完成，回调中直接使用传入的 `job`。需要取消时调用 `job.cancel()`。
+**交互模式**下，Blender 主线程通过定时器推进任务。需要完成通知时传 `on_done`，也可以保留 Job，稍后检查 `job.done`。本地任务可能在函数返回前完成，回调里直接读取传入的 `job`。取消任务用 `job.cancel()`。
 
 **后台脚本**可用 `job.wait()` 取得结果，失败或取消时抛出 `RuntimeError`。下面的例子使用已配置 AI 的完整版，`source` 为图像空物体。
 

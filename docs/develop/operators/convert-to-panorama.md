@@ -3,7 +3,7 @@
 两种转换都读取 Image Empty 当前帧最大的居中 2:1 区域，由 `common/panorama.py` 创建世界环境。
 
 - `features/world.py` 中的 `ConvertToWorld` 和 `anyimage.convert_to_world(source)` 同步创建并设置 World，成功后移除源 Empty。API 返回新 World。
-- `features/panorama.py` 中的 `ConvertToPanorama` 和 `anyimage.convert_to_panorama(source)` 共用 `panorama_job()`，将等距柱状图转换为径向深度表面。API 返回 Job，结果是与 World 共用颜色贴图的全景物体。
+- `features/panorama.py` 中的 `ConvertToPanorama` 和 `anyimage.convert_to_panorama(source)` 共用 `_panorama_job()`，将等距柱状图转换为径向深度表面。API 返回 Job，结果是与 World 共用颜色贴图的全景物体。
 
 ```mermaid
 flowchart TD

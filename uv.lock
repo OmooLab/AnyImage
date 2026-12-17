@@ -41,7 +41,7 @@ models = [
 
 [package.metadata]
 requires-dist = [
-    { name = "blendjob", specifier = "==0.3.0" },
+    { name = "blendjob", specifier = "==0.3.1" },
     { name = "numpy", specifier = ">=1.26,<2.0" },
 ]
 
@@ -92,11 +92,11 @@ wheels = [
 
 [[package]]
 name = "blendjob"
-version = "0.3.0"
+version = "0.3.1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/d7/ef/a761e2eadf5be33bad436a56de7da1ba12a6c9c7e0789607b9a73a1b7802/blendjob-0.3.0.tar.gz", hash = "sha256:083c191889332632c5f3647fd0bceb7a15c006901d4daa59016715ff3d08d8f4", size = 42381, upload-time = "2026-12-17T05:44:53.024Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b8/27/cb10f6960234253ee66a171a9bd618073bb25756c791ae61f8a3233fdbd5/blendjob-0.3.1.tar.gz", hash = "sha256:65637434ff5ee8dec18a52581dfa2a5268a9d7ff5432748507e887a1fd93d7cf", size = 42393, upload-time = "2026-12-17T06:40:55.452Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/de/90/a7ca878789b66f7f630716e014eedca2ab997069d2cbdce1d277c2c34623/blendjob-0.3.0-py3-none-any.whl", hash = "sha256:3d452c56f4b2ab355e440773dc38a8c46761045a1aac30a62135b34c6757b43d", size = 50985, upload-time = "2026-12-17T05:44:52.21Z" },
+    { url = "https://files.pythonhosted.org/packages/a1/29/31a00cb25241e3f691d25ab1d55839075d24cea3497710fdb2cb491b1e62/blendjob-0.3.1-py3-none-any.whl", hash = "sha256:c93f935b55b75422691904b7991893a3ea4b88e33c0110b9e4b69e2b1268e89d", size = 51004, upload-time = "2026-12-17T06:40:54.489Z" },
 ]
 
 [[package]]

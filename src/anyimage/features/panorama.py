@@ -10,7 +10,9 @@ import numpy as np
 from ..ai_preferences import configured_max_ai_input_size
 from ..common.bake import BAKE_MARGIN, bake_context
 from ..common.ai import geometry_job_parameters, invoke_ai_setup_if_needed
-from ..common.color_image import load_material_color, material_highlight_threshold, write_material_color
+from ..common.color_image import (
+    color_compensation, load_material_color, material_highlight_threshold, write_material_color,
+)
 from ..common.depth_geometry import depth_data_name, load_geometry_image, normal_data_name
 from ..common.animation import current_frame
 from ..common.image import image_size, ImageFormat, image_base_name, image_pixels, image_rgba, is_image_empty
@@ -18,7 +20,7 @@ from ..common.image_input import prepare_ai_input
 from ..common.image_target import prepare_image_undo, push_edit_undo
 from ..common.material import create_image_material
 from ..common.node import load_node_group, set_modifier_input
-from ..common.conversion import conversion_context, conversion_source, finalize_object_result
+from ..common.conversion import conversion_source, finalize_object_result, validate_conversion
 from ..common.panorama import create_panorama_world, panorama_crop_bounds, report_panorama_crop
 from ..common.viewport import apply_material_preview
 from ..runtime import JobOperator, runtime
@@ -94,12 +96,11 @@ def bake_panorama_normal(context, obj, normal, depth):
 
 def convert_to_panorama(source, *, on_done=None):
     """Return a Job replacing an Image Empty with a panorama mesh and setting the matching World."""
-    return runtime.submit(_panorama_job(source), on_done=on_done)
+    return runtime.submit(_panorama_job(bpy.context, source), on_done=on_done)
 
 
-def _panorama_job(source, context=None, operator=None):
-    if context is None:
-        context = conversion_context(source)
+def _panorama_job(context, source, operator=None):
+    validate_conversion(context, source)
     source_image = source.data
     size = image_size(source_image)
     bounds = panorama_crop_bounds(*size)
@@ -116,11 +117,12 @@ def _panorama_job(source, context=None, operator=None):
                 path=directory / "input.npy", max_input_size=configured_max_ai_input_size(context), panorama=True,
             )
             color_format = ImageFormat.capture(image)
+            compensation = color_compensation(scene)
             left, top, right, bottom = bounds
             highlight_threshold = None
             if (right - left, bottom - top) != tuple(image.size):
-                highlight_threshold = material_highlight_threshold(image, rgba, context.scene, panorama=True)
-            color_path = write_material_color(directory / "color", color_format, rgba[top:bottom, left:right])
+                highlight_threshold = material_highlight_threshold(image, rgba, compensation, panorama=True)
+            color_path = write_material_color(directory / "color", color_format, rgba[top:bottom, left:right], compensation)
             parameters["input"] = str(input_path)
 
         del rgba
@@ -155,7 +157,6 @@ def create_panorama(context, source, result, color_path, color_format, highlight
         mesh.from_pydata([(0, 0, 0)], [], [], shade_flat=False)
         mesh.materials.append(material)
         obj = bpy.data.objects.new(source.name, mesh)
-        context.collection.objects.link(obj)
         obj.location = source.matrix_world.translation
         obj.scale = source.matrix_world.to_scale()
         obj.visible_shadow = False
@@ -170,7 +171,10 @@ def create_panorama(context, source, result, color_path, color_format, highlight
             set_modifier_input(modifier, name, value)
         set_modifier_input(modifier, "Horizon Bend", 0.0)
         obj.update_tag(refresh={"DATA"})
+        # Evaluate the mesh even when the source collections are excluded from the view layer.
+        context.scene.collection.objects.link(obj)
         bake_panorama_normal(context, obj, normal, depth)
+        context.scene.collection.objects.unlink(obj)
         set_modifier_input(modifier, "Horizon Bend", -0.1)
         obj.update_tag(refresh={"DATA"})
         world = create_panorama_world(source.data, color, panorama_object=obj)
@@ -208,9 +212,9 @@ class ConvertToPanorama(JobOperator, bpy.types.Operator):
         return is_image_empty(context.object) and runtime.can_submit()
 
     def invoke(self, context, event):
-        setup = invoke_ai_setup_if_needed(self)
+        setup = invoke_ai_setup_if_needed(self, "geometry_model")
         return setup if setup is not None else self.execute(context)
 
     def run(self, context):
-        yield from _panorama_job(context.object, context, self)
+        yield from _panorama_job(context, context.object, self)
         return "Panorama is ready"

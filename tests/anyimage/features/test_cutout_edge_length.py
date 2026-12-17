@@ -128,6 +128,7 @@ def test_effective_length_report_and_geometry_build_share_value():
     source = source_plane(display_size=1000)
     source.bounds = (-500, 500, -500, 500)
     source.image_format = Mock()
+    source.compensation = ("sRGB", 0)
     source.image_name = "source"
     source.rgba = np.ones((10, 10, 4))
     selection = SelectionMask(np.ones((10, 10)), (0, 0, 10, 10))

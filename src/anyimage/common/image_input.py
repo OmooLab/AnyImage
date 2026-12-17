@@ -7,11 +7,26 @@ import tempfile
 
 import numpy as np
 
+from ..ai_preferences import MAX_MAX_AI_INPUT_SIZE
 from .animation import frame_path
 from .image import byte_pixels
 from .color_space import linear_rgb_to_srgb
 from .hdr_image import is_hdr_source, source_encoded_rgba
-from ..ai_preferences import limited_image_size
+
+
+def limited_image_size(image_size, max_input_size):
+    """Fit a model input to the configured longest edge without upscaling."""
+    width, height = map(int, image_size)
+    if width < 1 or height < 1:
+        raise ValueError("Image dimensions must be positive")
+    maximum = int(max_input_size)
+    if not 1 <= maximum <= MAX_MAX_AI_INPUT_SIZE:
+        raise ValueError(f"Maximum AI Input Size must be between 1 and {MAX_MAX_AI_INPUT_SIZE} pixels")
+    longest = max(width, height)
+    if longest <= maximum:
+        return width, height
+    scale = maximum / longest
+    return max(1, round(width * scale)), max(1, round(height * scale))
 
 
 def build_hdr_recognition_rgba(rgba, alpha_mode):

@@ -53,6 +53,12 @@ def test_conversion_returns_result_without_changing_other_selection(source, tmp_
     monkeypatch.setattr(depth_plane, "geometry_job_parameters", lambda _: {})
     monkeypatch.setattr(panorama, "geometry_job_parameters", lambda _: {})
     monkeypatch.setattr(anyimage.runtime, "call", predict)
+    collections = {bpy.data.collections.new(name) for name in ("Foreground", "Props")}
+    for collection in collections:
+        bpy.context.scene.collection.children.link(collection)
+        bpy.context.view_layer.layer_collection.children[collection.name].exclude = True
+        collection.objects.link(source)
+    bpy.context.collection.objects.unlink(source)
     other = bpy.context.object
     image, name = source.data, source.name
     done = []
@@ -61,6 +67,7 @@ def test_conversion_returns_result_without_changing_other_selection(source, tmp_
     assert result == job.result and done == [job] and not anyimage.runtime.jobs
     assert bpy.context.object == other and other.select_get() and other.data == image
     assert result == bpy.data.objects[name]
+    assert set(result.users_collection) == collections
     assert result.modifiers[0].node_group.name == group
     if group == "O Depth Panorama":
         world = bpy.context.scene.world
@@ -74,6 +81,19 @@ def test_convert_to_world_returns_world_without_changing_other_selection(source)
     world = anyimage.convert_to_world(source)
     assert world == bpy.context.scene.world and name not in bpy.data.objects
     assert bpy.context.object == other and other.select_get() and other.data == image
+
+
+def test_conversion_rejects_source_shared_between_scenes(source):
+    other = bpy.data.scenes.new("Other")
+    other.collection.objects.link(source)
+    with pytest.raises(ValueError, match="Make a copy"):
+        anyimage.convert_to_world(source)
+    for convert in (anyimage.convert_to_plane, anyimage.convert_to_depth_plane,
+                    anyimage.convert_to_relief_plane, anyimage.convert_to_panorama):
+        with pytest.raises(RuntimeError, match="Make a copy"):
+            convert(source).wait()
+    assert set(source.users_scene) == {bpy.context.scene, other}
+    assert not bpy.context.scene.world and not bpy.data.meshes
 
 
 def test_invalid_conversion_never_uses_active_image(source):
@@ -95,6 +115,18 @@ def test_plane_job_uses_pending_source_transform(source):
     other.location = (4, 5, 6)
     plane = anyimage.convert_to_plane(other).wait()
     assert tuple(plane.location) == (4, 5, 6)
+
+
+def test_plane_keeps_excluded_collection_without_selecting_result(source):
+    collection = bpy.data.collections.new("Excluded")
+    bpy.context.scene.collection.children.link(collection)
+    collection.objects.link(source)
+    bpy.context.collection.objects.unlink(source)
+    bpy.context.view_layer.layer_collection.children[collection.name].exclude = True
+    bpy.context.view_layer.objects.active = None
+    plane = anyimage.convert_to_plane(source).wait()
+    assert plane.users_collection == (collection,)
+    assert bpy.context.object is None
 
 
 @pytest.mark.parametrize("convert", [lambda obj: anyimage.convert_to_plane(obj).wait(), anyimage.convert_to_world])

@@ -12,7 +12,7 @@ from ..common.animation import save_frames, sequence_frame, sequence_source
 from ..common.hdr_image import is_hdr_source, source_encoded_rgba
 from ..common.image import create_image_edit_result, image_size, image_rgba, is_animated_image
 from ..common.image_input import edit_inputs, prepare_ai_input, save_ai_input
-from ..common.image_target import ImageEditTarget, editable_ai_image, push_edit_undo
+from ..common.image_target import ImageEditTarget, editable_image, push_edit_undo
 
 UPSCALE_FACTOR = 2
 
@@ -110,14 +110,21 @@ def prepare_still(image, rgba, path):
 
 def upscale(target, *, on_done=None):
     """Return a Job that doubles the resolution and returns the edited object or shader texture node."""
-    return runtime.submit(_upscale_job(source=target), on_done=on_done)
+    return runtime.submit(_upscale_job(target), on_done=on_done)
 
 
-def _upscale_job(*, context=None, source=None):
-    model = configured_model("upscale_model", addon_preferences(context))
-    parameters = model_job_parameters(model)
-    max_input_size = configured_max_ai_input_size(context)
-    target = ImageEditTarget.bind(context) if context is not None else ImageEditTarget.from_source(source)
+def _upscale_parameters(context):
+    model = configured_model(UpscaleImage.model_property, addon_preferences(context))
+    return model_job_parameters(model)
+
+
+def _upscale_job(source):
+    parameters = _upscale_parameters(bpy.context)
+    yield from _upscale(ImageEditTarget.from_source(source), parameters, configured_max_ai_input_size(bpy.context))
+    return source
+
+
+def _upscale(target, parameters, max_input_size):
     image = target.image
     size = image_size(image)
     if not upscale_input_size_allowed(image, size, max_input_size):
@@ -143,10 +150,10 @@ def _upscale_job(*, context=None, source=None):
             )
             target.commit(output, prepare_undo=True)
     push_edit_undo(UpscaleImage.bl_label)
-    return model if context is not None else source
 
 
 class UpscaleImage(ImageEditJob, bpy.types.Operator):
+    model_property = "upscale_model"
     bl_idname = "anyimage.upscale_image"
     bl_label = "Upscale"
     bl_description = "Upscale the image by 2x with an AI model"
@@ -155,7 +162,7 @@ class UpscaleImage(ImageEditJob, bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        image = editable_ai_image(context)
+        image = editable_image(context)
         if image is None:
             return False
         try:
@@ -169,8 +176,9 @@ class UpscaleImage(ImageEditJob, bpy.types.Operator):
         )
 
     def run(self, context):
-        model = yield from _upscale_job(context=context)
-        model_label = UPSCALE_MODELS[model].label
+        parameters = _upscale_parameters(context)
+        yield from _upscale(ImageEditTarget.bind(context), parameters, configured_max_ai_input_size(context))
+        model_label = UPSCALE_MODELS[parameters["model"]].label
         return bpy.app.translations.pgettext_iface("Image is upscaled with {model}").format(model=model_label)
 
 

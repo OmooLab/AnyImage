@@ -4,7 +4,9 @@ import bpy
 import numpy as np
 import pytest
 
-from anyimage.common.color_image import estimate_highlight_threshold, material_color_image, material_highlight_threshold
+from anyimage.common.color_image import (
+    color_compensation, estimate_highlight_threshold, material_color_image, material_highlight_threshold,
+)
 from anyimage.common.image import image_rgba
 from anyimage.common.material import create_image_material
 
@@ -118,7 +120,7 @@ def test_cropped_material_inherits_full_source_threshold(view, panorama, floatin
     with material_color_image(source) as full:
         full_material = create_image_material(full, panorama=panorama)
     with material_color_image(source, bounds=(15, 10, 45, 30)) as cropped:
-        threshold = material_highlight_threshold(source, before, bpy.context.scene, panorama=panorama)
+        threshold = material_highlight_threshold(source, before, color_compensation(bpy.context.scene), panorama=panorama)
         cropped_material = create_image_material(cropped, highlight_threshold=threshold, panorama=panorama)
         assert layer_threshold(cropped_material) == pytest.approx(layer_threshold(full_material), rel=.002)
         assert estimate_highlight_threshold(cropped, panorama=panorama) != pytest.approx(

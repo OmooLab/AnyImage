@@ -62,6 +62,25 @@ def test_mask_uses_polygon_and_scene_mode(source):
         bpy.utils.unregister_class(anyimage.Settings)
 
 
+@pytest.mark.parametrize("alpha_mode", ["NONE", "CHANNEL_PACKED"])
+def test_mask_enables_transparency(source, alpha_mode):
+    source.data.alpha_mode = alpha_mode
+    source.use_empty_image_alpha = False
+    mask(source, [(0, 0), (6, 0), (6, 8), (0, 8)], mode="SET")
+    assert source.use_empty_image_alpha and source.data.alpha_mode == "STRAIGHT"
+    alpha = image_rgba(source.data)[..., 3]
+    assert alpha[4, 2] == 1 and alpha[4, 10] == 0
+
+
+def test_zero_strength_color_match_leaves_texture_untouched(source):
+    material = bpy.data.materials.new("Match")
+    material.use_nodes = True
+    node = material.node_tree.nodes.new("ShaderNodeTexImage")
+    node.image = source.data
+    assert anyimage.match_color_reference(node, color=0, lightness=0).wait() == node
+    assert node.image == source.data and "anyimage_identity" not in node
+
+
 def test_rectify_orders_unordered_corners_and_estimates_aspect(source):
     original = image_rgba(source.data)
     points = [(10, 5), (2, 1), (2, 5), (10, 1)]
@@ -179,3 +198,25 @@ def test_frame_rejects_layers_from_another_scene(source):
     with pytest.raises(RuntimeError, match="scene"):
         frame(source, layers=[layer]).wait()
     assert source.data == original and scene.objects.get("Layer") == layer
+
+
+@pytest.mark.parametrize("shared", ["active", "layer"])
+def test_frame_preserves_objects_shared_between_scenes(source, shared):
+    layer = image_empty("Layer")
+    original = source.data
+    other = bpy.data.scenes.new("Other")
+    other.collection.objects.link(source if shared == "active" else layer)
+    with pytest.raises(RuntimeError, match="Make a copy"):
+        frame(source, layers=[layer]).wait()
+    assert source.data == original and bpy.context.scene.objects.get("Layer") == layer
+
+
+def test_frame_rechecks_shared_layer_before_removal(sequence, tmp_path):
+    layer = image_empty("Layer")
+    original = sequence.data
+    job = frame(sequence, layers=[layer])
+    bpy.data.scenes.new("Other").collection.objects.link(layer)
+    with pytest.raises(RuntimeError, match="Make a copy"):
+        job.wait()
+    assert sequence.data == original and len(layer.users_scene) == 2
+    assert not (tmp_path / "AnyImage/clip_frame").exists()

@@ -56,21 +56,6 @@ def configured_max_ai_input_size(context=None):
     return min(max(value, MIN_MAX_AI_INPUT_SIZE), MAX_MAX_AI_INPUT_SIZE)
 
 
-def limited_image_size(image_size, max_input_size):
-    """Fit a model input to the configured longest edge without upscaling."""
-    width, height = map(int, image_size)
-    if width < 1 or height < 1:
-        raise ValueError("Image dimensions must be positive")
-    maximum = int(max_input_size)
-    if not 1 <= maximum <= MAX_MAX_AI_INPUT_SIZE:
-        raise ValueError(f"Maximum AI Input Size must be between 1 and {MAX_MAX_AI_INPUT_SIZE} pixels")
-    longest = max(width, height)
-    if longest <= maximum:
-        return width, height
-    scale = maximum / longest
-    return max(1, round(width * scale)), max(1, round(height * scale))
-
-
 def supports_coreml():
     return sys.platform == "darwin" and platform.machine().lower() in {
         "arm64",

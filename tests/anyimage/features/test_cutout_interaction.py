@@ -59,7 +59,7 @@ def cutout_source(name="Source", size=(2048, 1024)):
 def test_shape_menu_captures_selection_and_settings_before_redraw(monkeypatch, ready, generate_normal):
     manager = WindowManager()
     context = cutout_context(manager, edge_length=0.05, generate_normal=generate_normal, alpha_threshold=0.1)
-    monkeypatch.setattr(ai_operators, "ai_ready", lambda: ready)
+    monkeypatch.setattr(ai_operators, "model_ready", lambda name: name == "geometry_model" and ready)
     original_to_json = SelectionPath.to_json
     serialized = []
 
@@ -104,7 +104,7 @@ def test_cutout_lasso_submission_passes_only_the_selected_path(monkeypatch):
     source = cutout_source()
     window_manager = WindowManager()
     context = cutout_context(window_manager)
-    monkeypatch.setattr(ai_operators, "ai_ready", lambda: False)
+    monkeypatch.setattr(ai_operators, "model_ready", lambda _: False)
     path = SelectionPath(points=((0, 0), (10, 0), (0, 10)))
     operator = SimpleNamespace(source_object_name=source.name, gesture="LASSO",
                                show_shape_menu=ai_operators.SelectCutoutSelection.show_shape_menu)
@@ -124,7 +124,7 @@ def test_cutout_polyline_edits_and_submits_through_shared_gesture(monkeypatch, f
     monkeypatch.setattr(image_gesture.time, "monotonic", lambda: 1.0)
     monkeypatch.setattr(image_gesture, "image_empty_bounds", lambda _source: None)
     monkeypatch.setattr(image_gesture, "screen_path_to_image_pixels", lambda path, *_args: path)
-    monkeypatch.setattr(ai_operators, "ai_ready", lambda: False)
+    monkeypatch.setattr(ai_operators, "model_ready", lambda _: False)
     class Gesture(image_gesture.ImageGesture, SimpleNamespace):
         confirm_on_release = cutout_main.SelectCutoutSelection.confirm_on_release
         _submit_selection_path = cutout_main.SelectCutoutSelection._submit_selection_path

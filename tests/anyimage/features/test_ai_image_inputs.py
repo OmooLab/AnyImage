@@ -8,9 +8,8 @@ import pytest
 from PIL import Image
 
 from anyimage.common import ai
-from anyimage.ai_preferences import limited_image_size
 from anyimage.common.image import image_rgba
-from anyimage.common.image_input import prepare_ai_input
+from anyimage.common.image_input import limited_image_size, prepare_ai_input
 from anyimage.common.image_target import ImageEditTarget
 from anyimage.features import upscale
 from anyimage.features import depth_plane
@@ -60,6 +59,7 @@ def test_three_jobs_submit_the_same_half_transparent_color(texture, monkeypatch,
     for module in (background, upscale):
         monkeypatch.setattr(module, "model_job_parameters", lambda _: {})
     context.object = SimpleNamespace(type="EMPTY", empty_display_type="IMAGE", data=image)
+    monkeypatch.setattr(depth_plane, "validate_conversion", lambda *_: None)
     monkeypatch.setattr(depth_plane, "geometry_job_parameters", lambda _: {})
     snapshots = []
     for operation in (background.RemoveImageBackground, upscale.UpscaleImage, depth_plane.ConvertToDepthPlane):
@@ -85,7 +85,7 @@ def test_inverse_material_edits_roundtrip_source_samples(texture, tmp_path, monk
     image.pixels.foreach_set((original[::-1].astype(np.float32) / 255).ravel())
     context = texture_context(texture)
     state = image_job_state(upscale.UpscaleImage)
-    monkeypatch.setattr(upscale, "model_job_parameters", lambda _: {})
+    monkeypatch.setattr(upscale, "model_job_parameters", lambda model: {"model": model})
     try:
         steps = state.run(context)
         request = next_call(steps).parameters
@@ -190,7 +190,7 @@ def test_upscale_preserves_16bit_sdr_and_checks_hdr_edit_space(tmp_path, monkeyp
     bpy.context.collection.objects.link(owner)
     bpy.context.view_layer.objects.active = owner
     monkeypatch.setattr(runtime, "can_submit", lambda: True)
-    monkeypatch.setattr(upscale, "model_job_parameters", lambda _: {})
+    monkeypatch.setattr(upscale, "model_job_parameters", lambda model: {"model": model})
     operation = image_job_state(upscale.UpscaleImage)
     try:
         assert image.is_float and upscale.UpscaleImage.poll(bpy.context)
@@ -299,7 +299,7 @@ def test_linear_upscale_restores_signed_colors_and_alpha(tmp_path, monkeypatch, 
     owner.empty_display_type = "IMAGE"
     owner.data = image
     bpy.context.collection.objects.link(owner)
-    monkeypatch.setattr(upscale, "model_job_parameters", lambda _: {})
+    monkeypatch.setattr(upscale, "model_job_parameters", lambda model: {"model": model})
     state = image_job_state(upscale.UpscaleImage)
     try:
         steps = state.run(SimpleNamespace(object=owner))

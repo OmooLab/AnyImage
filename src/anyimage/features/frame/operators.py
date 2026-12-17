@@ -12,6 +12,7 @@ from ...common.animation import (
     result_playback, sequence_output, sequence_pixels, sequence_source,
 )
 from ...common.color_image import save_color_png
+from ...common.conversion import require_single_scene
 from ...common.hdr_image import save_hdr_image
 from ...common.image import (
     create_linear_image_edit_result,
@@ -80,6 +81,8 @@ def selected_frame_sources(context):
 def _validate_frame_scene(scene, objects):
     if scene != bpy.context.scene or any(scene.objects.get(obj.name) != obj for obj in objects):
         raise ValueError("Frame requires Image Empties in the current scene")
+    for obj in objects:
+        require_single_scene(obj)
 
 
 def frame(source, bounds=None, *, layers=(), on_done=None):
@@ -131,6 +134,7 @@ def apply_frame(context, source_objects, frame_quad):
     active = context.active_object
     if active not in source_objects:
         raise ValueError("The active Image Empty is not a Frame source")
+    _validate_frame_scene(bpy.context.scene, source_objects)
     view3d = context.region_data
     region_size = (context.region.width, context.region.height)
     active_source = _project_frame_object(active, view3d, region_size)

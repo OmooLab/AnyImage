@@ -3,7 +3,7 @@
 **立体裁切**按 Image Empty 当前帧的轮廓创建网格。界面和 Python API 共用 `features/cutout/` 下的选区计算、形状创建和材质处理。
 
 - 界面通过 `SelectCutoutSelection` 圈选并弹出形状菜单。套索对应 `BALLOON`，折线对应 `SHELL`。`CreateCutoutShape` 在本地创建，`CutoutSelectionToShape` 处理需要 AI 的形状。
-- `anyimage.cutout(source)` 从 `operators.py` 的 `cutout_job()` 进入。省略 `points` 时使用整帧，默认 `shape="FLAT"`、`mode="BALLOON"`。它始终返回 Job，本地形状可以立即取得结果。
+- `anyimage.cutout(source)` 的完整版入口在 `ai_operators.py`，Lite 入口在 `operators.py`，两者共用 `prepare_cutout()` 读取选区和工具设置。省略 `points` 时使用整帧，默认 `shape="FLAT"`、`mode="BALLOON"`。它始终返回 Job，本地形状可以立即取得结果。
 
 ```mermaid
 flowchart TD
@@ -35,7 +35,7 @@ flowchart TD
 
 ## AI 与对象创建
 
-`ai_operators.py` 中的 `create_ai_cutout()` 先用 `CutoutSource.capture()` 保存选区像素、变换、目标集合与高光阈值，再执行 `yield from runtime.call("generate_cutout_artifacts", parameters)`。任务返回后检查目标集合。等待期间若删除了原图，只要集合仍在场景中，就能根据快照创建物体。
+`ai_operators.py` 中的 `create_ai_cutout()` 先用 `CutoutSource.capture()` 保存选区像素、变换、目标集合、颜色补偿和高光阈值，再执行 `yield from runtime.call("generate_cutout_artifacts", parameters)`。任务返回后检查目标集合。等待期间若删除了原图，只要集合仍在场景中，就能根据快照创建物体。
 
 识别图和颜色贴图取相同的裁剪区域，AI 输入保留源 Alpha。Server 输出对象空间法线 `object-normal.png`，开启 `generate_depth` 时还输出深度贴图和相机内参。深度参考区域使用所选**透明度阈值**，**处理分辨率上限**只影响分析分辨率。
 

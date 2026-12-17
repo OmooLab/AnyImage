@@ -14,7 +14,7 @@ from ..common.hdr_image import is_hdr_source, source_encoded_rgba
 from ..common.image import ImageFormat, byte_pixels, create_image_edit_result, image_rgba
 from ..common.image_input import edit_inputs, build_hdr_recognition_rgba, prepare_ai_input, save_ai_input
 from ..common.animation import save_frames, sequence_frame, sequence_source
-from ..common.image_target import ImageEditTarget, editable_ai_image, push_edit_undo
+from ..common.image_target import ImageEditTarget, editable_image, push_edit_undo
 
 
 def masked_rgba(source, alpha, fmt):
@@ -78,12 +78,21 @@ def remove_background(target, *, on_done=None):
     Image Texture or Environment Texture node. Object edits isolate shared
     materials. Node edits affect all users of that node.
     """
-    return runtime.submit(_remove_background_job(source=target), on_done=on_done)
+    return runtime.submit(_remove_background_job(target), on_done=on_done)
 
 
-def _remove_background_job(*, context=None, source=None):
-    parameters = model_job_parameters(configured_model("background_model", addon_preferences(context)))
-    target = ImageEditTarget.bind(context) if context is not None else ImageEditTarget.from_source(source)
+def _background_parameters(context):
+    model = configured_model(RemoveImageBackground.model_property, addon_preferences(context))
+    return model_job_parameters(model)
+
+
+def _remove_background_job(source):
+    parameters = _background_parameters(bpy.context)
+    yield from _remove_background(ImageEditTarget.from_source(source), parameters)
+    return source
+
+
+def _remove_background(target, parameters):
     sequence = sequence_source(target.image, target.owner)
     with edit_inputs(parameters, sequence):
         inputs = parameters["inputs"]
@@ -99,10 +108,10 @@ def _remove_background_job(*, context=None, source=None):
         else:
             background_input.apply(target, result.file("alpha"), prepare_undo=True)
     push_edit_undo(RemoveImageBackground.bl_label)
-    return source
 
 
 class RemoveImageBackground(ImageEditJob, bpy.types.Operator):
+    model_property = "background_model"
     bl_idname = "anyimage.remove_image_background"
     bl_label = "Remove Background"
     bl_description = "Remove the image background with the selected AI model"
@@ -111,10 +120,11 @@ class RemoveImageBackground(ImageEditJob, bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return editable_ai_image(context) is not None and runtime.can_submit()
+        return editable_image(context) is not None and runtime.can_submit()
 
     def run(self, context):
-        yield from _remove_background_job(context=context)
+        parameters = _background_parameters(context)
+        yield from _remove_background(ImageEditTarget.bind(context), parameters)
         return "Image background is removed"
 
 

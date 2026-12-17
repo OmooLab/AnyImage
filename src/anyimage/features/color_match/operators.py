@@ -39,7 +39,7 @@ from ...common.image_target import (
     ImageEditTarget,
     explicit_image_owner,
     material_has_other_object_user,
-    editable_ai_image,
+    editable_image,
     image_edit_owner,
     push_edit_undo,
 )
@@ -160,7 +160,7 @@ class SetColorReference(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return editable_ai_image(context) is not None
+        return editable_image(context) is not None
 
     def execute(self, context):
         try:
@@ -195,10 +195,12 @@ def _match_color_reference_job(target, color, lightness):
     if not (COLOR_LIMITS[0] <= color <= COLOR_LIMITS[1]
             and LIGHTNESS_LIMITS[0] <= lightness <= LIGHTNESS_LIMITS[1]):
         raise ValueError("Color and lightness must be between 0 and 1")
+    if not color and not lightness:
+        owner = explicit_image_owner(target)
+        sequence_source(owner_image(owner), owner)
+        return target
     binding = ImageEditTarget.from_source(target)
     source = sequence_source(binding.image, binding.owner)
-    if not color and not lightness:
-        return target
     mapping, linear = _match_input(bpy.context, binding)
     if source:
         del linear
@@ -222,7 +224,7 @@ class MatchColorReference(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         reference = current_color_reference(context)
-        target = editable_ai_image(context)
+        target = editable_image(context)
         return (
             reference is not None
             and target is not None
@@ -246,7 +248,7 @@ class MatchColorReference(bpy.types.Operator):
 
     def invoke(self, context, event):
         """Start an interactive proxy preview."""
-        image = editable_ai_image(context)
+        image = editable_image(context)
         if not sequence_input_ready(self, image):
             return {"CANCELLED"}
         self._preview_image = None

@@ -10,7 +10,7 @@
 | 脚本任务 | `runtime.submit(steps, on_done=...)` 接收尚未启动的生成器，返回 Job。生成器的返回值写入 `job.result` |
 | Server 调用 | 在生成器内用 `result = yield from runtime.call(name, parameters)`，恢复执行时得到 `JobResult` |
 
-以移除背景为例，界面的 `RemoveImageBackground.run()` 与脚本的 `anyimage.remove_background(target)` 都使用 `features/remove_background.py` 中的 `remove_background_job()`。前者从编辑器上下文选取目标，后者使用传入的对象或节点。同步操作直接调用功能函数，详见 [Python API](api.md)。
+以移除背景为例，界面的 `RemoveImageBackground.run()` 与脚本的 `anyimage.remove_background(target)` 都使用 `features/remove_background.py` 中的 `_remove_background()`。前者从编辑器上下文选取目标，后者使用传入的对象或节点。同步操作直接调用功能函数，详见 [Python API](api.md)。
 
 ## 执行与取消
 

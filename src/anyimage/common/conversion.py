@@ -9,13 +9,18 @@ from .node import load_node_group, set_modifier_input
 IMAGE_PLANE_NODE_GROUP_NAME = "O Plane"
 
 
-def conversion_context(source):
-    """Validate an explicit target before a conversion replaces the Empty."""
-    context = bpy.context
+def require_single_scene(source):
+    """Prevent replacing or removing an object used in another scene."""
+    if len(source.users_scene) > 1:
+        raise ValueError(f"'{source.name}' is shared by multiple scenes. Make a copy in this scene first.")
+
+
+def validate_conversion(context, source):
+    """Validate the target before a conversion replaces the Empty."""
     if not is_image_empty(source) or not source.is_editable or context.scene.objects.get(source.name) != source:
         raise ValueError("Conversion requires an editable Image Empty in the current scene")
+    require_single_scene(source)
     context.view_layer.update()
-    return context
 
 
 def build_image_plane_matrix(matrix_world, bounds):
@@ -66,8 +71,10 @@ def conversion_source(source, image, scene=None):
     """Return the original Empty if it still holds the submitted image."""
     try:
         if is_image_empty(source) and source.data == image:
-            if scene is not None and (scene != bpy.context.scene or scene.objects.get(source.name) != source):
-                raise RuntimeError("The conversion source is no longer in this scene")
+            if scene is not None:
+                if scene != bpy.context.scene or scene.objects.get(source.name) != source:
+                    raise RuntimeError("The conversion source is no longer in this scene")
+                require_single_scene(source)
             return source
     except ReferenceError:
         pass
@@ -79,6 +86,8 @@ def activate_conversion_result(context, source_uid, result_object):
     active = context.view_layer.objects.active
     if active is not None and active.session_uid != source_uid:
         return
+    if result_object.name not in context.view_layer.objects:
+        return
     for selected in context.selected_objects:
         selected.select_set(False)
     result_object.select_set(True)
@@ -88,6 +97,8 @@ def activate_conversion_result(context, source_uid, result_object):
 def finalize_object_result(context, source_object, result_object):
     """Replace the original Empty with the completed object."""
     source_name = source_object.name
+    for collection in source_object.users_collection:
+        collection.objects.link(result_object)
     activate_conversion_result(context, source_object.session_uid, result_object)
     bpy.data.objects.remove(source_object, do_unlink=True)
     result_object.name = source_name
@@ -103,7 +114,6 @@ def create_plane_object(context, source_object, material, bounds, group_name=IMA
     try:
         mesh.materials.append(material)
         plane = bpy.data.objects.new(source_name, mesh)
-        context.collection.objects.link(plane)
         plane.matrix_world = build_image_plane_matrix(source_object.matrix_world, bounds)
         plane["o_image_object"] = True
         modifier = plane.modifiers.new(name=group.name, type="NODES")

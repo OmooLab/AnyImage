@@ -59,7 +59,7 @@ class ImageMenuTest(BlenderTestCase):
 
     def test_image_menu_reflects_target_size_and_available_models(self):
         context = SimpleNamespace(mode="OBJECT", object=SimpleNamespace(
-            type="EMPTY", empty_display_type="IMAGE", data=SimpleNamespace(source="FILE", size=(640, 480), get={}.get),
+            type="EMPTY", empty_display_type="IMAGE", data=SimpleNamespace(source="FILE", size=(640, 480), is_editable=True, get={}.get),
         ))
         for missing, action in (
             (("BEN2_BASE",), "anyimage.download_required_models"),
@@ -78,7 +78,7 @@ class ImageMenuTest(BlenderTestCase):
     def test_image_operators_accept_jobs_while_processing(self):
         context = SimpleNamespace(
             object=SimpleNamespace(type="EMPTY", empty_display_type="IMAGE",
-                                   data=SimpleNamespace(size=(640, 480), source="FILE", get={}.get)),
+                                   data=SimpleNamespace(size=(640, 480), source="FILE", is_editable=True, get={}.get)),
         )
         operators = (
             self.depth_plane.ConvertToDepthPlane,

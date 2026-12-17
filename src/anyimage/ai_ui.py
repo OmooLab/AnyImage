@@ -2,8 +2,9 @@
 
 import bpy
 
+from .ai_preferences import configured_model
 from .common.image import image_size
-from .common.image_target import editable_ai_image, is_image_object
+from .common.image_target import editable_image, is_image_object
 from .menus import SeamlessGroupMenu, draw_color_actions, draw_image_menu_header
 from .features.plane import ConvertToPlane
 from .features.sequences import CleanUnusedSequences
@@ -14,6 +15,7 @@ from .features.panorama import ConvertToPanorama
 from .features.depth_plane import ConvertToDepthPlane, ConvertToReliefPlane
 from .features.remove_background import RemoveImageBackground
 from .features.upscale import UpscaleImage, upscale_output_size
+from .preferences import addon_preferences
 from .properties import SettingsLite
 from .tools import CutoutTool as SharedCutoutTool
 from .runtime import runtime
@@ -73,13 +75,13 @@ def draw_image_actions(layout, context, *, seamless=False):
     if seamless:
         layout.menu(SeamlessGroupMenu.bl_idname)
         layout.separator()
-    if draw_ai_setup(layout)["ready"]:
+    if draw_ai_setup(layout):
         layout.operator(OpenAIEnvironmentSettings.bl_idname, icon="PREFERENCES")
 
 
 def upscale_menu_label(context):
     try:
-        output_size = upscale_output_size(image_size(editable_ai_image(context)))
+        output_size = upscale_output_size(image_size(editable_image(context)))
     except ValueError:
         return "Upscale"
     if output_size is None:
@@ -105,9 +107,10 @@ class Settings(SettingsLite):
 class CutoutTool(SharedCutoutTool):
     def draw_settings(context, layout, tool):
         SharedCutoutTool.draw_settings(context, layout, tool)
-        status = draw_ai_setup(layout)
+        model = configured_model("geometry_model", addon_preferences(context))
+        ready = draw_ai_setup(layout, model=model)
         row = layout.row()
-        row.enabled = status["ready"]
+        row.enabled = ready
         row.prop(context.scene.anyimage_settings, "cutout_generate_normal")
 
 

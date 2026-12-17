@@ -54,6 +54,13 @@ def model_files_installed(root, model):
         return False
 
 
+def model_available(model_key):
+    """Check just the requested model, independent of the default installation."""
+    model = model_catalog.get_downloadable_model(model_key)
+    errors = runtime.resource("model_manager").get("validation_errors", {})
+    return not errors.get(model_key) and model_files_installed(runtime.root(), model)
+
+
 def ai_status():
     """Return environment readiness, installed models and validation errors."""
     environment_ready = runtime.is_ready()

@@ -3,7 +3,9 @@ from pathlib import Path
 import bpy
 
 from ..preferences import ADDON_PACKAGE, server_location
-from ..runtime import JobOperator, ai_status, model_files_installed, request_required_models, require_environment, runtime
+from ..runtime import (
+    JobOperator, ai_status, model_available, model_files_installed, request_required_models, require_environment, runtime,
+)
 from ..server.model_catalog import DEFAULT_MODEL_KEYS, get_downloadable_model
 
 
@@ -46,13 +48,24 @@ def inspect_installation(root):
     return {**status, "missing_models": tuple(missing)}
 
 
-def draw_ai_setup(layout, status=None):
-    if status is None:
-        status = ai_status()
-    if not status["ready"]:
-        operator = DownloadRequiredModels if status["environment_ready"] else SetupAIServer
-        layout.operator(operator.bl_idname, icon="IMPORT")
-    return status
+def draw_ai_setup(layout, status=None, *, model=None):
+    """Offer setup for one selected model or the full default installation."""
+    if model is None:
+        status = status or ai_status()
+        environment_ready = status["environment_ready"]
+        ready = status["ready"]
+    else:
+        environment_ready = runtime.is_ready()
+        ready = environment_ready and model_available(model)
+    if ready:
+        return True
+    if not environment_ready:
+        layout.operator(SetupAIServer.bl_idname, icon="IMPORT")
+    elif model is None or model in DEFAULT_MODEL_KEYS:
+        layout.operator(DownloadRequiredModels.bl_idname, icon="IMPORT")
+    else:
+        layout.operator(DownloadModel.bl_idname, icon="IMPORT").model = model
+    return False
 
 
 def format_download_size(size):

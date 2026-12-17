@@ -140,7 +140,6 @@ def test_material_configures_the_image_selected_by_its_caller(color_data, with_n
 
 
 def test_aces_inverse_keeps_near_white_color_and_highlight_luminance(monkeypatch):
-    from anyimage import preferences
     from anyimage.common.color_space import srgb_to_linear_rgb
 
     # Blender 5.2 inverse samples for a one-code magenta tint and a warm highlight.
@@ -149,9 +148,7 @@ def test_aces_inverse_keeps_near_white_color_and_highlight_luminance(monkeypatch
     inverse[0, :, :3] = [[139.336, 34.672, 157.976], [37.392, 18.626, 4.562], [2.822, 2.658, 2.825]]
     processor = SimpleNamespace(applyRGBA=lambda pixels: np.copyto(pixels, inverse))
     monkeypatch.setattr(color_images, "_view_processor", lambda space: processor)
-    monkeypatch.setattr(preferences, "addon_preferences", lambda: SimpleNamespace(color_compensation=1))
-    scene = SimpleNamespace(view_settings=SimpleNamespace(view_transform="ACES 2.0"))
-    result = color_images.compensated_rgba(rgba, scene)
+    result = color_images.compensated_rgba(rgba, "ACES 2.0 sRGB", 1)
     luma = np.array([.2126, .7152, .0722])
     np.testing.assert_allclose(result[..., :3] @ luma, inverse[..., :3] @ luma, rtol=1e-6)
     np.testing.assert_array_equal(result[..., 3], rgba[..., 3])
@@ -160,8 +157,7 @@ def test_aces_inverse_keeps_near_white_color_and_highlight_luminance(monkeypatch
     source = srgb_to_linear_rgb(rgba[0, 0, :3])
     np.testing.assert_allclose(white / white.max(), source / source.max(), atol=1e-6)
     assert warm[0] > warm[1] > warm[2] and np.ptp(warm) < np.ptp(inverse[0, 1, :3])
-    scene.view_settings.view_transform = "AgX"
-    np.testing.assert_array_equal(color_images.compensated_rgba(rgba, scene), inverse)
+    np.testing.assert_array_equal(color_images.compensated_rgba(rgba, "AgX Base sRGB", 1), inverse)
 
 
 def test_aces_shadow_preserves_luminance_and_distinct_colors():
@@ -195,7 +191,7 @@ def test_block_compensation_matches_full_image(monkeypatch, view, space):
         color_images._restore_aces_shadow_color(inverse[..., :3], source, rgba[..., :3])
         color_images._restore_aces_highlight_color(inverse[..., :3], source, rgba[..., :3])
     expected = .3 * inverse[..., :3] + .7 * source
-    actual = color_images.compensated_rgba(rgba, scene)
+    actual = color_images.compensated_rgba(rgba, *color_images.color_compensation(scene))
     np.testing.assert_array_equal(rgba, original)
     np.testing.assert_array_equal(actual[..., 3], rgba[..., 3])
     np.testing.assert_allclose(actual[..., :3], expected, rtol=.001, atol=.0001)

@@ -1,6 +1,6 @@
 # 2倍高清
 
-`features/upscale.py` 中的 `UpscaleImage` 和 `anyimage.upscale(target)` 共用 `upscale_job()`，将每帧宽高各放大 2 倍。目标选择和共享材质处理与[移除背景](remove-background.md)一致。API 返回 Job，结果是传入的物体或纹理节点。
+`features/upscale.py` 中的 `UpscaleImage` 和 `anyimage.upscale(target)` 共用 `_upscale()`，将每帧宽高各放大 2 倍。目标选择和共享材质处理与[移除背景](remove-background.md)一致。API 返回 Job，结果是传入的物体或纹理节点。
 
 源图长边必须小于**处理分辨率上限**。静态图支持 8 位和 16 位 SDR，以及 Linear Rec.709 HDR。序列支持 8 位 sRGB 和 Linear Rec.709 EXR。视频需先提取帧。线性 HDR 输入逐帧记录颜色范围，推理后还原。结果沿用源图的颜色空间和 Alpha 模式。
 

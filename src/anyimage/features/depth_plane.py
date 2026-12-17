@@ -20,7 +20,7 @@ from ..common.depth_geometry import (
 )
 from ..common.image import ImageFormat, image_base_name, image_empty_bounds, image_rgba, is_image_empty
 from ..common.image_input import prepare_ai_input
-from ..common.conversion import conversion_context, conversion_source, create_plane_object
+from ..common.conversion import conversion_source, create_plane_object, validate_conversion
 from ..common.image_target import prepare_image_undo, push_edit_undo
 from ..common.material import create_image_material
 from ..common.viewport import apply_material_preview
@@ -63,17 +63,16 @@ def create_depth_plane_object(
 
 def convert_to_depth_plane(source, *, on_done=None):
     """Return a Job replacing an Image Empty with a perspective depth mesh."""
-    return runtime.submit(_depth_plane_job(source, "DEPTH"), on_done=on_done)
+    return runtime.submit(_depth_plane_job(bpy.context, source, "DEPTH"), on_done=on_done)
 
 
 def convert_to_relief_plane(source, *, on_done=None):
     """Return a Job replacing an Image Empty with a raised relief mesh."""
-    return runtime.submit(_depth_plane_job(source, "RELIEF"), on_done=on_done)
+    return runtime.submit(_depth_plane_job(bpy.context, source, "RELIEF"), on_done=on_done)
 
 
-def _depth_plane_job(source, plane_type, context=None):
-    if context is None:
-        context = conversion_context(source)
+def _depth_plane_job(context, source, plane_type):
+    validate_conversion(context, source)
     scene = context.scene
     source_image = source.data
     parameters = geometry_job_parameters(context)
@@ -133,11 +132,11 @@ class DepthPlaneJob(JobOperator):
         return is_image_empty(context.object) and runtime.can_submit()
 
     def invoke(self, context, event):
-        setup = invoke_ai_setup_if_needed(self)
+        setup = invoke_ai_setup_if_needed(self, "geometry_model")
         return setup if setup is not None else self.execute(context)
 
     def run(self, context):
-        yield from _depth_plane_job(context.object, self.plane_type, context)
+        yield from _depth_plane_job(context, context.object, self.plane_type)
         return self.ready_message
 
 

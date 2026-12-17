@@ -320,22 +320,44 @@ class AiSetupTest(BlenderTestCase):
                     self.ai.require_model(spec.key)
 
     def test_setup_dispatches_environment_or_required_models(self):
-        for environment_ready, expected in (
-            (False, "setup_ai_server"), (True, "download_required_models"),
+        ops = Mock()
+        owner = Mock()
+        with (
+            patch.object(self.ai.bpy, "ops", SimpleNamespace(anyimage=ops), create=True),
+            patch.object(self.anyimage.runtime, "is_ready", side_effect=(False, True)),
+            patch.object(self.runtime, "model_files_installed", return_value=False),
         ):
-            with self.subTest(environment_ready=environment_ready):
-                owner = SimpleNamespace(report=Mock())
-                setup = Mock(return_value={"FINISHED"})
-                download = Mock(return_value={"FINISHED"})
-                with (
-                    patch.object(self.ai, "ai_status", return_value={
-                        "ready": False, "environment_ready": environment_ready,
-                    }),
-                    patch.object(self.ai.bpy, "ops", SimpleNamespace(anyimage=SimpleNamespace(
-                        setup_ai_server=setup, download_required_models=download,
-                    )), create=True),
-                ):
-                    self.assertEqual(self.ai.invoke_ai_setup_if_needed(owner), {"FINISHED"})
-                chosen, other = (download, setup) if environment_ready else (setup, download)
-                chosen.assert_called_once_with("INVOKE_DEFAULT")
-                other.assert_not_called()
+            self.ai.invoke_ai_setup_if_needed(owner, "geometry_model")
+            ops.setup_ai_server.assert_called_once_with("INVOKE_DEFAULT")
+            self.ai.invoke_ai_setup_if_needed(owner, "background_model")
+            ops.download_required_models.assert_called_once_with("INVOKE_DEFAULT")
+
+    def test_feature_checks_only_the_selected_model(self):
+        model = "MOGE3_VITL"
+        self.ai.addon_preferences().geometry_model = model
+        ops = Mock()
+        installed = {model}
+        errors = {}
+        with (
+            patch.object(self.ai.bpy, "ops", SimpleNamespace(anyimage=ops), create=True),
+            patch.object(self.anyimage.runtime, "is_ready", return_value=True),
+            patch.object(self.anyimage.runtime, "resource", return_value={"validation_errors": errors}),
+            patch.object(self.runtime, "model_files_installed", side_effect=lambda _, spec: spec.key in installed),
+        ):
+            self.assertFalse(self.runtime.ai_status()["ready"])
+            self.assertTrue(self.ai.model_ready("geometry_model"))
+            self.assertIsNone(self.ai.invoke_ai_setup_if_needed(Mock(), "geometry_model"))
+            self.assertEqual(self.ai.geometry_job_parameters(None)["model"], model)
+            self.assertFalse(ops.mock_calls)
+
+            installed.update(self.runtime.model_catalog.DEFAULT_MODEL_KEYS)
+            errors[model] = "invalid"
+            self.assertTrue(self.runtime.ai_status()["ready"])
+            self.assertFalse(self.ai.model_ready("geometry_model"))
+            layout = Mock()
+            self.assertFalse(self.ai_setup.draw_ai_setup(layout, model=model))
+            self.assertEqual(layout.operator.return_value.model, model)
+            self.ai.invoke_ai_setup_if_needed(Mock(), "geometry_model")
+            ops.download_model.assert_called_once_with("INVOKE_DEFAULT", model=model)
+            with self.assertRaisesRegex(RuntimeError, "Download"):
+                self.ai.geometry_job_parameters(None)

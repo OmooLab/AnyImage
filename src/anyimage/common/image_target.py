@@ -126,21 +126,18 @@ def image_edit_owner(context):
     else:
         obj = getattr(context, "object", None)
         owner = obj if is_image_empty(obj) else object_image_texture(obj)
-    if owner is not None and owner_image(owner).get(TEMPORARY_IMAGE_PREVIEW_PROPERTY):
-        return None
-    return owner
+    return owner if _has_editable_image(owner) else None
 
 
-def editable_ai_image(context):
-    image = owner_image(image_edit_owner(context))
-    return image if is_animated_image(image) or is_static_image(image) else None
-
-
-def _require_editable_image(owner):
+def _has_editable_image(owner):
     image = owner_image(owner)
-    if (image is None or not image.is_editable or image.get(TEMPORARY_IMAGE_PREVIEW_PROPERTY)
-            or not (is_animated_image(image) or is_static_image(image))):
-        raise ValueError("The target has no editable image")
+    if image is None or not image.is_editable or image.get(TEMPORARY_IMAGE_PREVIEW_PROPERTY):
+        return False
+    return is_animated_image(image) or is_static_image(image)
+
+
+def editable_image(context):
+    return owner_image(image_edit_owner(context))
 
 
 def explicit_image_owner(source):
@@ -153,7 +150,8 @@ def explicit_image_owner(source):
         owner = source
     else:
         raise ValueError("Expected an editable Image Empty, textured object or shader texture node")
-    _require_editable_image(owner)
+    if not _has_editable_image(owner):
+        raise ValueError("The target has no editable image")
     return owner
 
 
@@ -206,7 +204,6 @@ class ImageEditTarget:
         owner = image_edit_owner(context)
         if owner is None:
             raise RuntimeError("Select an Image Empty or a shader texture with an image")
-        _require_editable_image(owner)
         if is_image_empty(owner) or getattr(getattr(context, "space_data", None), "type", None) == "NODE_EDITOR":
             return cls._bind(owner)
         return cls._bind(owner, context.object)

@@ -69,7 +69,7 @@ def test_sequence_size_rejects_corrupt_frame(tmp_path):
 def test_unsaved_animation_stops_before_setup_or_submission(source, message, operator):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     job = image_job_state(operator, report=Mock(), execute=Mock())
-    with patch("anyimage.common.ai.editable_ai_image", return_value=SimpleNamespace(source=source)), \
+    with patch("anyimage.common.ai.editable_image", return_value=SimpleNamespace(source=source)), \
             patch("anyimage.common.ai.invoke_ai_setup_if_needed") as setup:
         assert job.invoke(bpy.context, None) == {"CANCELLED"}
     setup.assert_not_called()
@@ -102,7 +102,7 @@ def empty(tmp_path):
 
 def sequence_job(operator=RemoveImageBackground, context=None):
     job = image_job_state(operator)
-    with patch(f"{operator.__module__}.model_job_parameters", return_value={}):
+    with patch(f"{operator.__module__}.model_job_parameters", side_effect=lambda model: {"model": model}):
         job.steps = job.run(context or bpy.context)
         job.parameters = next_call(job.steps).parameters
     return job
@@ -332,7 +332,8 @@ def test_extract_frames_menu(source):
     from anyimage.ai_ui import ImageMenu
     from anyimage.menus import ImageMenuLite
 
-    obj = SimpleNamespace(type="EMPTY", empty_display_type="IMAGE", data=SimpleNamespace(source=source, get=lambda key: None))
+    image = SimpleNamespace(source=source, size=(16, 9), is_editable=True, get={}.get)
+    obj = SimpleNamespace(type="EMPTY", empty_display_type="IMAGE", data=image)
     context = SimpleNamespace(mode="OBJECT", object=obj)
     with patch("anyimage.ai_ui.draw_image_actions"):
         for menu in (ImageMenu, ImageMenuLite):
@@ -356,7 +357,7 @@ def test_movie_texture_and_mesh_menus_offer_extraction(movie_texture):
 
     node_context = texture_context(movie_texture)
     mesh = SimpleNamespace(type="MESH", active_material=node_context.space_data.id, get={"o_image_object": True}.get)
-    with patch("anyimage.ai_ui.draw_ai_setup", return_value={"ready": True}):
+    with patch("anyimage.ai_ui.draw_ai_setup", return_value=True):
         for context, menus in (
             (node_context, (TextureNodeMenu, TextureNodeMenuLite)),
             (SimpleNamespace(object=mesh), (ObjectMenu, ObjectMenuLite)),
@@ -711,16 +712,19 @@ def test_playback_keyframes_are_rejected(empty):
 @pytest.mark.parametrize("view", ["Standard", "AgX"])
 def test_plane_colors_match_still(empty, tmp_path, view):
     bpy.context.scene.view_settings.view_transform = view
-    still = bpy.data.images.load(str(tmp_path / "clip1002.png"), check_existing=False)
+    still = bpy.data.images.load(str(tmp_path / "clip1003.png"), check_existing=False)
     color = create_material_color_image(still, linear=True)
     assert color.packed_file and color.colorspace_settings.name == "Linear Rec.709"
     expected = image_rgba(color)
-    assert image_job_state(ConvertToPlane, report=Mock()).execute(bpy.context) == {"FINISHED"}
+    steps = image_job_state(ConvertToPlane, report=Mock()).run(bpy.context)
+    next(steps)
+    bpy.context.scene.view_settings.view_transform = "Standard" if view == "AgX" else "AgX"
+    list(steps)
     node = object_image_texture(bpy.context.object)
     assert image_user_settings(node) == (4, 1001, 3, True)
     assert not node.image.packed_file and node.image.colorspace_settings.name == "Linear Rec.709"
-    with sequence_frame(animation_source(node.image, node), 0) as first:
-        np.testing.assert_array_equal(image_rgba(first), expected)
+    with sequence_frame(animation_source(node.image, node), 1) as second:
+        np.testing.assert_array_equal(image_rgba(second), expected)
 
 
 @pytest.mark.parametrize("media", ["empty", "movie_texture"])

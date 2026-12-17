@@ -1,6 +1,6 @@
 # 移除背景
 
-`features/remove_background.py` 中的 `RemoveImageBackground` 和 `anyimage.remove_background(target)` 共用 `remove_background_job()`。界面读取当前编辑目标，API 接受 Image Empty、活动材质含图像纹理的物体、Image Texture 或 Environment Texture 节点。API 返回 Job，结果是传入的物体或节点。
+`features/remove_background.py` 中的 `RemoveImageBackground` 和 `anyimage.remove_background(target)` 共用 `_remove_background()`。界面读取当前编辑目标，API 接受 Image Empty、活动材质含图像纹理的物体、Image Texture 或 Environment Texture 节点。API 返回 Job，结果是传入的物体或节点。
 
 以物体为目标时，编辑会按需复制共享材质。直接传节点时，所有使用该节点的物体都会看到结果。视频需先提取帧。
 

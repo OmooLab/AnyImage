@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Literal
 
 import bpy
 
@@ -15,16 +16,48 @@ from ...properties import (
 from ...runtime import JobOperator, runtime
 from ...common.viewport import report_image_edit_exception
 from ...common.image_input import prepare_ai_input
-from ...common.ai import ai_ready, invoke_ai_setup_if_needed, geometry_job_parameters
+from ...common.ai import model_ready, invoke_ai_setup_if_needed, geometry_job_parameters
 from ...common.depth_geometry import load_geometry_image
 from .object import CutoutSource, create_cutout_shape
 from .operators import (
     CreateCutoutShape, SelectCutoutSelection as SharedSelection,
-    cutout_mode, flat_and_solid_buttons, open_shape_pie, read_cutout_selection,
+    create_local_cutout, cutout_mode, flat_and_solid_buttons, open_shape_pie, prepare_cutout, read_cutout_selection,
 )
 from .shape import CUTOUT_NODE_GROUP_NAMES, DEPTH_CUTOUT_SHAPES
 
 _HIDDEN = {"HIDDEN", "SKIP_SAVE"}
+
+
+def cutout(source, points=None, *, shape: Literal["FLAT", "SOLID", "DEPTH_SOLID", "DEPTH_SYMMETRY"] = "FLAT",
+           mode: Literal["BALLOON", "SHELL"] = "BALLOON", edge_length=None,
+           alpha_threshold=None, fine_outline=None, generate_normal=None, on_done=None):
+    """Return a Job that creates a mesh from an Image Empty.
+
+    Use the full current frame and its alpha, or pass at least three (x, y)
+    pixel coordinates from the top left. Omitted tool settings use the scene.
+    DEPTH_SOLID and DEPTH_SYMMETRY always request normals. For FLAT and SOLID,
+    generate_normal defaults to the scene setting when AI is ready.
+    """
+    def _cutout_job():
+        if generate_normal is not None and not isinstance(generate_normal, bool):
+            raise TypeError("generate_normal must be a boolean")
+        inputs, options = prepare_cutout(
+            source, points, CUTOUT_NODE_GROUP_NAMES, shape=shape, mode=mode, edge_length=edge_length,
+            alpha_threshold=alpha_threshold, fine_outline=fine_outline,
+        )
+        context = bpy.context
+        if shape not in DEPTH_CUTOUT_SHAPES:
+            normal = generate_normal
+            if normal is None:
+                normal = context.scene.anyimage_settings.cutout_generate_normal and model_ready("geometry_model")
+            if not normal:
+                return create_local_cutout(context, *inputs, **options)
+
+        task = create_ai_cutout(context, *inputs, **options)
+        del inputs
+        return (yield from task)
+
+    return runtime.submit(_cutout_job(), on_done=on_done)
 
 
 def create_ai_cutout(context, source, rgba, selection, *, shape, mode, edge_length,
@@ -104,7 +137,7 @@ class CutoutSelectionToShape(JobOperator, bpy.types.Operator):
         except (OSError, RuntimeError, TypeError, ValueError) as error:
             report_image_edit_exception(self, error)
             return {"CANCELLED"}
-        setup = invoke_ai_setup_if_needed(self)
+        setup = invoke_ai_setup_if_needed(self, "geometry_model")
         if setup is not None:
             return setup
         self._selection_input = selection
@@ -128,7 +161,7 @@ class SelectCutoutSelection(SharedSelection):
     @staticmethod
     def show_shape_menu(context, event, source_object, selection_path, *, gesture="LASSO"):
         buttons = None
-        if ai_ready():
+        if model_ready("geometry_model"):
             basic = CutoutSelectionToShape if context.scene.anyimage_settings.cutout_generate_normal else CreateCutoutShape
             buttons = (
                 *flat_and_solid_buttons(basic),

@@ -106,7 +106,7 @@ class TranslationsTest(BlenderTestCase):
         translate = self.fake_bpy.app.translations
         source = "Upscale ({width} × {height})"
         chinese = self.anyimage.TRANSLATIONS["zh_HANS"][("*", source)]
-        with patch.object(menu, "editable_ai_image", return_value=SimpleNamespace(size=(640, 480))):
+        with patch.object(menu, "editable_image", return_value=SimpleNamespace(size=(640, 480))):
             self.assertEqual(menu.upscale_menu_label(None), "Upscale (1280 × 960)")
             with patch.object(translate, "pgettext_iface", return_value=chinese) as lookup:
                 self.assertEqual(menu.upscale_menu_label(None), "2倍高清（1280 × 960）")

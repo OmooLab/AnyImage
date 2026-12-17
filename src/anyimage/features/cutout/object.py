@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import bpy
 
 from ...common.color_image import (
-    create_crop_color_image, material_highlight_threshold,
+    color_compensation, create_crop_color_image, material_highlight_threshold,
 )
 from ...common.image import ImageFormat, crop_plane_bounds, image_base_name, image_empty_bounds
 from ...common.depth_geometry import (
@@ -43,17 +43,19 @@ class CutoutSource:
     bounds: tuple
     rgba: object
     image_format: ImageFormat
+    compensation: tuple[str, float]
     highlight_threshold: float
 
     @classmethod
     def capture(cls, context, source, bounds, rgba):
         image = source.data
         fmt = ImageFormat.capture(image)
-        threshold = material_highlight_threshold(image, rgba, context.scene)
+        compensation = color_compensation(context.scene)
+        threshold = material_highlight_threshold(image, rgba, compensation)
         left, top, right, bottom = bounds
         local_bounds = crop_plane_bounds(image_empty_bounds(source), bounds, rgba.shape[1::-1])
         return cls(source.name, source.session_uid, image_base_name(image), source.matrix_world.copy(), context.collection,
-                   local_bounds, rgba[top:bottom, left:right].copy(), fmt, threshold)
+                   local_bounds, rgba[top:bottom, left:right].copy(), fmt, compensation, threshold)
 
 
 def populate_cutout_mesh(mesh, base_shape, material):
@@ -184,7 +186,7 @@ def create_cutout_shape(
     depth_pixels = pad_cutout_images(
         source.rgba, depth_image, intrinsics, base_shape.mask, boundary_padding,
     )
-    color_image = create_crop_color_image(source.image_name, source.image_format, source.rgba)
+    color_image = create_crop_color_image(source.image_name, source.image_format, source.rgba, source.compensation)
     try:
         apply_material_preview(context)
         result = create_shape_object(

@@ -13,7 +13,7 @@ class PlaneOperatorsTest(BlenderTestCase):
             for duration in (1, 24):
                 source = SimpleNamespace(data=SimpleNamespace(source=kind, frame_duration=duration))
                 operator = self.convert_to_plane.ConvertToPlane()
-                with self.assertRaisesRegex(ValueError, message):
+                with patch.object(self.convert_to_plane, "validate_conversion"), self.assertRaisesRegex(ValueError, message):
                     next(operator.run(SimpleNamespace(object=source)))
 
     def test_depth_plane_requests_ai_setup_for_movie_and_still(self):
@@ -24,7 +24,7 @@ class PlaneOperatorsTest(BlenderTestCase):
                 operator = Mock()
                 self.assertEqual(module.ConvertToDepthPlane.invoke(operator, context, None), {"FINISHED"})
                 operator.execute.assert_not_called()
-                setup.assert_called_once_with(operator)
+                setup.assert_called_once_with(operator, "geometry_model")
 
     def test_depth_plane_results(self):
         module = self.depth_plane

@@ -1,6 +1,6 @@
 """Public Python API for Any Image Lite in Blender.
 
-Use on_done(job) in the interactive UI or job.wait() in background mode.
+For functions returning a Job, use on_done(job) in the UI or job.wait() in background mode.
 """
 
 from .features.bake_mesh.operators import bake_mesh

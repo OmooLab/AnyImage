@@ -8,9 +8,8 @@ from ..common.image import (
     image_empty_bounds,
     image_rgba,
     is_image_empty,
-    replace_image,
 )
-from ..common.image_target import explicit_image_owner, prepare_image_undo, push_edit_undo
+from ..common.image_target import ImageEditTarget, push_edit_undo
 from ..common.selection import (
     rasterize_selection_path,
     SelectionPath,
@@ -63,12 +62,12 @@ def _polygon_mask(source, path):
 
 
 def apply_mask(source, selection_mask, mode, *, prepare_undo=False):
+    target = ImageEditTarget.from_source(source)
     with current_frame(source) as image:
         rgba = apply_alpha_mask(image_rgba(image), selection_mask, mode)
-        if prepare_undo:
-            prepare_image_undo(source.data)
         result_image = create_image_edit_result(image, rgba)
-    replace_image(source, result_image)
+    enable_alpha = result_image.alpha_mode in {"NONE", "CHANNEL_PACKED"}
+    target.commit(result_image, prepare_undo=prepare_undo, show_alpha=enable_alpha)
 
 
 def mask(source, points, *, mode=None):
@@ -79,7 +78,6 @@ def mask(source, points, *, mode=None):
     """
     if not is_image_empty(source):
         raise ValueError("Mask requires an Image Empty")
-    explicit_image_owner(source)
     if mode is None:
         mode = bpy.context.scene.anyimage_settings.mask_mode
     apply_mask(source, _polygon_mask(source, SelectionPath(points)), mode, prepare_undo=True)

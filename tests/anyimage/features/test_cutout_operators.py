@@ -60,6 +60,7 @@ class CutoutOperatorsTest(BlenderTestCase):
             operator = SimpleNamespace(source_object_name="Source", selection_path_json=json.dumps({"points": [[1, 1], [9, 1], [9, 9]]}), shape=shape, gesture="POLYLINE", edge_length=0.1, alpha_threshold=0.25, fine_outline=False, report=Mock())
             source.bounds = (-4, 4, -4, 4)
             source.image_name, source.image_format = "Color", Mock()
+            source.compensation = ("sRGB", 0)
             source.rgba = np.ones((8, 8, 4))
             color = Mock(users=1)
             mesh = SimpleNamespace(mask="Mask")
@@ -224,13 +225,8 @@ class CutoutOperatorsTest(BlenderTestCase):
         context = SimpleNamespace(
             scene=SimpleNamespace(anyimage_settings=SimpleNamespace())
         )
-        missing = {
-            "environment_ready": False,
-            "missing_models": (),
-            "ready": False,
-        }
         setup = ("operator", "anyimage.setup_ai_server", True)
-        with patch.object(self.ai_setup, "ai_status", return_value=missing):
+        with patch.object(self.anyimage.runtime, "is_ready", return_value=False):
             cutout_tool = importlib.import_module("anyimage.ai_ui").CutoutTool
             layout = Layout()
             cutout_tool.draw_settings(context, layout, None)
@@ -246,8 +242,10 @@ class CutoutOperatorsTest(BlenderTestCase):
                 ],
             )
 
-        ready = {"environment_ready": True, "missing_models": (), "ready": True}
-        with patch.object(self.ai_setup, "ai_status", return_value=ready):
+        with (
+            patch.object(self.anyimage.runtime, "is_ready", return_value=True),
+            patch.object(self.runtime, "model_files_installed", side_effect=lambda _, model: model.key == "MOGE2_VITS_NORMAL"),
+        ):
             layout = Layout()
             cutout_tool.draw_settings(context, layout, None)
         self.assertNotIn(setup, layout.events)

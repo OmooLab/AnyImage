@@ -174,15 +174,19 @@ def test_depth_result_rejects_replaced_source_image(source, entry, monkeypatch):
         steps.send(None)
 
 
-def test_depth_result_rejects_scene_switch_even_if_source_is_shared(source, monkeypatch):
+@pytest.mark.parametrize("switch_scene", [False, True])
+def test_depth_result_rechecks_scene_ownership_before_replacement(source, monkeypatch, switch_scene):
     monkeypatch.setattr(conversion, "geometry_job_parameters", lambda _: {})
     steps = image_job_state(conversion.ConvertToDepthPlane).run(bpy.context)
     assert next(steps).name == "generate_depth_plane_geometry"
     scene = bpy.data.scenes.new("Other scene")
     scene.collection.objects.link(source)
-    bpy.context.window.scene = scene
-    with pytest.raises(RuntimeError, match="no longer in this scene"):
+    if switch_scene:
+        bpy.context.window.scene = scene
+    error, message = (RuntimeError, "no longer in this scene") if switch_scene else (ValueError, "Make a copy")
+    with pytest.raises(error, match=message):
         steps.send(None)
+    assert len(source.users_scene) == 2
 
 
 @pytest.mark.parametrize("shared", [False, True])

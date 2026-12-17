@@ -13,18 +13,20 @@ from ..common.image_target import ImageEditTarget, image_edit_owner, push_edit_u
 
 def extract_frames(target, *, on_done=None):
     """Return a Job replacing a movie with a PNG sequence on the submitted object or node."""
-    return runtime.submit(_extract_frames_job(source=target), on_done=on_done)
+    return runtime.submit(_extract_frames_job(target), on_done=on_done)
 
 
-def _extract_frames_job(*, source=None, context=None):
-    target = ImageEditTarget.bind(context) if context is not None else ImageEditTarget.from_source(source)
+def _extract_frames_job(source):
+    yield from _extract_frames(ImageEditTarget.from_source(source))
+    push_edit_undo(ExtractFrames.bl_label)
+    return source
+
+
+def _extract_frames(target):
     if target.image.source != "MOVIE":
         raise ValueError("Expected a video")
     clip = animation_source(target.image, target.owner)
     yield from save_frames(target, clip, movie_frames(clip), progress_label="Extracting Frames")
-    if context is None:
-        push_edit_undo(ExtractFrames.bl_label)
-    return source
 
 
 class ExtractFrames(JobOperator, bpy.types.Operator):
@@ -47,7 +49,7 @@ class ExtractFrames(JobOperator, bpy.types.Operator):
         return self.execute(context)
 
     def run(self, context):
-        yield from _extract_frames_job(context=context)
+        yield from _extract_frames(ImageEditTarget.bind(context))
         return "Video frames extracted"
 
 

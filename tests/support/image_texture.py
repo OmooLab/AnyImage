@@ -92,7 +92,7 @@ def image_edit_undo(operation, edit_context, directory):
     bpy.context.preferences.edit.use_global_undo = True
     with (
         patch.object(ImageEditTarget, "bind", return_value=ImageEditTarget.bind(edit_context)),
-        patch(f"{operation.__module__}.model_job_parameters", return_value={}),
+        patch(f"{operation.__module__}.model_job_parameters", side_effect=lambda model: {"model": model}),
         patch.object(runtime, "call", predict),
         patch.object(operation, "poll", classmethod(lambda cls, ctx: True)),
     ):

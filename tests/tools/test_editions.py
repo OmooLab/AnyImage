@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import tomllib
+from importlib import metadata
 from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
@@ -28,7 +29,7 @@ def test_editions_select_their_entry_point_api_and_runtime():
 
 
 def test_lite_contents_and_dependencies(tmp_path):
-    wheel = tmp_path / "blendjob-0.3.0-py3-none-any.whl"
+    wheel = tmp_path / f"blendjob-{metadata.version('blendjob')}-py3-none-any.whl"
     wheel.write_bytes(b"wheel")
     with patch.object(pack, "DIST_DIR", tmp_path):
         full = pack._build_extension("windows-x64", [wheel], "full")
@@ -61,6 +62,15 @@ def test_lite_contents_and_dependencies(tmp_path):
     assert validator_process.run.call_count == 2
 
 
+def test_archive_requires_the_manifest_blendjob_version(tmp_path):
+    wheel = tmp_path / "blendjob-0.0.1-py3-none-any.whl"
+    wheel.write_bytes(b"wheel")
+    with patch.object(pack, "DIST_DIR", tmp_path):
+        archive = pack._build_extension("windows-x64", [wheel], "lite")
+    with pytest.raises(ValueError, match="wheels"):
+        validate_extensions.validate_archives([archive])
+
+
 @pytest.mark.parametrize("first", ["full", "lite"])
 def test_artifacts_register_and_switch_without_interference(tmp_path, first):
     for edition, repository in (("full", "first_repo"), ("lite", "second_repo")):
@@ -76,9 +86,11 @@ def test_artifacts_register_and_switch_without_interference(tmp_path, first):
         """
 import importlib
 import importlib.abc
+from inspect import signature
 import sys
 import os
 from pathlib import Path
+from typing import get_args
 from unittest.mock import Mock
 from types import SimpleNamespace
 import numpy as np
@@ -131,6 +143,9 @@ def verify_api(addon, names):
         assert callable(function) and getattr(addon, name) is function, name
 
 verify_api(lite, shared_api)
+lite_params = signature(lite.cutout).parameters
+assert 'generate_normal' not in lite_params
+assert set(get_args(lite_params['shape'].annotation)) == {'FLAT', 'SOLID'}
 assert not any(hasattr(lite, name) or hasattr(lite.api, name) for name in ai_api)
 assert 'cancel_job' in dir(bpy.ops.anyimage)
 assert 'setup_server' not in dir(bpy.ops.anyimage)
@@ -144,19 +159,20 @@ source.data = image
 bpy.context.collection.objects.link(source)
 bpy.context.view_layer.objects.active = source
 source.select_set(True)
+objects = set(bpy.context.scene.objects)
+for shape in ('DEPTH_SOLID', 'DEPTH_SYMMETRY'):
+    done = []
+    rejected = lite.cutout(source, shape=shape, on_done=done.append)
+    assert done == [rejected] and rejected.state == 'failed' and shape in rejected.error
+assert set(bpy.context.scene.objects) == objects
 job = lite.cutout(source)
 assert job.wait().type == 'MESH' and not lite.runtime.jobs
+assert job.result.modifiers[0].node_group.name == 'O Cutout'
 assert lite.bake_mesh(job.result) == job.result and not job.result.modifiers
-shape_object = importlib.import_module('second_repo.anyimage.features.cutout.object')
-mesh = SimpleNamespace(vertices=np.array([[-1, 0, -1], [1, 0, -1], [1, 0, 1], [-1, 0, 1]]),
-                       faces=[(0, 1, 2, 3)], uv=np.array([[0, 0], [1, 0], [1, 1], [0, 1]]), balloon=np.zeros(4))
-cutout = shape_object.CutoutSource.capture(bpy.context, source, (0, 0, 4, 4), np.ones((4, 4, 4), np.float32))
-for shape in ('FLAT', 'SOLID'):
-    result = shape_object.create_shape_object(bpy.context, cutout, shape, mesh, color_image=image)
-    assert len(result.data.vertices) == 4
-    assert result.modifiers[0].node_group.name == 'O Cutout'
+result = lite.cutout(source, shape='SOLID', mode='SHELL').wait()
+assert result.type == 'MESH' and result.modifiers[0].node_group.name == 'O Cutout'
 bpy.context.view_layer.objects.active = result
-assert bpy.ops.anyimage.bake_mesh() == {'FINISHED'}
+assert bpy.ops.anyimage.bake_mesh() == {'FINISHED'} and not result.modifiers
 bpy.context.view_layer.objects.active = source
 plane_source = source.copy()
 bpy.context.collection.objects.link(plane_source)
@@ -196,6 +212,9 @@ lite.unregister()
 sys.meta_path.remove(blocker)
 full = importlib.import_module('first_repo.anyimage')
 verify_api(full, shared_api + ai_api)
+full_params = signature(full.cutout).parameters
+assert full_params['generate_normal'].default is None
+assert set(get_args(full_params['shape'].annotation)) == {'FLAT', 'SOLID', 'DEPTH_SOLID', 'DEPTH_SYMMETRY'}
 # The bpy wheel has no application event loop. Test real RNA registration while
 # replacing the server polling timer, whose lifecycle has separate unit coverage.
 full.runtime._ensure_timer = Mock()

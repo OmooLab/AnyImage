@@ -9,8 +9,8 @@ from PIL import Image
 
 from anyimage.common import conversion as planes, image as images, material
 from anyimage.common.color_space import srgb_to_linear_rgb
-from anyimage.features import plane as operators
-from anyimage.features import depth_plane as conversion
+from anyimage.features import to_plane as operators
+from anyimage.features import to_depth_plane as conversion
 from tests.support.image_texture import image_job_state, resume_job
 
 

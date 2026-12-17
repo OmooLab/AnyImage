@@ -5,7 +5,7 @@ import bpy
 import numpy as np
 import pytest
 
-from anyimage.features.remove_background import BackgroundInput
+from anyimage.features.remove_bg import BackgroundInput
 from anyimage.common.hdr_image import save_hdr_image
 from anyimage.common.image import image_pixels, image_content_state, image_rgba, restore_image_content
 from anyimage.common.image_target import ImageEditTarget

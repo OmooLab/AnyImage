@@ -31,7 +31,7 @@ class AddonRegistrationTest(BlenderTestCase):
         self.assertIs(runtime.post_setup, self.runtime.prepare_models)
         self.assertIn("anyimage.server.model_catalog", sys.modules)
         self.assertNotIn("anyimage.server.model_manager", sys.modules)
-        self.assertNotIn("anyimage.server.jobs", sys.modules)
+        self.assertNotIn("anyimage.server.functions", sys.modules)
 
     def test_import_does_not_add_addon_directories_to_sys_path(self):
         self.assertEqual(self.paths_after_import, self.paths_before_import)

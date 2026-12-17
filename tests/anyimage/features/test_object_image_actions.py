@@ -13,7 +13,7 @@ from anyimage.common.image_target import (
     image_edit_owner,
     object_image_texture,
 )
-from anyimage.features import remove_background, upscale
+from anyimage.features import remove_bg, upscale
 from anyimage.runtime import runtime
 from tests.support.image_texture import assert_image_actions, commit_upscale, image_edit_undo
 from tests.support.materials import shadeless_material
@@ -178,7 +178,7 @@ def test_object_commit_isolates_shared_data(sharing):
         assert other.data == source
 
 
-@pytest.mark.parametrize("operation", [upscale.UpscaleImage, remove_background.RemoveImageBackground])
+@pytest.mark.parametrize("operation", [upscale.UpscaleImage, remove_bg.RemoveImageBackground])
 def test_object_action_undo_redo_restores_shared_material(tmp_path, operation):
     material, source = _material()
     first = _image_object(material, "First")
@@ -222,5 +222,5 @@ def test_object_menu_and_operator_polls_use_marked_object():
         "configured_max_ai_input_size",
         return_value=2048,
     ):
-        assert remove_background.RemoveImageBackground.poll(context)
+        assert remove_bg.RemoveImageBackground.poll(context)
         assert upscale.UpscaleImage.poll(context)

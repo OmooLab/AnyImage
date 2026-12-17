@@ -3,9 +3,9 @@ from .common.image_target import is_image_object
 from .features.seamless import (
     CreateSeamlessGroup, SetSeamlessGroup, group_crypto, members, seamless_groups, selected_names,
 )
-from .features.plane import ConvertToPlane
+from .features.to_plane import ConvertToPlane
 from .features.sequences import ExtractFrames
-from .features.world import ConvertToWorld
+from .features.to_world import ConvertToWorld
 from .features.color_match import MatchColorReference, SetColorReference
 from .features.bake_mesh import BakeMesh
 

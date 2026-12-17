@@ -6,14 +6,14 @@ from .ai_preferences import configured_model
 from .common.image import image_size
 from .common.image_target import editable_image, is_image_object
 from .menus import SeamlessGroupMenu, draw_color_actions, draw_image_menu_header
-from .features.plane import ConvertToPlane
+from .features.to_plane import ConvertToPlane
 from .features.sequences import CleanUnusedSequences
-from .features.world import ConvertToWorld
+from .features.to_world import ConvertToWorld
 from .features.bake_mesh import BakeMesh
 from .features.ai_setup import OpenAIEnvironmentSettings, SetupAIServer, UnloadModels, draw_ai_setup
-from .features.panorama import ConvertToPanorama
-from .features.depth_plane import ConvertToDepthPlane, ConvertToReliefPlane
-from .features.remove_background import RemoveImageBackground
+from .features.to_panorama import ConvertToPanorama
+from .features.to_depth_plane import ConvertToDepthPlane, ConvertToReliefPlane
+from .features.remove_bg import RemoveImageBackground
 from .features.upscale import UpscaleImage, upscale_output_size
 from .preferences import addon_preferences
 from .properties import SettingsLite

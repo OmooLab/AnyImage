@@ -81,9 +81,9 @@ class ImageMenuTest(BlenderTestCase):
                                    data=SimpleNamespace(size=(640, 480), source="FILE", is_editable=True, get={}.get)),
         )
         operators = (
-            self.depth_plane.ConvertToDepthPlane,
-            self.depth_plane.ConvertToReliefPlane,
-            self.remove_background.RemoveImageBackground,
+            self.to_depth_plane.ConvertToDepthPlane,
+            self.to_depth_plane.ConvertToReliefPlane,
+            self.remove_bg.RemoveImageBackground,
         )
 
         for busy, expected in ((False, True), (True, True)):

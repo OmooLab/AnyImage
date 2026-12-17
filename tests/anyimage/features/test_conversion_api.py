@@ -8,7 +8,7 @@ import pytest
 from PIL import Image
 
 import anyimage
-from anyimage.features import depth_plane, panorama
+from anyimage.features import to_depth_plane, to_panorama
 from server.media import write_float_exr
 
 
@@ -50,8 +50,8 @@ def test_conversion_returns_result_without_changing_other_selection(source, tmp_
             value={"intrinsics": [[16, 0, 8], [0, 16, 4], [0, 0, 1]]},
         )
 
-    monkeypatch.setattr(depth_plane, "geometry_job_parameters", lambda _: {})
-    monkeypatch.setattr(panorama, "geometry_job_parameters", lambda _: {})
+    monkeypatch.setattr(to_depth_plane, "geometry_job_parameters", lambda _: {})
+    monkeypatch.setattr(to_panorama, "geometry_job_parameters", lambda _: {})
     monkeypatch.setattr(anyimage.runtime, "call", predict)
     collections = {bpy.data.collections.new(name) for name in ("Foreground", "Props")}
     for collection in collections:

@@ -77,7 +77,7 @@ def test_zero_strength_color_match_leaves_texture_untouched(source):
     material.use_nodes = True
     node = material.node_tree.nodes.new("ShaderNodeTexImage")
     node.image = source.data
-    assert anyimage.match_color_reference(node, color=0, lightness=0).wait() == node
+    assert anyimage.match_color_ref(node, color=0, lightness=0).wait() == node
     assert node.image == source.data and "anyimage_identity" not in node
 
 

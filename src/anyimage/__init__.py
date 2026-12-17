@@ -12,19 +12,19 @@ from .features.color_match import MatchColorReference, MatchColorSequence, SetCo
 from .features.color_match.reference import register_color_references, unregister_color_references
 from .features.frame import CompositeFrame, FrameImages
 from .features.mask import EditImageAlpha
-from .features.plane import ConvertToPlane
 from .features.rectify import RectifyImagePerspective
 from .features.seamless import OBJECT_TYPES, CreateSeamlessGroup, SetSeamlessGroup
 from .features.sequences import CleanUnusedSequences, ExtractFrames
-from .features.world import ConvertToWorld
+from .features.to_plane import ConvertToPlane
+from .features.to_world import ConvertToWorld
 from .features.ai_setup import (
     DownloadModel, DownloadRequiredModels, OpenAIEnvironmentSettings, SetupAIServer, UnloadModels,
 )
 from .features.cutout import CreateCutoutShape
 from .features.cutout.ai_operators import CutoutSelectionToShape, SelectCutoutSelection
-from .features.depth_plane import ConvertToDepthPlane, ConvertToReliefPlane
-from .features.panorama import ConvertToPanorama
-from .features.remove_background import RemoveImageBackground
+from .features.to_depth_plane import ConvertToDepthPlane, ConvertToReliefPlane
+from .features.to_panorama import ConvertToPanorama
+from .features.remove_bg import RemoveImageBackground
 from .features.upscale import UpscaleImage
 from .ai_preferences import Preferences
 from .ai_ui import CutoutTool, DangerZonePanel, ImageMenu, ObjectMenu, ServerPanel, Settings, TextureNodeMenu

@@ -10,8 +10,8 @@ import pytest
 from PIL import Image
 from mathutils import Matrix
 
-from anyimage.features import panorama as panorama_feature
-from anyimage.features.world import ConvertToWorld
+from anyimage.features import to_panorama as panorama_feature
+from anyimage.features.to_world import ConvertToWorld
 from server.media import write_float_exr
 from anyimage.common.image import image_rgba
 from tests.support.image_texture import finish_steps, image_job_state, resume_job

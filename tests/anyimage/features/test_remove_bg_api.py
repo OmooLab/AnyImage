@@ -10,18 +10,18 @@ import pytest
 import anyimage
 from anyimage.common.image import TEMPORARY_IMAGE_PREVIEW_PROPERTY, image_rgba
 from anyimage.common.image_target import object_image_texture
-from anyimage.features import remove_background
+from anyimage.features import remove_bg
 from tests.support.image_texture import texture, write_result
 
 
 @pytest.fixture
 def prediction(tmp_path, monkeypatch):
     def predict(name, parameters):
-        assert name == "remove_background"
+        assert name == "remove_bg"
         yield .5, "Processing"
         return SimpleNamespace(file=lambda key: write_result(tmp_path, f"{key}.npy"))
 
-    monkeypatch.setattr(remove_background, "model_job_parameters", lambda model: {})
+    monkeypatch.setattr(remove_bg, "model_job_parameters", lambda model: {})
     monkeypatch.setattr(anyimage.runtime, "_ensure_timer", Mock())
     call = Mock(side_effect=predict)
     monkeypatch.setattr(anyimage.runtime, "call", call)
@@ -30,7 +30,7 @@ def prediction(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("kind", ["object", "node", "world", "empty"])
-def test_remove_background_edits_only_the_submitted_target(texture, prediction, kind):
+def test_remove_bg_edits_only_the_submitted_target(texture, prediction, kind):
     source = texture.image
     previous = image_rgba(source).copy()
     obj = bpy.data.objects.new("Object", bpy.data.meshes.new("Mesh"))
@@ -56,7 +56,7 @@ def test_remove_background_edits_only_the_submitted_target(texture, prediction, 
         bpy.context.collection.objects.link(target)
 
     done = []
-    job = anyimage.remove_background(target, on_done=done.append)
+    job = anyimage.remove_bg(target, on_done=done.append)
     assert not job.done and job.result is None
     assert job.wait() == target and done == [job]
     prediction.assert_called_once()
@@ -77,22 +77,22 @@ def test_remove_background_edits_only_the_submitted_target(texture, prediction, 
     np.testing.assert_allclose(image_rgba(result)[..., 3], previous[..., 3] * .5, atol=1 / 255)
 
 
-def test_remove_background_never_falls_back_to_active_object(texture, prediction):
+def test_remove_bg_never_falls_back_to_active_object(texture, prediction):
     active = bpy.data.objects.new("Active", None)
     active.empty_display_type = "IMAGE"
     active.data = texture.image
     bpy.context.collection.objects.link(active)
     bpy.context.view_layer.objects.active = active
     for target in (None, texture.image, texture.id_data.nodes["Principled BSDF"]):
-        job = anyimage.remove_background(target)
+        job = anyimage.remove_bg(target)
         assert job.done and job.state == "failed" and job.result is None
     texture.image[TEMPORARY_IMAGE_PREVIEW_PROPERTY] = True
-    assert anyimage.remove_background(texture).state == "failed"
+    assert anyimage.remove_bg(texture).state == "failed"
     prediction.assert_not_called()
 
 
-def test_remove_background_rejects_rebound_node(texture, prediction):
-    job = anyimage.remove_background(texture)
+def test_remove_bg_rejects_rebound_node(texture, prediction):
+    job = anyimage.remove_bg(texture)
     texture.image = bpy.data.images.new("Replacement", width=4, height=3)
     with pytest.raises(RuntimeError, match="no longer available"):
         job.wait()
@@ -115,7 +115,7 @@ def test_callbacks_chain_background_cutout_and_bake(texture, prediction):
     bpy.utils.register_class(anyimage.Settings)
     bpy.types.Scene.anyimage_settings = bpy.props.PointerProperty(type=anyimage.Settings)
     try:
-        first = anyimage.remove_background(source, on_done=cut)
+        first = anyimage.remove_bg(source, on_done=cut)
         assert first.wait() == source
         mesh, = baked
         assert mesh.type == "MESH" and not mesh.modifiers

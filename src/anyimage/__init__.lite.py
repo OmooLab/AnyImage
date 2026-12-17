@@ -12,11 +12,11 @@ from .features.color_match import MatchColorReference, MatchColorSequence, SetCo
 from .features.color_match.reference import register_color_references, unregister_color_references
 from .features.frame import CompositeFrame, FrameImages
 from .features.mask import EditImageAlpha
-from .features.plane import ConvertToPlane
 from .features.rectify import RectifyImagePerspective
 from .features.seamless import OBJECT_TYPES, CreateSeamlessGroup, SetSeamlessGroup
 from .features.sequences import CleanUnusedSequences, ExtractFrames
-from .features.world import ConvertToWorld
+from .features.to_plane import ConvertToPlane
+from .features.to_world import ConvertToWorld
 from .features.cutout import CreateCutoutShape, SelectCutoutSelection
 from .preferences import PreferencesLite
 from .properties import SettingsLite

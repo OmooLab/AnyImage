@@ -7,7 +7,7 @@ from anyimage.common import image as image_data
 from anyimage.common import node
 from anyimage.common.depth_geometry import camera_depth_values, depth_node_direction, reference_and_median_depth
 from anyimage.common import conversion
-from anyimage.features import depth_plane as plane_object
+from anyimage.features import to_depth_plane as plane_object
 from anyimage.features.cutout import shape as cutout_shape
 from tests.support.planes import surface
 from tests.support.image_objects import _depth_image, _evaluated_positions

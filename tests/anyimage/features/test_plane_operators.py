@@ -12,12 +12,12 @@ class PlaneOperatorsTest(BlenderTestCase):
                               ("SEQUENCE", "Animated image requires a readable external file")):
             for duration in (1, 24):
                 source = SimpleNamespace(data=SimpleNamespace(source=kind, frame_duration=duration))
-                operator = self.convert_to_plane.ConvertToPlane()
-                with patch.object(self.convert_to_plane, "validate_conversion"), self.assertRaisesRegex(ValueError, message):
+                operator = self.to_plane.ConvertToPlane()
+                with patch.object(self.to_plane, "validate_conversion"), self.assertRaisesRegex(ValueError, message):
                     next(operator.run(SimpleNamespace(object=source)))
 
     def test_depth_plane_requests_ai_setup_for_movie_and_still(self):
-        module = self.depth_plane
+        module = self.to_depth_plane
         for kind in ("MOVIE", "FILE"):
             context = SimpleNamespace(object=SimpleNamespace(data=SimpleNamespace(source=kind)))
             with patch.object(module, "invoke_ai_setup_if_needed", return_value={"FINISHED"}) as setup:
@@ -27,7 +27,7 @@ class PlaneOperatorsTest(BlenderTestCase):
                 setup.assert_called_once_with(operator, "geometry_model")
 
     def test_depth_plane_results(self):
-        module = self.depth_plane
+        module = self.to_depth_plane
         source = SimpleNamespace(data=SimpleNamespace(name="Source.png", source="FILE", is_dirty=False))
         context = SimpleNamespace(scene=object())
         result = SimpleNamespace(file=lambda key: Path("result") / key, value={"intrinsics": Mock()})

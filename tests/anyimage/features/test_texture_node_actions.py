@@ -10,7 +10,7 @@ import anyimage
 from anyimage import ai_ui as menu
 from anyimage.common import ai, image as images
 from anyimage.common.image_target import ImageEditTarget, active_texture_node
-from anyimage.features import remove_background, upscale
+from anyimage.features import remove_bg, upscale
 from anyimage.runtime import runtime
 from tests.support.image_texture import (
     assert_image_actions, commit_upscale, image_edit_undo, image_job_state, texture, texture_context, write_result,
@@ -137,12 +137,12 @@ def test_texture_poll_applies_busy_and_size_limits(texture, busy, limit, expecte
         upscale, "configured_max_ai_input_size", return_value=limit,
     ):
         assert upscale.UpscaleImage.poll(context) == expected
-        assert remove_background.RemoveImageBackground.poll(context) is True
+        assert remove_bg.RemoveImageBackground.poll(context) is True
 
 
 @pytest.mark.parametrize("operation,shared", [
     (upscale.UpscaleImage, True),
-    (remove_background.RemoveImageBackground, False),
+    (remove_bg.RemoveImageBackground, False),
 ])
 def test_texture_action_undo_redo_restores_image_and_binding(texture, tmp_path, operation, shared):
     source_name = texture.image.name
@@ -157,7 +157,7 @@ def test_texture_action_undo_redo_restores_image_and_binding(texture, tmp_path, 
 
     with image_edit_undo(operation, texture_context(texture), tmp_path) as size:
         result_pixels = images.image_pixels(texture.image)
-        if operation == remove_background.RemoveImageBackground:
+        if operation == remove_bg.RemoveImageBackground:
             before, after = source_pixels.reshape(-1, 4), result_pixels.reshape(-1, 4)
             np.testing.assert_array_equal(after[:, :3], before[:, :3])
             np.testing.assert_allclose(after[:, 3], before[:, 3] * 0.5, atol=1 / 255)
@@ -178,10 +178,10 @@ def test_texture_action_undo_redo_restores_image_and_binding(texture, tmp_path, 
 
 @pytest.mark.parametrize("operation,filename,outcome", [
     (upscale.UpscaleImage, "upscale.npy", "succeeded"),
-    (remove_background.RemoveImageBackground, "alpha.npy", "succeeded"),
+    (remove_bg.RemoveImageBackground, "alpha.npy", "succeeded"),
     (upscale.UpscaleImage, "upscale.npy", "failed"),
-    (remove_background.RemoveImageBackground, "alpha.npy", "cancelled"),
-    (remove_background.RemoveImageBackground, "alpha.npy", "invalid_target"),
+    (remove_bg.RemoveImageBackground, "alpha.npy", "cancelled"),
+    (remove_bg.RemoveImageBackground, "alpha.npy", "invalid_target"),
 ])
 def test_texture_job_request_and_completion(texture, tmp_path, operation, filename, outcome, monkeypatch):
     context = texture_context(texture)
@@ -215,7 +215,7 @@ def test_texture_job_request_and_completion(texture, tmp_path, operation, filena
         assert operator.execute(context) == {"RUNNING_MODAL"}
         assert operator._job.id
         kind, parameters = server.submit.call_args.args
-        assert kind == ("upscale_image" if operation == upscale.UpscaleImage else "remove_background")
+        assert kind == ("upscale_image" if operation == upscale.UpscaleImage else "remove_bg")
         assert "start_frame" not in parameters and "video_frames" not in parameters
         assert parameters["device"] == "cpu"
         assert parameters["model"] == ("HAT_GAN_X4_SHARPER" if operation == upscale.UpscaleImage else "BIREFNET_LITE")

@@ -7,8 +7,8 @@ import numpy as np
 import pytest
 
 from anyimage.features import ai_setup
-from anyimage.features import panorama
-from anyimage.features import depth_plane as conversion
+from anyimage.features import to_panorama
+from anyimage.features import to_depth_plane as conversion
 
 
 def test_native_server_controls_are_disabled_during_migration():
@@ -27,7 +27,7 @@ def test_native_server_controls_are_disabled_during_migration():
 @pytest.mark.parametrize("module,operator,plane_type", [
     (conversion, conversion.ConvertToDepthPlane, "DEPTH"),
     (conversion, conversion.ConvertToReliefPlane, "RELIEF"),
-    (panorama, panorama.ConvertToPanorama, None),
+    (to_panorama, to_panorama.ConvertToPanorama, None),
 ])
 def test_geometry_job_caps_hdr_before_submission_and_cleans_failed_input(module, operator, plane_type, monkeypatch, capfd):
     from anyimage.common import ai

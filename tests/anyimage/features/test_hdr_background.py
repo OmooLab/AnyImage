@@ -7,10 +7,10 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from anyimage.features.remove_background import BackgroundInput
+from anyimage.features.remove_bg import BackgroundInput
 from anyimage.common.image import image_rgba
 from anyimage.common.image_target import ImageEditTarget
-from anyimage.features import remove_background
+from anyimage.features import remove_bg
 from anyimage.runtime import runtime
 from tests.support.image_texture import (
     capture_frame, hdr_texture, image_job_state, next_call, resume_job, texture, texture_context,
@@ -39,10 +39,10 @@ def test_undo_move_after_removing_rgb_background(tmp_path, move_image):
     try:
         bpy.ops.ed.undo_push(message="Original image")
         rgba = image_rgba(owner.data)
-        operator = image_job_state(remove_background.RemoveImageBackground)
+        operator = image_job_state(remove_bg.RemoveImageBackground)
         steps = operator.run(bpy.context)
         try:
-            with patch.object(remove_background, "model_job_parameters", return_value={}):
+            with patch.object(remove_bg, "model_job_parameters", return_value={}):
                 next_call(steps)
             list(resume_job(steps, SimpleNamespace(file=lambda _: alpha_path)))
         finally:
@@ -97,11 +97,11 @@ def test_hdr_background_undo_redo(hdr_texture, tmp_path, owner_kind, shared):
 
     owner = current_owner()
     target_context = SimpleNamespace(object=owner, space_data=None) if owner_kind == "empty" else texture_context(owner)
-    operation = remove_background.RemoveImageBackground
+    operation = remove_bg.RemoveImageBackground
     bpy.context.preferences.edit.use_global_undo = True
     with (
         patch.object(ImageEditTarget, "bind", return_value=ImageEditTarget.bind(target_context)),
-        patch.object(remove_background, "model_job_parameters", return_value={}),
+        patch.object(remove_bg, "model_job_parameters", return_value={}),
         patch.object(runtime, "call", predict),
         patch.object(operation, "poll", classmethod(lambda cls, context: True)),
     ):
@@ -125,7 +125,7 @@ def test_hdr_background_undo_redo(hdr_texture, tmp_path, owner_kind, shared):
 def test_hdr_submission_failure_releases_preview_and_snapshot(hdr_texture, outcome):
     target = ImageEditTarget.bind(texture_context(hdr_texture))
     paths = []
-    operation = remove_background.RemoveImageBackground
+    operation = remove_bg.RemoveImageBackground
     original_call = runtime.call
 
     def call(name, parameters):
@@ -139,7 +139,7 @@ def test_hdr_submission_failure_releases_preview_and_snapshot(hdr_texture, outco
         patch.object(runtime.server, "poll"),
         patch.object(runtime.server, "submit", side_effect=RuntimeError("Submission failed")),
         patch.object(operation, "poll", classmethod(lambda cls, context: True)),
-        patch.object(remove_background, "model_job_parameters", return_value={}),
+        patch.object(remove_bg, "model_job_parameters", return_value={}),
         patch.object(runtime, "call", call),
     ):
         bpy.utils.register_class(operation)
@@ -154,11 +154,11 @@ def test_hdr_submission_failure_releases_preview_and_snapshot(hdr_texture, outco
 
 
 def test_hdr_request_uses_alpha_output_and_current_still(hdr_texture):
-    operation = remove_background.RemoveImageBackground
+    operation = remove_bg.RemoveImageBackground
     operator = image_job_state(operation)
     steps = operator.run(texture_context(hdr_texture))
     try:
-        with patch.object(remove_background, "model_job_parameters", return_value={}):
+        with patch.object(remove_bg, "model_job_parameters", return_value={}):
             parameters = next_call(steps).parameters
         assert Path(parameters["inputs"][0]).is_file()
         assert "start_frame" not in parameters and "video_frames" not in parameters

@@ -297,7 +297,7 @@ def test_baked_color_texture_supports_object_and_node_actions(image_object):
     from anyimage import ai_ui as menu
     from anyimage.common.image_target import active_texture_node, image_edit_owner
     from anyimage.features.color_match import MatchColorReference
-    from anyimage.features.remove_background import RemoveImageBackground
+    from anyimage.features.remove_bg import RemoveImageBackground
     from anyimage.features.upscale import UpscaleImage
     from anyimage.runtime import runtime
     from unittest.mock import patch

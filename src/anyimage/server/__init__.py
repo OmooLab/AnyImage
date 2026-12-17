@@ -42,15 +42,15 @@ def download_required_models(context, parameters):
 
 
 @server.function
-def remove_background(context, parameters):
-    from .jobs import remove_background
+def remove_bg(context, parameters):
+    from .functions import remove_bg
 
-    return _run_model_job(remove_background, context, parameters)
+    return _run_model_job(remove_bg, context, parameters)
 
 
 @server.function
 def upscale_image(context, parameters):
-    from .jobs import upscale
+    from .functions import upscale
 
     return _run_model_job(upscale, context, parameters)
 

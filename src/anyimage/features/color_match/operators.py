@@ -134,7 +134,7 @@ def _start_sequence_match(mapping, color, lightness):
     return {"CANCELLED"} if "CANCELLED" in status else {"FINISHED"}
 
 
-def _set_color_reference(scene, owner):
+def _set_color_ref(scene, owner):
     image = owner_image(owner)
     if is_animated_image(image):
         with current_frame(owner) as frame:
@@ -148,9 +148,9 @@ def _set_color_reference(scene, owner):
     scene.anyimage_settings.color_reference = image
 
 
-def set_color_reference(target):
+def set_color_ref(target):
     """Set the scene reference from the current frame and return the object or texture node."""
-    _set_color_reference(bpy.context.scene, explicit_image_owner(target))
+    _set_color_ref(bpy.context.scene, explicit_image_owner(target))
     return target
 
 
@@ -164,7 +164,7 @@ class SetColorReference(bpy.types.Operator):
 
     def execute(self, context):
         try:
-            _set_color_reference(context.scene, image_edit_owner(context))
+            _set_color_ref(context.scene, image_edit_owner(context))
         except (RuntimeError, ValueError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
@@ -183,15 +183,15 @@ def _match_still(target, linear, mapping, color, lightness, *, prepare_undo=Fals
     target.commit(create_linear_image_edit_result(target.image, matched), prepare_undo=prepare_undo)
 
 
-def match_color_reference(target, *, color=DEFAULT_COLOR, lightness=DEFAULT_LIGHTNESS, on_done=None):
+def match_color_ref(target, *, color=DEFAULT_COLOR, lightness=DEFAULT_LIGHTNESS, on_done=None):
     """Return a Job matching an image or sequence to the scene reference and returning the edited target.
 
     Color and lightness each range from 0 to 1. Extract movie frames before matching.
     """
-    return runtime.submit(_match_color_reference_job(target, color, lightness), on_done=on_done)
+    return runtime.submit(_match_color_ref_job(target, color, lightness), on_done=on_done)
 
 
-def _match_color_reference_job(target, color, lightness):
+def _match_color_ref_job(target, color, lightness):
     if not (COLOR_LIMITS[0] <= color <= COLOR_LIMITS[1]
             and LIGHTNESS_LIMITS[0] <= lightness <= LIGHTNESS_LIMITS[1]):
         raise ValueError("Color and lightness must be between 0 and 1")

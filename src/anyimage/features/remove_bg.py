@@ -71,14 +71,14 @@ class BackgroundInput:
         return target.commit(result, prepare_undo=prepare_undo, show_alpha=True)
 
 
-def remove_background(target, *, on_done=None):
+def remove_bg(target, *, on_done=None):
     """Return a Job whose result is the edited object or shader texture node.
 
     Pass an Image Empty, an object with a textured active material, or an
     Image Texture or Environment Texture node. Object edits isolate shared
     materials. Node edits affect all users of that node.
     """
-    return runtime.submit(_remove_background_job(target), on_done=on_done)
+    return runtime.submit(_remove_bg_job(target), on_done=on_done)
 
 
 def _background_parameters(context):
@@ -86,13 +86,13 @@ def _background_parameters(context):
     return model_job_parameters(model)
 
 
-def _remove_background_job(source):
+def _remove_bg_job(source):
     parameters = _background_parameters(bpy.context)
-    yield from _remove_background(ImageEditTarget.from_source(source), parameters)
+    yield from _remove_bg(ImageEditTarget.from_source(source), parameters)
     return source
 
 
-def _remove_background(target, parameters):
+def _remove_bg(target, parameters):
     sequence = sequence_source(target.image, target.owner)
     with edit_inputs(parameters, sequence):
         inputs = parameters["inputs"]
@@ -102,7 +102,7 @@ def _remove_background(target, parameters):
             yield from prepare_background_frames(sequence, inputs)
         else:
             parameters["return_rgba"] = True
-        result = yield from runtime.call("remove_background", parameters)
+        result = yield from runtime.call("remove_bg", parameters)
         if sequence:
             yield from save_frames(target, sequence, masked_frames(sequence, result), "removebg", show_alpha=True)
         else:
@@ -124,7 +124,7 @@ class RemoveImageBackground(ImageEditJob, bpy.types.Operator):
 
     def run(self, context):
         parameters = _background_parameters(context)
-        yield from _remove_background(ImageEditTarget.bind(context), parameters)
+        yield from _remove_bg(ImageEditTarget.bind(context), parameters)
         return "Image background is removed"
 
 

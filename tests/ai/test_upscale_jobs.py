@@ -7,7 +7,7 @@ from PIL import Image
 from blendjob.server import JobCancelled
 
 import server
-from server import jobs
+from server import functions
 from server.media import load_rgba_array
 from server.models import onnx_upscale
 from server.models.onnx_runtime import OnnxResourceError
@@ -84,7 +84,7 @@ def test_upscale_models_resize_prediction_then_restore_alpha(tmp_path, key):
     prediction = Image.fromarray(rng.integers(0, 256, (20, 28, 3), dtype=np.uint8))
     context = FakeJobContext(tmp_path / "job", "upscale_image")
     with patch.object(onnx_upscale, "infer", return_value=prediction) as infer:
-        result = jobs.upscale(context, {"inputs": [str(path)], "model": key, "device": "cpu"})
+        result = functions.upscale(context, {"inputs": [str(path)], "model": key, "device": "cpu"})
     np.testing.assert_array_equal(infer.call_args.args[1], source)
     assert infer.call_args.kwargs["tile_border"] == (48 if key == "HAT_GAN_X4_SHARPER" else 16)
     assert result == {"upscale": "upscale.npy"}
@@ -101,7 +101,7 @@ def test_rgb_upscale_job_writes_one_image_and_reports_settings(tmp_path):
     np.save(path, np.full((4, 4, 4), (10, 20, 30, 255), np.uint8))
     context = FakeJobContext(tmp_path / "job", "upscale_image")
     with patch.object(onnx_upscale, "infer", return_value=Image.new("RGB", (16, 16))) as infer:
-        result = jobs.upscale(context, {
+        result = functions.upscale(context, {
             "inputs": [str(path)], "model": "REALESRGAN_GENERAL_WDN_X4V3", "device": "cpu",
         })
     infer.assert_called_once()
@@ -158,7 +158,7 @@ def test_upscale_reads_first_frame_once(tmp_path):
     context = FakeJobContext(tmp_path / "job", "upscale_image")
     with patch.object(onnx_upscale, "infer", return_value=Image.new("RGB", (16, 12))) as infer:
         with patch("server.media.load_rgba_array", wraps=load_rgba_array) as load:
-            result = jobs.upscale(context, parameters)
+            result = functions.upscale(context, parameters)
         load.assert_called_once()
     infer.assert_called_once()
     np.testing.assert_array_equal(infer.call_args.args[1], rgba)
@@ -173,7 +173,7 @@ def test_linear_upscale_keeps_float_precision_across_tiles(tmp_path, session):
     np.save(path, source)
     models = SimpleNamespace(get_session=lambda *_: session)
     context = FakeJobContext(tmp_path / "job", "upscale_image", models)
-    result = jobs.upscale(context, {
+    result = functions.upscale(context, {
         "inputs": [str(path)], "model": "REALESRGAN_GENERAL_WDN_X4V3", "device": "cpu",
     })
     output = np.load(context.directory / result["upscale"])
@@ -185,16 +185,16 @@ def test_hdr_shadow_chroma_keeps_model_luma_and_colored_shadows():
     source = np.array([[[.02, .02, .02], [.01, .02, .06], [.4, .4, .4]]], np.float32)
     rgb = np.array([[[.04, .02, .04], [.02, .03, .06], [.45, .4, .41]]], np.float32)
     original = rgb.copy()
-    jobs.restore_shadow_chroma(rgb, source)
+    functions.restore_shadow_chroma(rgb, source)
     luma = np.array([.2126, .7152, .0722])
     np.testing.assert_allclose(rgb @ luma, original @ luma, atol=1e-7)
     assert np.ptp(rgb[0, 0]) < 1e-7
     np.testing.assert_array_equal(rgb[:, 1:], original[:, 1:])
 
 
-@pytest.mark.parametrize("job", ["upscale", "remove_background"])
+@pytest.mark.parametrize("job", ["upscale", "remove_bg"])
 def test_frame_order_and_progress(tmp_path, job):
-    from server.jobs import remove_background
+    from server.functions import remove_bg
     from server.models import onnx_ben2
 
     paths = [tmp_path / "last.npy", tmp_path / "first.npy", tmp_path / "other.npy"]
@@ -205,15 +205,15 @@ def test_frame_order_and_progress(tmp_path, job):
     inputs = list(map(str, paths))
     if job == "upscale":
         with (
-            patch.object(jobs, "model_adapter", wraps=jobs.model_adapter) as adapter,
+            patch.object(functions, "model_adapter", wraps=functions.model_adapter) as adapter,
             patch.object(onnx_upscale, "infer", side_effect=lambda _, image, **kw: image.convert("RGB")),
         ):
-            jobs.upscale(context, dict(inputs=inputs, model="REALESRGAN_X4PLUS", device="cpu"))
+            functions.upscale(context, dict(inputs=inputs, model="REALESRGAN_X4PLUS", device="cpu"))
         adapter.assert_called_once_with("REALESRGAN_X4PLUS")
         values = np.load(context.directory / "upscale.npy")[:, 0, 0, 0]
     else:
         with patch.object(onnx_ben2, "infer_alpha", side_effect=lambda _, image: np.asarray(image)[..., 0] / 255):
-            remove_background(context, dict(inputs=inputs, model="BEN2_BASE", device="cpu"))
+            remove_bg(context, dict(inputs=inputs, model="BEN2_BASE", device="cpu"))
         values = np.load(context.directory / "alpha.npy")[:, 0, 0] * 255
     np.testing.assert_allclose(values, [1, 2, 3])
     progress = [call.args[0] for call in context.progress.call_args_list]

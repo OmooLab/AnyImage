@@ -2,7 +2,7 @@ import bpy
 import numpy as np
 import pytest
 
-from anyimage.features.remove_background import BackgroundInput
+from anyimage.features.remove_bg import BackgroundInput
 from anyimage.common.image import image_rgba
 from anyimage.common.image_target import ImageEditTarget
 from tests.support.image_texture import hdr_texture, texture, texture_context

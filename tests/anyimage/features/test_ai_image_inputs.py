@@ -12,8 +12,8 @@ from anyimage.common.image import image_rgba
 from anyimage.common.image_input import limited_image_size, prepare_ai_input
 from anyimage.common.image_target import ImageEditTarget
 from anyimage.features import upscale
-from anyimage.features import depth_plane
-from anyimage.features import remove_background as background
+from anyimage.features import to_depth_plane
+from anyimage.features import remove_bg as background
 from anyimage.runtime import runtime
 from tests.support.image_texture import capture_frame, image_job_state, next_call, resume_job, texture, texture_context
 
@@ -59,14 +59,14 @@ def test_three_jobs_submit_the_same_half_transparent_color(texture, monkeypatch,
     for module in (background, upscale):
         monkeypatch.setattr(module, "model_job_parameters", lambda _: {})
     context.object = SimpleNamespace(type="EMPTY", empty_display_type="IMAGE", data=image)
-    monkeypatch.setattr(depth_plane, "validate_conversion", lambda *_: None)
-    monkeypatch.setattr(depth_plane, "geometry_job_parameters", lambda _: {})
+    monkeypatch.setattr(to_depth_plane, "validate_conversion", lambda *_: None)
+    monkeypatch.setattr(to_depth_plane, "geometry_job_parameters", lambda _: {})
     snapshots = []
-    for operation in (background.RemoveImageBackground, upscale.UpscaleImage, depth_plane.ConvertToDepthPlane):
+    for operation in (background.RemoveImageBackground, upscale.UpscaleImage, to_depth_plane.ConvertToDepthPlane):
         steps = image_job_state(operation).run(context)
         try:
             request = next_call(steps).parameters
-            path = request["input"] if operation is depth_plane.ConvertToDepthPlane else request["inputs"][0]
+            path = request["input"] if operation is to_depth_plane.ConvertToDepthPlane else request["inputs"][0]
             snapshots.append(np.load(path))
             np.testing.assert_array_equal(snapshots[-1][0, 0], (128, 64, 26, 128))
         finally:
@@ -114,7 +114,7 @@ def test_inverse_material_edits_roundtrip_source_samples(texture, tmp_path, monk
     np.testing.assert_array_equal(np.rint(image_rgba(image) * 255), doubled)
 
 
-@pytest.mark.parametrize("module", [upscale, background], ids=["upscale", "remove_background"])
+@pytest.mark.parametrize("module", [upscale, background], ids=["upscale", "remove_bg"])
 @pytest.mark.parametrize("edit_in_blender", [False, True], ids=["cached", "unsaved"])
 def test_job_submits_visible_pixels_after_external_overwrite(module, tmp_path, monkeypatch, edit_in_blender):
     source = tmp_path / "original.tiff"
@@ -224,7 +224,7 @@ def test_upscale_preserves_16bit_sdr_and_checks_hdr_edit_space(tmp_path, monkeyp
         bpy.data.images.remove(image)
 
 
-def test_remove_background_keeps_16bit_inverse_source_samples(texture, tmp_path):
+def test_remove_bg_keeps_16bit_inverse_source_samples(texture, tmp_path):
     from anyimage.common.color_image import save_float_png
 
     rgba = np.array([[[.18, .45, .83, .5], [.9, .4, .2, 1]]], np.float32)

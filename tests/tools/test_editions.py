@@ -126,11 +126,11 @@ assert not hasattr(lite.PreferencesLite, 'storage_root')
 assert lite.runtime.server is None
 shared_api = (
     'paste_clipboard_image', 'cutout', 'bake_mesh', 'frame', 'mask', 'rectify',
-    'convert_to_plane', 'convert_to_world', 'extract_frames', 'set_color_reference', 'match_color_reference',
+    'convert_to_plane', 'convert_to_world', 'extract_frames', 'set_color_ref', 'match_color_ref',
     'create_seamless_group', 'set_seamless_group', 'unused_sequences', 'clean_unused_sequences',
 )
 ai_api = (
-    'remove_background', 'upscale', 'convert_to_depth_plane', 'convert_to_relief_plane',
+    'remove_bg', 'upscale', 'convert_to_depth_plane', 'convert_to_relief_plane',
     'convert_to_panorama', 'ai_status', 'setup_ai_server', 'download_model',
     'download_required_models', 'unload_models',
 )

@@ -19,7 +19,7 @@ def infer_mask(model, adapter, rgba):
     return alpha
 
 
-def remove_background(context, parameters):
+def remove_bg(context, parameters):
     """Write masks or apply them directly to byte sequence frames."""
     key = parameters["model"]
     if key not in BACKGROUND_MODELS:

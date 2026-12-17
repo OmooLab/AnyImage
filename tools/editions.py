@@ -15,10 +15,10 @@ AI_PATHS = (
     "common/ai.py",
     "common/image_input.py",
     "features/ai_setup.py",
-    "features/panorama.py",
-    "features/depth_plane.py",
     "features/cutout/ai_operators.py",
-    "features/remove_background.py",
+    "features/remove_bg.py",
+    "features/to_depth_plane.py",
+    "features/to_panorama.py",
     "features/upscale.py",
     "server",
 )

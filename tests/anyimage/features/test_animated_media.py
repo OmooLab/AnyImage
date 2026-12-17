@@ -15,15 +15,15 @@ from anyimage.common.color_image import linear_color_rgba, create_material_color
 from anyimage.common.color_space import srgb_to_linear_rgb
 from anyimage.common.image import image_rgba, image_size, image_user_settings, set_playback
 from anyimage.common.image_target import object_image_texture
-from anyimage.features.plane import ConvertToPlane
+from anyimage.features.to_plane import ConvertToPlane
 from anyimage.features.color_match import MatchColorReference
 from anyimage.features.sequences import ExtractFrames
 from anyimage.features.clipboard import operators as clipboard_ops
 from anyimage.features.upscale import UpscaleImage
-from anyimage.features.remove_background import RemoveImageBackground
+from anyimage.features.remove_bg import RemoveImageBackground
 from blendjob.result import JobResult
 from blendjob.server import JobCancelled
-from server.jobs import remove_background, upscale
+from server.functions import remove_bg, upscale
 from server.models import onnx_ben2, onnx_upscale
 from tests.anyimage.server.support import FakeJobContext
 from tests.support.color_reference import create_rgba_image, registered_color_reference
@@ -109,15 +109,15 @@ def sequence_job(operator=RemoveImageBackground, context=None):
 
 
 def remove(edit, directory):
-    context = FakeJobContext(directory, "remove_background")
+    context = FakeJobContext(directory, "remove_bg")
     with patch.object(onnx_ben2, "infer_alpha", side_effect=lambda _, image: np.full(image.size[::-1], .4, np.float32)):
-        value = remove_background(context, dict(edit.parameters, model="BEN2_BASE", device="cpu"))
+        value = remove_bg(context, dict(edit.parameters, model="BEN2_BASE", device="cpu"))
     return JobResult(directory.name, directory, value)
 
 
 @pytest.mark.parametrize("existing", [False, True])
 def test_cancel_sequence_save(empty, tmp_path, existing):
-    from anyimage.features import remove_background as background_op
+    from anyimage.features import remove_bg as background_op
 
     original = empty.data
     original.name = "Cancel"
@@ -177,18 +177,18 @@ def test_sequence_versions_preserve_existing_files(empty, tmp_path):
     assert {p: p.read_bytes() for p in version.glob("*.png")} == before
 
 
-def test_remove_background_api_keeps_sequence_timing(empty, tmp_path, monkeypatch):
+def test_remove_bg_api_keeps_sequence_timing(empty, tmp_path, monkeypatch):
     def predict(name, parameters):
-        assert name == "remove_background"
+        assert name == "remove_bg"
         yield .5, "Processing"
         return remove(SimpleNamespace(parameters=parameters), tmp_path / "job")
 
-    monkeypatch.setattr("anyimage.features.remove_background.model_job_parameters", lambda model: {})
+    monkeypatch.setattr("anyimage.features.remove_bg.model_job_parameters", lambda model: {})
     monkeypatch.setattr(anyimage.runtime, "call", predict)
     monkeypatch.setattr(anyimage.runtime, "_ensure_timer", Mock())
     bpy.context.view_layer.objects.active = None
     timing = image_user_settings(empty)
-    assert anyimage.remove_background(empty).wait() == empty
+    assert anyimage.remove_bg(empty).wait() == empty
     assert empty.data.source == "SEQUENCE" and image_user_settings(empty) == timing
     assert empty.use_empty_image_alpha
     assert len(list((tmp_path / "AnyImage/clip_removebg").glob("*.png"))) == 3
@@ -308,7 +308,7 @@ def movie_texture(texture, tmp_path):
 def test_animated_input_limit(request, fixture, width, monkeypatch):
     owner = request.getfixturevalue(fixture)
     context = bpy.context if fixture == "empty" else texture_context(owner)
-    for module in ("remove_background", "upscale"):
+    for module in ("remove_bg", "upscale"):
         monkeypatch.setattr(f"anyimage.features.{module}.model_job_parameters", lambda _: {})
     limit = "anyimage.features.upscale.configured_max_ai_input_size"
     monkeypatch.setattr(limit, lambda _: width)
@@ -465,7 +465,7 @@ def test_interrupted_extraction(movie_texture, tmp_path, existing):
 
 
 @pytest.mark.parametrize("movie_first", [False, True])
-def test_remove_background_on_plane_and_movie(movie_texture, tmp_path, movie_first):
+def test_remove_bg_on_plane_and_movie(movie_texture, tmp_path, movie_first):
     movie = active_reference("Movie", movie_texture.image)
     set_playback(movie, (7, 5, 3, False))
     source = active_reference("Plane", movie.data)
@@ -624,11 +624,11 @@ def test_plane_undo_redo(empty):
 
 def test_cancelled_job_removes_incomplete_npy(empty, tmp_path):
     edit = sequence_job()
-    context = FakeJobContext(tmp_path / "job", "remove_background")
+    context = FakeJobContext(tmp_path / "job", "remove_bg")
     with patch.object(onnx_ben2, "infer_alpha", side_effect=[
         np.ones((8, 16), np.float32), JobCancelled("cancelled"),
     ]), pytest.raises(JobCancelled):
-        remove_background(context, dict(edit.parameters, model="BEN2_BASE", device="cpu"))
+        remove_bg(context, dict(edit.parameters, model="BEN2_BASE", device="cpu"))
     assert not (context.directory / "rgba.npy").exists()
 
 
@@ -760,7 +760,7 @@ def test_convert_to_plane_keeps_new_selection(request, media):
 
 @pytest.mark.parametrize("outcome", ["finish", "cancel", "error", "changed", "refresh", "alpha", "space", "replaced"])
 def test_plane_progress(empty, tmp_path, outcome):
-    from anyimage.features import plane
+    from anyimage.features import to_plane
 
     context = SimpleNamespace(object=empty, window=None, window_manager=Mock(), scene=bpy.context.scene,
                               collection=bpy.context.collection, selected_objects=[], view_layer=bpy.context.view_layer)
@@ -797,7 +797,7 @@ def test_plane_progress(empty, tmp_path, outcome):
             with pytest.raises((ValueError, RuntimeError), match="changed"):
                 next(steps)
         else:
-            with patch.object(plane, "apply_material_preview"):
+            with patch.object(to_plane, "apply_material_preview"):
                 assert list(steps) == []
             assert object_image_texture(bpy.context.object).image.source == "SEQUENCE"
     if outcome != "finish":
@@ -834,12 +834,12 @@ def test_cancel_pending_linear_edit_releases_inputs(linear_sequence, operator):
 
 @pytest.mark.parametrize("operator", [RemoveImageBackground, UpscaleImage])
 def test_linear_sequence_matches_still_ai(linear_sequence, tmp_path, operator, monkeypatch):
-    from anyimage.features import remove_background as background_op, upscale as upscale_op
+    from anyimage.features import remove_bg as background_op, upscale as upscale_op
 
     empty = linear_sequence
     background = operator == RemoveImageBackground
     module = background_op if background else upscale_op
-    server = remove_background if background else upscale
+    server = remove_bg if background else upscale
     model = "BEN2_BASE" if background else "HAT_GAN_X4_SHARPER"
     monkeypatch.setattr(module, "model_job_parameters", lambda _: dict(model=model, device="cpu"))
     monkeypatch.setattr(onnx_ben2, "infer_alpha", lambda *_: np.full((8, 16), .4, np.float32))
@@ -1000,10 +1000,10 @@ def test_current_movie_frame(movie_texture, tmp_path):
 def test_api_extract_and_match_movie_node(movie_texture, registered_color_reference, request):
     request.addfinalizer(anyimage.runtime.disable)
     bpy.context.scene.frame_set(8)
-    assert anyimage.set_color_reference(movie_texture) == movie_texture
+    assert anyimage.set_color_ref(movie_texture) == movie_texture
     snapshot = bpy.context.scene.anyimage_settings.color_reference
     assert snapshot.packed_file and snapshot.source not in {"MOVIE", "SEQUENCE"}
-    assert anyimage.match_color_reference(movie_texture).state == "failed"
+    assert anyimage.match_color_ref(movie_texture).state == "failed"
     movie_texture.id_data.nodes.active = None
     assert anyimage.extract_frames(movie_texture).wait() == movie_texture
     assert movie_texture.image.source == "SEQUENCE"
@@ -1012,8 +1012,8 @@ def test_api_extract_and_match_movie_node(movie_texture, registered_color_refere
     assert anyimage.extract_frames(movie_texture).state == "failed"
     reference = create_rgba_image("Warm", np.full((4, 4, 4), (.8, .2, .1, 1)))
     owner = active_reference("Reference", reference)
-    assert anyimage.set_color_reference(owner) == owner
-    assert anyimage.match_color_reference(movie_texture, color=1, lightness=.4).wait() == movie_texture
+    assert anyimage.set_color_ref(owner) == owner
+    assert anyimage.match_color_ref(movie_texture, color=1, lightness=.4).wait() == movie_texture
     assert movie_texture.image.filepath != extracted and bpy.context.object == owner
     assert image_user_settings(movie_texture) == (7, 5, 3, True)
     source = animation_source(movie_texture.image, movie_texture)
@@ -1086,11 +1086,11 @@ def test_current_frame_reference_and_mask(empty, tmp_path):
 
 
 def test_depth_request_freezes_current_frame(empty):
-    from anyimage.features import depth_plane
+    from anyimage.features import to_depth_plane
 
     bpy.context.scene.frame_set(5)
-    op = image_job_state(depth_plane.ConvertToDepthPlane)
-    with patch.object(depth_plane, "geometry_job_parameters", return_value={}):
+    op = image_job_state(to_depth_plane.ConvertToDepthPlane)
+    with patch.object(to_depth_plane, "geometry_job_parameters", return_value={}):
         steps = op.run(bpy.context)
         request = next_call(steps).parameters
     try:
@@ -1104,7 +1104,7 @@ def test_depth_request_freezes_current_frame(empty):
 
 def test_unsaved_sequence_match_color_and_world(tmp_path):
     from anyimage.features.color_match import SetColorReference, MatchColorReference
-    from anyimage.features.world import ConvertToWorld
+    from anyimage.features.to_world import ConvertToWorld
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     try:
@@ -1133,7 +1133,7 @@ def test_unsaved_sequence_match_color_and_world(tmp_path):
         assert source.source == "SEQUENCE"
         bpy.context.view_layer.objects.active = other
         assert ConvertToWorld.poll(bpy.context)
-        with patch("anyimage.features.world.apply_material_preview"):
+        with patch("anyimage.features.to_world.apply_material_preview"):
             assert ConvertToWorld.execute(op, bpy.context) == {"FINISHED"}, op.report.call_args
         environment = next(n for n in bpy.context.scene.world.node_tree.nodes if n.type == "TEX_ENVIRONMENT")
         assert environment.image.packed_file and environment.image.source != "SEQUENCE"

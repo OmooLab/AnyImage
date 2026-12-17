@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from anyimage.features.remove_background import BackgroundInput
+from anyimage.features.remove_bg import BackgroundInput
 from anyimage.common.image import image_rgba
 from anyimage.common.image_input import prepare_ai_input, edit_inputs
 from anyimage.runtime import runtime
@@ -44,7 +44,7 @@ def test_queued_edits_capture_inputs_and_apply_in_order(tmp_path, same_target, s
             with edit_inputs(parameters, None):
                 source = BackgroundInput.prepare(target.image, rgba, path=parameters["inputs"][0])
                 inputs.append(source.path)
-                result = yield from runtime.call("remove_background", {"input": str(source.path)})
+                result = yield from runtime.call("remove_bg", {"input": str(source.path)})
                 source.apply(target, result.file("alpha"))
                 completed.append(target.owner)
 

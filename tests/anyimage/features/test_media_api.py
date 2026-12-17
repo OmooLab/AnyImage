@@ -38,7 +38,7 @@ def test_upscale_explicit_texture(texture, monkeypatch, tmp_path):
     assert tuple(other.data.size) == (4, 3) and bpy.context.object == other
 
 
-def test_match_color_reference_explicit_object_matches_operator(texture, registered_color_reference):
+def test_match_color_ref_explicit_object_matches_operator(texture, registered_color_reference):
     reference = create_image_empty("Reference", create_rgba_image("Warm", np.full((4, 4, 4), (.8, .3, .1, 1))))
     obj = bpy.data.objects.new("Target", bpy.data.meshes.new("Mesh"))
     obj.data.materials.append(bpy.data.materials["Texture material"])
@@ -47,11 +47,11 @@ def test_match_color_reference_explicit_object_matches_operator(texture, registe
     bpy.context.collection.objects.link(other)
     bpy.context.view_layer.objects.active = other
     before = image_rgba(texture.image)
-    assert anyimage.set_color_reference(texture) == texture
+    assert anyimage.set_color_ref(texture) == texture
     assert "anyimage_identity" not in texture
-    assert anyimage.set_color_reference(reference) == reference
+    assert anyimage.set_color_ref(reference) == reference
     assert bpy.context.scene.anyimage_settings.color_reference == reference.data
-    assert anyimage.match_color_reference(obj).wait() == obj
+    assert anyimage.match_color_ref(obj).wait() == obj
     actual = image_rgba(object_image_texture(obj).image)
     assert not np.array_equal(actual[..., :3], before[..., :3])
     np.testing.assert_array_equal(actual[..., 3], before[..., 3])
@@ -61,12 +61,12 @@ def test_match_color_reference_explicit_object_matches_operator(texture, registe
     np.testing.assert_array_equal(image_rgba(object_image_texture(other).image), actual)
 
 
-def test_match_color_reference_rejects_invalid_settings_without_edits(texture, registered_color_reference):
+def test_match_color_ref_rejects_invalid_settings_without_edits(texture, registered_color_reference):
     before = image_rgba(texture.image)
-    assert anyimage.match_color_reference(texture).state == "failed"
-    assert anyimage.set_color_reference(texture) == texture
-    assert anyimage.match_color_reference(texture).state == "failed"
+    assert anyimage.match_color_ref(texture).state == "failed"
+    assert anyimage.set_color_ref(texture) == texture
+    assert anyimage.match_color_ref(texture).state == "failed"
     for options in ({"color": -1}, {"lightness": 1.01}, {"color": float("nan")}):
-        job = anyimage.match_color_reference(texture, **options)
+        job = anyimage.match_color_ref(texture, **options)
         assert job.state == "failed" and "between 0 and 1" in job.error
     np.testing.assert_array_equal(image_rgba(texture.image), before)

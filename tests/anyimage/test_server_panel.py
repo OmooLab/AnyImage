@@ -11,7 +11,7 @@ class ServerPanelTest(BlenderTestCase):
     def test_jobs_panel_lists_local_and_server_jobs_once_with_individual_cancel_buttons(self):
         runtime = self.anyimage.runtime
         local = Job(runtime, "match_color_sequence", {})
-        remote = Job(runtime, "remove_background", {}, _function="remove_background")
+        remote = Job(runtime, "remove_bg", {}, _function="remove_bg")
         panel = self.anyimage.JobsPanel()
         panel.layout = Mock()
         panel.layout.row.return_value = panel.layout

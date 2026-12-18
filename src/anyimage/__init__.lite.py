@@ -25,7 +25,7 @@ from .panels import (
     ColorMatchPanel, DangerZonePanelLite, JobsPanel, SeamlessGroupsPanel,
     redraw_seamless_groups, subscribe_seamless_names,
 )
-from .tools import CutoutTool, FrameTool, MaskTool, RectifyTool
+from .tools import CutoutTool, FrameTool, MaskTool, RectifyTool, ensure_mutable_object_tools
 from .translations import (
     build_translations,
     COMMON,
@@ -135,6 +135,7 @@ def register():
     for cls in CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Scene.anyimage_settings = bpy.props.PointerProperty(type=SettingsLite)
+    ensure_mutable_object_tools()
     for tool, options in TOOLS:
         bpy.utils.register_tool(tool, **options)
     for menu, draw in MENUS:
@@ -156,6 +157,7 @@ def unregister():
     keymaps.unregister()
     for menu, draw in reversed(MENUS):
         menu.remove(draw)
+    ensure_mutable_object_tools()
     for tool, _options in reversed(TOOLS):
         bpy.utils.unregister_tool(tool)
     if hasattr(bpy.types.Scene, "anyimage_settings"):

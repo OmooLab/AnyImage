@@ -6,6 +6,14 @@ from .features.mask import Mask
 from .features.rectify import Rectify
 
 
+def ensure_mutable_object_tools():
+    """Restore the list Blender edits when another add-on replaces it with a tuple."""
+    toolbar = getattr(bpy.types, "VIEW3D_PT_tools_active", None)
+    tools = getattr(toolbar, "_tools", {})
+    if type(tools.get("OBJECT")) is tuple:
+        tools["OBJECT"] = list(tools["OBJECT"])
+
+
 def image_edit_keymap(operator_id, *events):
     return (
         *((operator_id, {"type": "LEFTMOUSE", "value": value}, None) for value in events),

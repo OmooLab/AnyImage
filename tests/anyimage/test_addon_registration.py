@@ -113,6 +113,42 @@ class AddonRegistrationTest(BlenderTestCase):
         self.assertEqual(drawn_settings, ["mask_gesture", "mask_mode"])
 
 
+    def test_tool_registration_and_removal_handle_a_tuple_toolbar(self):
+        group = (object(), object())
+        existing = (group, None, object())
+        tools = {"EDIT_MESH": group}
+        toolbar = SimpleNamespace(_tools=tools)
+
+        def register_tool(tool, **_options):
+            tools["OBJECT"].extend((tool,))
+
+        def unregister_tool(tool):
+            tools["OBJECT"].remove(tool)
+
+        with (
+            patch.object(self.fake_bpy.types, "VIEW3D_PT_tools_active", toolbar, create=True),
+            patch.object(self.fake_bpy.utils, "register_tool", register_tool),
+            patch.object(self.fake_bpy.utils, "unregister_tool", unregister_tool),
+        ):
+            for addon in (self.anyimage, self.lite_addon):
+                with self.subTest(addon=addon.__name__):
+                    tools["OBJECT"] = existing
+                    addon.register()
+                    expected = list(existing) + [tool for tool, _ in addon.TOOLS]
+                    self.assertEqual(tools["OBJECT"], expected)
+
+                    tools["OBJECT"] = tuple(tools["OBJECT"])
+                    addon.unregister()
+                    self.assertEqual(tools["OBJECT"], list(existing))
+                    self.assertIs(tools["EDIT_MESH"], group)
+
+    def test_mutable_object_toolbar_keeps_its_identity(self):
+        existing = [object()]
+        toolbar = SimpleNamespace(_tools={"OBJECT": existing})
+        with patch.object(self.fake_bpy.types, "VIEW3D_PT_tools_active", toolbar, create=True):
+            self.tools.ensure_mutable_object_tools()
+        self.assertIs(toolbar._tools["OBJECT"], existing)
+
     def test_registration_and_reverse_cleanup_preserve_other_addons(self):
         self.assertIn(
             self.keymaps.PasteClipboardImage,

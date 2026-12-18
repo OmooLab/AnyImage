@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 
 import bpy
 
-from ..ai_preferences import configured_max_ai_input_size
+from ..ai_preferences import configured_max_ai_input_size, configured_model
 from ..common.ai import geometry_job_parameters, invoke_ai_setup_if_needed
 from ..common.animation import current_frame
 from ..common.color_image import load_material_color, write_material_color
@@ -132,7 +132,7 @@ class DepthPlaneJob(JobOperator):
         return is_image_empty(context.object) and runtime.can_submit()
 
     def invoke(self, context, event):
-        setup = invoke_ai_setup_if_needed(self, "geometry_model")
+        setup = invoke_ai_setup_if_needed(self, configured_model("geometry_model"))
         return setup if setup is not None else self.execute(context)
 
     def run(self, context):

@@ -327,9 +327,9 @@ class AiSetupTest(BlenderTestCase):
             patch.object(self.anyimage.runtime, "is_ready", side_effect=(False, True)),
             patch.object(self.runtime, "model_files_installed", return_value=False),
         ):
-            self.ai.invoke_ai_setup_if_needed(owner, "geometry_model")
+            self.ai.invoke_ai_setup_if_needed(owner, "MOGE3_VITL")
             ops.setup_ai_server.assert_called_once_with("INVOKE_DEFAULT")
-            self.ai.invoke_ai_setup_if_needed(owner, "background_model")
+            self.ai.invoke_ai_setup_if_needed(owner, "BIREFNET_LITE")
             ops.download_required_models.assert_called_once_with("INVOKE_DEFAULT")
 
     def test_feature_checks_only_the_selected_model(self):
@@ -345,19 +345,19 @@ class AiSetupTest(BlenderTestCase):
             patch.object(self.runtime, "model_files_installed", side_effect=lambda _, spec: spec.key in installed),
         ):
             self.assertFalse(self.runtime.ai_status()["ready"])
-            self.assertTrue(self.ai.model_ready("geometry_model"))
-            self.assertIsNone(self.ai.invoke_ai_setup_if_needed(Mock(), "geometry_model"))
+            self.assertTrue(self.ai.model_ready(model))
+            self.assertIsNone(self.ai.invoke_ai_setup_if_needed(Mock(), model))
             self.assertEqual(self.ai.geometry_job_parameters(None)["model"], model)
             self.assertFalse(ops.mock_calls)
 
             installed.update(self.runtime.model_catalog.DEFAULT_MODEL_KEYS)
             errors[model] = "invalid"
             self.assertTrue(self.runtime.ai_status()["ready"])
-            self.assertFalse(self.ai.model_ready("geometry_model"))
+            self.assertFalse(self.ai.model_ready(model))
             layout = Mock()
             self.assertFalse(self.ai_setup.draw_ai_setup(layout, model=model))
             self.assertEqual(layout.operator.return_value.model, model)
-            self.ai.invoke_ai_setup_if_needed(Mock(), "geometry_model")
+            self.ai.invoke_ai_setup_if_needed(Mock(), model)
             ops.download_model.assert_called_once_with("INVOKE_DEFAULT", model=model)
             with self.assertRaisesRegex(RuntimeError, "Download"):
                 self.ai.geometry_job_parameters(None)

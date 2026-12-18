@@ -2,7 +2,7 @@
 
 import bpy
 
-from .ai_preferences import configured_model
+from .ai_preferences import configured_model, cutout_model
 from .common.image import image_size
 from .common.image_target import editable_image, is_image_object
 from .menus import SeamlessGroupMenu, draw_color_actions, draw_image_menu_header
@@ -15,11 +15,10 @@ from .features.to_panorama import ToPanorama
 from .features.to_depth_plane import ToDepthPlane, ToReliefPlane
 from .features.remove_bg import RemoveBg
 from .features.upscale import Upscale, upscale_output_size
-from .preferences import addon_preferences
 from .properties import SettingsLite
 from .tools import CutoutTool as SharedCutoutTool
-from .runtime import runtime
-from .server.model_catalog import DOWNLOADABLE_MODELS
+from .runtime import model_available, runtime
+from .server.model_catalog import DOWNLOADABLE_MODELS, MOGE_MODELS
 
 
 class ImageMenu(bpy.types.Menu):
@@ -93,7 +92,39 @@ def upscale_menu_label(context):
     )
 
 
+def cutout_model_items(_settings, _context):
+    items = [(m.key, m.tier, m.label, m.enum_value) for m in MOGE_MODELS.values() if model_available(m.key)]
+    # Keep the RNA value valid while the setup button replaces the selector.
+    return items or [("NONE", "Unavailable", "", -1)]
+
+
+def get_cutout_model(settings):
+    available = [value for _, _, _, value in cutout_model_items(settings, None)]
+    selected = settings.get("cutout_model")
+    if selected in available:
+        return selected
+    preferred = MOGE_MODELS[configured_model("geometry_model")].enum_value
+    return preferred if preferred in available else available[0]
+
+
+def set_cutout_model(settings, value):
+    preferred = configured_model("geometry_model")
+    if value != MOGE_MODELS[preferred].enum_value:
+        settings["cutout_model"] = value
+    elif "cutout_model" in settings:
+        del settings["cutout_model"]
+
+
 class Settings(SettingsLite):
+    cutout_model: bpy.props.EnumProperty(
+        name="Model",
+        description="Choose the Cutout depth and normal model for this scene. Select the default to follow Preferences.",
+        items=cutout_model_items,
+        get=get_cutout_model,
+        set=set_cutout_model,
+        options=set(),
+    )
+
     cutout_generate_normal: bpy.props.BoolProperty(
         name="Normal Map",
         description=(
@@ -107,11 +138,13 @@ class Settings(SettingsLite):
 class CutoutTool(SharedCutoutTool):
     def draw_settings(context, layout, tool):
         SharedCutoutTool.draw_settings(context, layout, tool)
-        model = configured_model("geometry_model", addon_preferences(context))
-        ready = draw_ai_setup(layout, model=model)
+        settings = context.scene.anyimage_settings
+        ready = draw_ai_setup(layout, model=cutout_model(context))
+        if ready:
+            layout.prop(settings, "cutout_model")
         row = layout.row()
         row.enabled = ready
-        row.prop(context.scene.anyimage_settings, "cutout_generate_normal")
+        row.prop(settings, "cutout_generate_normal")
 
 
 class ServerPanel(bpy.types.Panel):

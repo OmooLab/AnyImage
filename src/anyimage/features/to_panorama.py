@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import bpy
 import numpy as np
 
-from ..ai_preferences import configured_max_ai_input_size
+from ..ai_preferences import configured_max_ai_input_size, configured_model
 from ..common.bake import BAKE_MARGIN, bake_context
 from ..common.ai import geometry_job_parameters, invoke_ai_setup_if_needed
 from ..common.color_image import (
@@ -212,7 +212,7 @@ class ToPanorama(JobOperator, bpy.types.Operator):
         return is_image_empty(context.object) and runtime.can_submit()
 
     def invoke(self, context, event):
-        setup = invoke_ai_setup_if_needed(self, "geometry_model")
+        setup = invoke_ai_setup_if_needed(self, configured_model("geometry_model"))
         return setup if setup is not None else self.execute(context)
 
     def run(self, context):

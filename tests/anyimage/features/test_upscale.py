@@ -21,7 +21,7 @@ class UpscaleOperatorTest(BlenderTestCase):
         ) as setup:
             result = operator.invoke(None, None)
 
-        setup.assert_called_once_with(operator, "upscale_model")
+        setup.assert_called_once_with(operator, "REALESRGAN_GENERAL_WDN_X4V3")
         self.assertIs(result, expected)
 
     def test_upscale_operator_runs_immediately_when_ai_is_ready(self):

@@ -42,6 +42,7 @@ def cutout_context(
     settings = SimpleNamespace(
         cutout_edge_length=edge_length,
         cutout_generate_normal=generate_normal,
+        cutout_model="MOGE3_VITL",
         cutout_alpha_threshold=alpha_threshold,
         cutout_fine_outline=fine_outline,
     )
@@ -59,7 +60,7 @@ def cutout_source(name="Source", size=(2048, 1024)):
 def test_shape_menu_captures_selection_and_settings_before_redraw(monkeypatch, ready, generate_normal):
     manager = WindowManager()
     context = cutout_context(manager, edge_length=0.05, generate_normal=generate_normal, alpha_threshold=0.1)
-    monkeypatch.setattr(ai_operators, "model_ready", lambda name: name == "geometry_model" and ready)
+    monkeypatch.setattr(ai_operators, "model_ready", lambda key: key == "MOGE3_VITL" and ready)
     original_to_json = SelectionPath.to_json
     serialized = []
 
@@ -70,6 +71,7 @@ def test_shape_menu_captures_selection_and_settings_before_redraw(monkeypatch, r
     def delayed_popup(_event, draw, **_options):
         settings = context.scene.anyimage_settings
         settings.cutout_gesture = "LASSO"
+        settings.cutout_model = "MOGE2_VITS_NORMAL"
         settings.cutout_fine_outline = False
         draw(SimpleNamespace(layout=SimpleNamespace(menu_pie=lambda: manager.pie)), None)
 
@@ -91,7 +93,8 @@ def test_shape_menu_captures_selection_and_settings_before_redraw(monkeypatch, r
     assert labels == ["面片", "体块"] + (["对称凹凸", "凹凸体块"] if ready else [])
     assert len(serialized) == 1
     assert set(json.loads(serialized[0])) == {"points"}
-    for _, _, operator in calls:
+    for identifier, _, operator in calls:
+        assert getattr(operator, "model", None) == ("MOGE3_VITL" if identifier == ai else None)
         assert operator.selection_path_json == serialized[0]
         assert SelectionPath.from_json(operator.selection_path_json) == path
         assert operator.edge_length == 0.05

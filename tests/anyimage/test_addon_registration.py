@@ -58,6 +58,8 @@ class AddonRegistrationTest(BlenderTestCase):
             self.assertIn(addon.MatchColorSequence, addon.CLASSES)
         self.assertIn(self.anyimage.CutoutAI, self.anyimage.CLASSES)
         self.assertNotIn(self.anyimage.CutoutAI, self.lite_addon.CLASSES)
+        self.assertIn("cutout_model", self.anyimage.Settings.__annotations__)
+        self.assertNotIn("cutout_model", self.lite_addon.SettingsLite.__annotations__)
 
     def test_running_jobs_pass_escape_to_the_active_tool(self):
         event = SimpleNamespace(type="ESC", value="PRESS")

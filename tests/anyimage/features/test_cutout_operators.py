@@ -107,6 +107,7 @@ class CutoutOperatorsTest(BlenderTestCase):
             {"points": [[1, 1], [7, 1], [7, 3], [1, 3]]}
         )
         operator.shape = "DEPTH_SOLID"
+        operator.model = "MOGE3_VITL"
         operator.gesture = "LASSO"
         operator.edge_length = 0.1
         operator.report = lambda *_args: None
@@ -121,14 +122,16 @@ class CutoutOperatorsTest(BlenderTestCase):
             patch.object(self.cutout_operators, "image_rgba", return_value=source_rgba) as read_rgba,
             patch.object(self.cutout_main.CutoutSource, "capture", return_value=Mock(collection=collection)),
             patch.object(self.cutout_geometry, "rasterize_selection_path", return_value=selection_mask) as rasterize,
-            patch.object(self.cutout_main, "invoke_ai_setup_if_needed", return_value=None),
+            patch.object(self.cutout_main, "invoke_ai_setup_if_needed", return_value=None) as setup,
             patch.object(self.cutout_main, "prepare_ai_input", return_value=Path(__file__)) as prepare_input,
-            patch.object(self.cutout_main, "geometry_job_parameters", return_value={}),
+            patch.object(self.cutout_main, "geometry_job_parameters", return_value={}) as geometry,
             patch.object(self.cutout_main.runtime, "call", side_effect=predict) as request,
             patch.object(self.cutout_main, "load_geometry_image"),
             patch.object(self.cutout_main, "create_cutout_shape") as create_shape,
         ):
             self.assertEqual(operator.invoke(context, None), {"FINISHED"})
+            setup.assert_called_once_with(operator, operator.model)
+            geometry.assert_called_once_with(context, operator.model)
             parameters = request.call_args.args[1]
             selection = create_shape.call_args.args[4]
             self.assertEqual(create_shape.call_args.kwargs["mode"], "BALLOON")
@@ -177,8 +180,25 @@ class CutoutOperatorsTest(BlenderTestCase):
                 ai_color.assert_not_called()
 
 
+    def test_cutout_rejects_other_model_families_before_setup_or_inference(self):
+        operator = self.cutout_main.CutoutAI()
+        operator.model = "BIREFNET_LITE"
+        operator.report = Mock()
+        with (
+            patch.object(self.cutout_main, "read_cutout_selection"),
+            patch.object(self.cutout_main, "invoke_ai_setup_if_needed") as setup,
+            patch.object(self.cutout_main.runtime, "call") as request,
+        ):
+            self.assertEqual(operator.invoke(None, None), {"CANCELLED"})
+            operator.report.assert_called_once_with({"ERROR"}, "Unsupported Cutout model: BIREFNET_LITE")
+            with self.assertRaisesRegex(ValueError, "Unsupported Cutout model"):
+                next(operator.run(None))
+            setup.assert_not_called()
+            request.assert_not_called()
+
     def test_cutout_request_only_adds_depth_for_depth_shapes(self):
         operator = self.cutout_main.CutoutAI()
+        operator.model = "MOGE3_VITL"
         operator.gesture = "LASSO"
         operator.edge_length = 0.1
         operator.alpha_threshold = 0.25
@@ -222,9 +242,8 @@ class CutoutOperatorsTest(BlenderTestCase):
             def prop(self, _owner, name, **_options):
                 self.events.append(("prop", name, True))
 
-        context = SimpleNamespace(
-            scene=SimpleNamespace(anyimage_settings=SimpleNamespace())
-        )
+        settings = SimpleNamespace(cutout_model="NONE")
+        context = SimpleNamespace(scene=SimpleNamespace(anyimage_settings=settings))
         setup = ("operator", "anyimage.setup_ai_server", True)
         with patch.object(self.anyimage.runtime, "is_ready", return_value=False):
             cutout_tool = importlib.import_module("anyimage.ai_ui").CutoutTool
@@ -242,13 +261,15 @@ class CutoutOperatorsTest(BlenderTestCase):
                 ],
             )
 
+        settings.cutout_model = "MOGE3_VITL"
         with (
             patch.object(self.anyimage.runtime, "is_ready", return_value=True),
-            patch.object(self.runtime, "model_files_installed", side_effect=lambda _, model: model.key == "MOGE2_VITS_NORMAL"),
+            patch.object(self.runtime, "model_files_installed", side_effect=lambda _, model: model.key == "MOGE3_VITL"),
         ):
             layout = Layout()
             cutout_tool.draw_settings(context, layout, None)
         self.assertNotIn(setup, layout.events)
+        self.assertIn(("prop", "cutout_model", True), layout.events)
         self.assertTrue(all(event[2] for event in layout.events))
 
 
@@ -264,6 +285,7 @@ class CutoutOperatorsTest(BlenderTestCase):
         operator.fine_outline = False
         operator.source_object_name = "Source"
         operator.shape = "FLAT"
+        operator.model = "MOGE2_VITS_NORMAL"
         operator.gesture = "POLYLINE"
         operator.report = Mock()
         operator.edge_length = 0.1
@@ -284,7 +306,7 @@ class CutoutOperatorsTest(BlenderTestCase):
         ):
             context = SimpleNamespace(scene=SimpleNamespace(collection=collection))
             for result in results:
-                operator._selection_input = Mock(), Mock(), selection
+                operator._input = (Mock(), Mock(), selection), operator.model
                 steps = operator.run(context)
                 self.assertEqual(next(steps).name, "generate_cutout_artifacts")
                 with self.assertRaises(StopIteration) as done:

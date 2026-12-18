@@ -147,6 +147,7 @@ def open_shape_pie(
     *,
     gesture="LASSO",
     buttons=None,
+    model=None,
 ):
     if buttons is None:
         buttons = flat_and_solid_buttons(Cutout)
@@ -167,6 +168,8 @@ def open_shape_pie(
                 operator_type.bl_idname, text=CUTOUT_SHAPE_LABELS[shape], text_ctxt="AnyImage", icon=icon,
             )
             operator.shape = shape
+            if operator_type is not Cutout:
+                operator.model = model
             for name, value in parameters.items():
                 setattr(operator, name, value)
 

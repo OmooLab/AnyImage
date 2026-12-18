@@ -24,7 +24,7 @@ class PlaneOperatorsTest(BlenderTestCase):
                 operator = Mock()
                 self.assertEqual(module.ToDepthPlane.invoke(operator, context, None), {"FINISHED"})
                 operator.execute.assert_not_called()
-                setup.assert_called_once_with(operator, "geometry_model")
+                setup.assert_called_once_with(operator, "MOGE2_VITS_NORMAL")
 
     def test_depth_plane_results(self):
         module = self.to_depth_plane

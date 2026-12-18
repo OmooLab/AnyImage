@@ -1,32 +1,33 @@
 ---
 name: anyimage
-description: 在 Blender 中使用 Any Image 插件处理图片、贴图和视频序列，从参考图建模、布置全景或调整已有模型。也适用于管理插件的 AI 环境和模型。
+description: 在 Blender 中用 Any Image 制作天空与环境光、立体全景环境、远景布景、动态面片或单体模型。适合根据文字、参考图或图像序列制作这些场景元素。
 ---
 
 # Any Image
 
-先看素材和目标镜头，只读本次需要的功能页。固定机位优先还原画面，移动镜头检查视差和遮挡，环绕展示要补侧背面。需要独立运动的部件分开建模。
+按用户需要的结果选任务。复杂场景可以组合多项，简单结构直接用 Blender 建模。
 
-## 按目标选择功能
+| 任务 | 适用场景 |
+| --- | --- |
+| [制作天空与环境光](references/sky.md) | 天空、环境照明和反射 |
+| [制作立体全景环境](references/panorama.md) | 需要连续地面和周围地形的洞穴、山谷、庭院 |
+| [制作远景布景](references/backdrop.md) | 窗外城市、层叠远山，按镜头视差选择面片或凹凸面 |
+| [制作动态面片](references/animated-plane.md) | 用图像序列表现烟雾、雨幕、火焰 |
+| [制作单体模型](references/object.md) | 从图中提取能独立编辑的物体或部件 |
 
-| 目标 | 功能 |
-|---|---|
-| 准备素材 | [剪贴板粘贴](references/paste-clipboard-image.md) · [视频抽帧](references/extract-frames.md) · [裁框与合图](references/frame.md) · [透视校正](references/rectify.md) |
-| 处理细节 | [去背景](references/remove-background.md) · [局部显隐](references/mask.md) · [2 倍放大](references/upscale.md) |
-| 统一色调 | [设置色彩参考](references/set-color-reference.md) · [匹配参考图色彩](references/match-color-reference.md) |
-| 从图片建模 | [Cutout 立体裁切](references/cutout.md) · [整图面片](references/convert-to-plane.md) · [透视凹凸面](references/convert-to-depth-plane.md) · [平底浮雕](references/convert-to-relief-plane.md) · [烘焙网格](references/bake-mesh.md) |
-| 布置环境 | [世界环境](references/convert-to-world.md) · [立体全景](references/convert-to-panorama.md) |
-| 融合渲染接缝 | [新建融合组](references/create-seamless-group.md) · [调整组成员](references/set-seamless-group.md) |
-| 管理序列文件 | [查看未使用的序列](references/unused-sequences.md) · [清理序列](references/clean-unused-sequences.md) |
-| 管理 AI | [检查状态](references/ai-status.md) · [设置服务器](references/setup-ai-server.md) · [补齐默认模型](references/download-required-models.md) · [下载指定模型](references/download-model.md) · [释放模型内存](references/unload-models.md) |
+## 动手前
 
-## 通用约定
+保留原图，按用户要求做到指定阶段。已有工程沿用原设置，按用户指定的范围修改。新工程默认用 **EEVEE**，生成贴图前设好颜色管理。
 
-- `anyimage` 指 Blender 中已启用的扩展模块。去背景、超分、深度建模和 AI 管理需要完整版。
-- `source` 是 Image Empty。选区坐标以图片左上角为原点，单位为像素。
-- 去背景、放大、抽帧和调色的 `target` 可传 Image Empty、带贴图的物体或着色器中的图像纹理、环境纹理节点。只改一个物体时传物体，直接改节点会影响所有共用者。
-- 图片编辑会写回目标，`convert_to_*` 会替换源物体。需要保留原素材或尝试多种方案时，先复制再处理。
-- 整段视频先保存工程并抽帧。只取一帧建模时，先停在目标帧。
-- 编辑和建模返回 Job。后台用 `job.wait()` 取结果。交互模式传 `on_done`，在回调里确认 `job.state == "succeeded"` 后用 `job.result` 继续，失败时查看 `job.error`。
-- 创建贴图前核对 View Transform，新场景优先 AgX，已有工程沿用原设置。偏色时先在中性光下检查 Look 和 Color Compensation。
-- 按实际镜头检查结果，交付时说明推测补全的区域和仍可见的缺陷。
+| 启动设置 | Blender 4.5 | Blender 5.2 |
+| --- | --- | --- |
+| `render.engine` | `BLENDER_EEVEE_NEXT` | `BLENDER_EEVEE` |
+| `view_settings.view_transform` | `AgX` | `ACES 2.0` |
+
+两版都用 Look `None`、曝光 0、Gamma 1、渲染 64 采样、视口 16 采样，开启光线追踪、运动模糊、景深抖动和视口阴影抖动。默认 1024 × 1024，30 fps。还原画面时按原图宽高比取景。
+
+交付工程前，重新打开文件确认贴图可读。附上主机位预览，说明推测补全的部位和可用视角。
+
+## Python API
+
+首次调用先看[导入与输入](references/api.md#导入与输入)和[返回值与串行执行](references/api.md#返回值与串行执行)。参数和示例按函数名查 [API 参考](references/api.md)。

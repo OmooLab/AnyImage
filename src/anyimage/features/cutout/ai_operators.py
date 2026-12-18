@@ -6,7 +6,7 @@ from typing import Literal
 
 import bpy
 
-from ...ai_preferences import configured_max_ai_input_size
+from ...ai_preferences import configured_max_ai_input_size, cutout_model
 from ...preferences import configured_cutout_boundary_padding
 from ...properties import (
     cutout_alpha_threshold_property,
@@ -30,41 +30,45 @@ _HIDDEN = {"HIDDEN", "SKIP_SAVE"}
 
 def cutout(source, points=None, *, shape: Literal["FLAT", "SOLID", "DEPTH_SOLID", "DEPTH_SYMMETRY"] = "FLAT",
            mode: Literal["BALLOON", "SHELL"] = "BALLOON", edge_length=None,
-           alpha_threshold=None, fine_outline=None, generate_normal=None, on_done=None):
+           alpha_threshold=None, fine_outline=None, generate_normal=None, model=None, on_done=None):
     """Return a Job that creates a mesh from an Image Empty.
 
     Use the full current frame and its alpha, or pass at least three (x, y)
     pixel coordinates from the top left. Omitted tool settings use the scene.
     DEPTH_SOLID and DEPTH_SYMMETRY always request normals. For FLAT and SOLID,
-    generate_normal defaults to the scene setting when AI is ready.
+    generate_normal defaults to the scene setting when AI is ready. Pass an
+    installed MoGe model key from ai_status() to override the tool for this job.
     """
     def _cutout_job():
         if generate_normal is not None and not isinstance(generate_normal, bool):
             raise TypeError("generate_normal must be a boolean")
+        context = bpy.context
+        settings = context.scene.anyimage_settings
+        depth = shape in DEPTH_CUTOUT_SHAPES
+        normal = settings.cutout_generate_normal if generate_normal is None else generate_normal
+        selected = cutout_model(context, model) if depth or normal or model is not None else None
         inputs, options = prepare_cutout(
             source, points, CUTOUT_NODE_GROUP_NAMES, shape=shape, mode=mode, edge_length=edge_length,
             alpha_threshold=alpha_threshold, fine_outline=fine_outline,
         )
-        context = bpy.context
-        if shape not in DEPTH_CUTOUT_SHAPES:
-            normal = generate_normal
-            if normal is None:
-                normal = context.scene.anyimage_settings.cutout_generate_normal and model_ready("geometry_model")
+        if not depth:
+            if normal and generate_normal is None and model is None:
+                normal = model_ready(selected)
             if not normal:
                 return create_local_cutout(context, *inputs, **options)
 
-        task = create_ai_cutout(context, *inputs, **options)
+        task = create_ai_cutout(context, *inputs, model=selected, **options)
         del inputs
         return (yield from task)
 
     return runtime.submit(_cutout_job(), on_done=on_done)
 
 
-def create_ai_cutout(context, source, rgba, selection, *, shape, mode, edge_length,
+def create_ai_cutout(context, source, rgba, selection, *, shape, mode, model, edge_length,
                      alpha_threshold, fine_outline, report=None):
     """Generate geometry textures and return the finished Blender object."""
     boundary_padding = configured_cutout_boundary_padding(context)
-    parameters = geometry_job_parameters(context)
+    parameters = geometry_job_parameters(context, model)
     cutout = CutoutSource.capture(context, source, selection.bounds, rgba)
     left, top, right, bottom = selection.bounds
     with TemporaryDirectory(prefix="anyimage-input-", ignore_cleanup_errors=True) as folder:
@@ -124,32 +128,39 @@ class CutoutAI(JobOperator, bpy.types.Operator):
     source_object_name: bpy.props.StringProperty(options=_HIDDEN)
     selection_path_json: bpy.props.StringProperty(options=_HIDDEN)
     shape: bpy.props.StringProperty(default="SOLID", options=_HIDDEN)
+    model: bpy.props.StringProperty(options=_HIDDEN)
     gesture: bpy.props.StringProperty(default="LASSO", options=_HIDDEN)
     edge_length: cutout_edge_length_property(options=_HIDDEN)
     alpha_threshold: cutout_alpha_threshold_property()
     fine_outline: cutout_fine_outline_property()
 
-    _selection_input = None
+    _input = None
+
+    def _read_input(self, context):
+        selection = read_cutout_selection(self, CUTOUT_NODE_GROUP_NAMES)
+        return selection, cutout_model(context, self.model or None)
 
     def invoke(self, context, event):
         try:
-            selection = read_cutout_selection(self, CUTOUT_NODE_GROUP_NAMES)
+            selection, model = self._read_input(context)
         except (OSError, RuntimeError, TypeError, ValueError) as error:
             report_image_edit_exception(self, error)
             return {"CANCELLED"}
-        setup = invoke_ai_setup_if_needed(self, "geometry_model")
+        setup = invoke_ai_setup_if_needed(self, model)
         if setup is not None:
             return setup
-        self._selection_input = selection
+        self._input = selection, model
         return self.execute(context)
 
     def run(self, context):
+        selection, model = self._input or self._read_input(context)
+        self._input = None
         task = create_ai_cutout(
-            context, *(self._selection_input or read_cutout_selection(self, CUTOUT_NODE_GROUP_NAMES)),
+            context, *selection, model=model,
             shape=self.shape, mode=cutout_mode(self.gesture), edge_length=self.edge_length,
             alpha_threshold=self.alpha_threshold, fine_outline=self.fine_outline, report=self.report,
         )
-        self._selection_input = None
+        del selection
         yield from task
         return f"{self.shape.replace('_', ' ').title()} is ready"
 
@@ -161,7 +172,8 @@ class CutoutGesture(SharedCutoutGesture):
     @staticmethod
     def show_shape_menu(context, event, source_object, selection_path, *, gesture="LASSO"):
         buttons = None
-        if model_ready("geometry_model"):
+        model = cutout_model(context)
+        if model_ready(model):
             basic = CutoutAI if context.scene.anyimage_settings.cutout_generate_normal else Cutout
             buttons = (
                 *flat_and_solid_buttons(basic),
@@ -175,4 +187,5 @@ class CutoutGesture(SharedCutoutGesture):
             selection_path,
             gesture=gesture,
             buttons=buttons,
+            model=model,
         )

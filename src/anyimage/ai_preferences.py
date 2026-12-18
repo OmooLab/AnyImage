@@ -37,13 +37,25 @@ def model_items(models):
     )
 
 
-def configured_model(property_name, preferences):
+def configured_model(property_name, preferences=None):
+    if preferences is None:
+        preferences = addon_preferences()
     models, default, _ = MODEL_PROPERTIES[property_name]
     model = getattr(preferences, property_name, default)
     if model not in models:
         setattr(preferences, property_name, default)
         return default
     return model
+
+
+def cutout_model(context, model=None):
+    """Resolve a single Cutout request without changing the scene or preferences."""
+    if model is not None:
+        if model not in MOGE_MODELS:
+            raise ValueError(f"Unsupported Cutout model: {model}")
+        return model
+    selected = context.scene.anyimage_settings.cutout_model
+    return configured_model("geometry_model") if selected == "NONE" else selected
 
 
 def configured_device():

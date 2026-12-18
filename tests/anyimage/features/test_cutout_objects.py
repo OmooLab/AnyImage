@@ -495,33 +495,107 @@ def test_cutout_api_matches_operator_without_changing_tool(api_source, gesture, 
         assert modifier_value(modifier, thickness) == .5
 
 
-@pytest.mark.parametrize("shape", ["SOLID", "DEPTH_SOLID", "DEPTH_SYMMETRY"])
-def test_cutout_api_uses_current_settings_and_keeps_one_job(api_source, shape, monkeypatch):
+def test_cutout_model_follows_preferences_and_tracks_installed_models(api_source, monkeypatch):
+    from types import SimpleNamespace
+    from anyimage import ai_preferences, ai_ui
+
+    fast, base, pro = "MOGE2_VITS_NORMAL", "MOGE2_VITB_NORMAL", "MOGE3_VITL"
+    prefs = SimpleNamespace(geometry_model=base)
+    installed = {base, pro}
+    monkeypatch.setattr(ai_preferences, "addon_preferences", lambda: prefs)
+    monkeypatch.setattr(ai_ui, "model_available", installed.__contains__)
+    settings = bpy.context.scene.anyimage_settings
+    assert [item[1] for item in ai_ui.cutout_model_items(settings, None)] == ["Base", "Pro"]
+    assert settings.cutout_model == base
+    prefs.geometry_model = pro
+    assert settings.cutout_model == pro
+    with pytest.raises(TypeError):
+        settings.cutout_model = fast
+    settings.cutout_model = base
+    installed.add(fast)
+    assert settings.cutout_model == base and prefs.geometry_model == pro
+    settings.cutout_model = pro
+    prefs.geometry_model = fast
+    assert settings.cutout_model == fast
+    prefs.geometry_model = pro
+    settings.cutout_model = base
+    installed.remove(base)
+    assert settings.cutout_model == pro
+    installed.remove(pro)
+    assert settings.cutout_model == fast
+    installed.clear()
+    assert settings.cutout_model == "NONE"
+    assert ai_preferences.cutout_model(bpy.context) == pro
+
+
+def test_local_cutout_skips_model_lookup(api_source, monkeypatch):
+    from anyimage import ai_ui
+
+    lookup = Mock(return_value=False)
+    monkeypatch.setattr(ai_ui, "model_available", lookup)
+    assert anyimage.cutout(api_source).wait().type == "MESH"
+    bpy.context.scene.anyimage_settings.cutout_generate_normal = True
+    assert anyimage.cutout(api_source, shape="SOLID", generate_normal=False).wait().type == "MESH"
+    lookup.assert_not_called()
+
+
+def test_missing_cutout_model_keeps_local_shapes_and_rejects_explicit_depth(api_source, monkeypatch):
+    from anyimage import ai_ui
+    from anyimage.common import ai
+
+    monkeypatch.setattr(anyimage.runtime, "is_ready", lambda: True)
+    monkeypatch.setattr(ai_ui, "model_available", lambda key: False)
+    monkeypatch.setattr(ai, "model_available", lambda key: False)
+    bpy.context.scene.anyimage_settings.cutout_generate_normal = True
+    with patch.object(anyimage.runtime, "call") as request:
+        assert anyimage.cutout(api_source).wait().type == "MESH"
+        for shape in ("SOLID", "DEPTH_SOLID"):
+            with pytest.raises(RuntimeError, match="Download MoGe-3"):
+                anyimage.cutout(api_source, shape=shape, model="MOGE3_VITL").wait()
+        request.assert_not_called()
+
+
+@pytest.mark.parametrize("shape,model,generate_normal", [
+    ("FLAT", None, True),
+    ("SOLID", None, None),
+    ("SOLID", "MOGE2_VITB_NORMAL", None),
+    ("DEPTH_SOLID", None, False),
+    ("DEPTH_SYMMETRY", "MOGE2_VITB_NORMAL", None),
+])
+def test_cutout_api_uses_current_settings_and_keeps_one_job(api_source, shape, model, generate_normal, monkeypatch):
+    from anyimage import ai_ui
+    from anyimage.common import ai
     from anyimage.features.cutout import ai_operators
 
     settings = bpy.context.scene.anyimage_settings
     settings.cutout_generate_normal = shape == "SOLID"
     runtime = anyimage.runtime
     obj = object()
+    monkeypatch.setattr(runtime, "is_ready", lambda: True)
+    monkeypatch.setattr(ai_ui, "model_available", lambda key: True)
+    monkeypatch.setattr(ai, "model_available", lambda key: True)
+    settings.cutout_model = "MOGE3_VITL"
 
     def predict(name, parameters):
         assert name == "generate_cutout_artifacts"
-        assert parameters["generate_depth"] == (shape != "SOLID")
+        assert parameters["model"] == (model or "MOGE3_VITL")
+        assert ("refine_steps" in parameters) == (model is None)
+        assert parameters["generate_depth"] == (shape in {"DEPTH_SOLID", "DEPTH_SYMMETRY"})
         yield .5, "Processing"
         return Mock(value={"intrinsics": "Camera"})
 
-    monkeypatch.setattr(ai_operators, "model_ready", lambda name: name == "geometry_model")
-    monkeypatch.setattr(ai_operators, "geometry_job_parameters", lambda _: {})
     monkeypatch.setattr(runtime, "call", predict)
     with (
         patch.object(ai_operators, "load_geometry_image"),
         patch.object(ai_operators, "create_cutout_shape", return_value=obj) as create,
     ):
         job = anyimage.cutout(api_source, [(4, 8), (35, 8), (32, 46)], shape=shape,
-                              mode="SHELL", edge_length=.03, alpha_threshold=0)
+                              mode="SHELL", edge_length=.03, alpha_threshold=0, model=model, generate_normal=generate_normal)
         assert runtime.jobs == [job] and job.result is None
         settings.cutout_fine_outline = True
         assert job.wait() is obj and not runtime.jobs
+    assert settings.cutout_model == "MOGE3_VITL"
+    assert ai.geometry_job_parameters(bpy.context)["model"] == "MOGE2_VITS_NORMAL"
     assert create.call_args.args[2:4] == (shape, .03)
     assert create.call_args.kwargs["alpha_threshold"] == 0
     assert create.call_args.kwargs["mode"] == "SHELL"
@@ -533,7 +607,8 @@ def test_cutout_api_rejects_invalid_input_before_ai_or_scene_changes(api_source)
     points = [(2, 4), (50, 4), (35, 37)]
     with patch.object(anyimage.runtime, "call") as request:
         for options in ({"mode": "POLYLINE"}, {"alpha_threshold": 1.2}, {"edge_length": 0},
-                        {"points": []}, {"points": points[:2]}, {"generate_normal": "False"}):
+                        {"points": []}, {"points": points[:2]}, {"generate_normal": "False"},
+                        {"model": "BEN2"}, {"model": "UNKNOWN"}):
             job = anyimage.cutout(api_source, shape="DEPTH_SOLID", **{"points": points, **options})
             assert job.done and job.state == "failed" and job.error and job.result is None
         request.assert_not_called()
@@ -564,10 +639,10 @@ def test_job_creates_cutout_after_source_is_deleted(tmp_path, monkeypatch, switc
     rgba = image_data.image_rgba(image)
     selection = cutout_geometry.cutout_selection_mask(rgba, SelectionPath(((4, 4), (28, 4), (28, 28), (4, 28))))
     op = image_job_state(ai_operators.CutoutAI,
-                         shape="FLAT", edge_length=.1, alpha_threshold=.25, fine_outline=False,
+                         shape="FLAT", model="MOGE2_VITS_NORMAL", edge_length=.1, alpha_threshold=.25, fine_outline=False,
                          boundary_padding=0, gesture="LASSO", report=lambda *_: None)
     monkeypatch.setattr(ai_operators, "read_cutout_selection", lambda *_: (owner, rgba, selection))
-    monkeypatch.setattr(ai_operators, "geometry_job_parameters", lambda _: {})
+    monkeypatch.setattr(ai_operators, "geometry_job_parameters", lambda *args: {})
     monkeypatch.setattr(image_data, "pixel_digest", lambda _: pytest.fail("Cutout scanned the image for validation"))
     origin = next(area for area in bpy.context.screen.areas if area.type == "VIEW_3D")
     other = next(area for area in bpy.context.screen.areas if area.type == "PROPERTIES")

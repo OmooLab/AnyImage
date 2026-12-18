@@ -63,6 +63,8 @@ PROCESSING = {
 
 # 深度与法线
 AI_GEOMETRY = {
+    'Model': '模型',
+    'Choose the Cutout depth and normal model for this scene. Select the default to follow Preferences.': '选择当前场景立体裁切使用的深度与法线模型。选回默认模型后，继续跟随偏好设置。',
     'Depth & Normal Model': '深度与法线模型',
     'Choose the AI model used to generate depth and surface normals.': '选择用于生成深度和表面法线的 AI 模型。',
     'Generate depth and surface normals with the fastest MoGe-2 option.': '使用速度最快的 MoGe-2 模型生成深度和表面法线。',

@@ -38,16 +38,14 @@ def load_float_edit_result(source, rgba, path):
     return load_image_edit_result(path, source)
 
 
-def model_ready(model_property):
-    model = configured_model(model_property, addon_preferences())
+def model_ready(model):
     return runtime.is_ready() and model_available(model)
 
 
-def invoke_ai_setup_if_needed(operator, model_property):
+def invoke_ai_setup_if_needed(operator, model):
     try:
         if not runtime.is_ready():
             return bpy.ops.anyimage.setup_ai_server("INVOKE_DEFAULT")
-        model = configured_model(model_property, addon_preferences())
         if model_available(model):
             return None
         if model in DEFAULT_MODEL_KEYS:
@@ -69,9 +67,10 @@ def model_job_parameters(model):
     return {"model": model, "device": configured_device()}
 
 
-def geometry_job_parameters(context):
+def geometry_job_parameters(context, model=None):
     preferences = addon_preferences(context)
-    model = configured_model("geometry_model", preferences)
+    if model is None:
+        model = configured_model("geometry_model", preferences)
     parameters = model_job_parameters(model)
     parameters["resolution_level"] = int(getattr(preferences, "geometry_resolution_level", 3))
     if model == "MOGE3_VITL":
@@ -86,5 +85,5 @@ class ImageEditJob(JobOperator):
         image = editable_image(context)
         if not sequence_input_ready(self, image):
             return {"CANCELLED"}
-        setup = invoke_ai_setup_if_needed(self, self.model_property)
+        setup = invoke_ai_setup_if_needed(self, configured_model(self.model_property))
         return setup if setup is not None else self.execute(context)

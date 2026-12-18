@@ -59,6 +59,6 @@ platform = windows-x64 | macos-arm64 | linux-x64
 | 目标 | 本地准备 | 对外发布 |
 | --- | --- | --- |
 | 模型 | `uv run --group models model prepare` 下载或导出 ONNX 并校验 | `uv run --group models model sync` 准备模型后通过 rclone 上传到 R2 |
-| 文档 | `uv run --group docs docs build` 在本地 `gh-pages` 提交当前版本 | `uv run --group docs docs deploy` 更新版本并推送到 `omoolab` |
+| 文档 | `uv run --group docs docs build` 在本地 `gh-pages` 提交当前版本 | `uv run --group docs docs deploy` 更新版本并推送到 GitHub 的 `gh-pages` 分支 |
 
 日常改文档用 `uv run --group docs docs dev` 热更新预览。导航在 `mkdocs.yml`。`tools/docs.py` 按主、次版本生成 `x.y.x` 系列标识，构建和发布都更新 `latest`。

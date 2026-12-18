@@ -1,41 +1,44 @@
-/**
- * 首页的扩展安装按钮：按系统只留一个平台，并把下载地址拖进 Blender。
- */
-const INSTALL_PLATFORMS = { win: "windows", mac: "macos", lin: "linux" };
+const INDEX_URL = new URL("https://extensions.omoolab.xyz/index.json");
+const INSTALL_PLATFORMS = { win: "windows-x64", mac: "macos-arm64", lin: "linux-x64" };
 
-function initInstallDrag() {
+async function initInstall() {
   const container = document.querySelector(".anyimage-install");
+  const platform = INSTALL_PLATFORMS[navigator.platform.toLowerCase().slice(0, 3)];
+  if (!container || !platform) return;
 
-  if (!container) {
-    return;
-  }
+  const response = await fetch(INDEX_URL, { cache: "no-cache" });
+  if (!response.ok) return;
 
-  // navigator.platform 的取值由浏览器决定，只取前三个字符做粗略匹配。
-  const detectedPlatform = INSTALL_PLATFORMS[navigator.platform.toLowerCase().slice(0, 3)];
+  const { data } = await response.json();
+  const item = data.find(entry => entry.id === "anyimage" && entry.platforms?.includes(platform));
+  if (!item?.archive_url) return;
 
-  container.querySelectorAll(".anyimage-install-item").forEach(function (item) {
-    const matches = Boolean(detectedPlatform) && item.dataset.platform.startsWith(detectedPlatform);
-    item.classList.toggle("is-active", matches);
-    item.hidden = !matches;
+  const archive = new URL(item.archive_url, INDEX_URL);
+  if (archive.origin !== INDEX_URL.origin) return;
+
+  const drag = new URL(archive);
+  drag.search = new URLSearchParams({
+    repository: "./index.json",
+    blender_version_min: item.blender_version_min,
+    platforms: item.platforms.join(","),
+    python_versions: item.python_versions.join(","),
   });
 
-  container.querySelectorAll(".anyimage-install-button").forEach(function (button) {
-    const group = button.closest(".anyimage-install-group");
+  const download = container.querySelector(".anyimage-install-note a");
+  archive.searchParams.set("download", "1");
+  download.href = archive.href;
+  download.download = archive.pathname.split("/").pop();
+  download.textContent = "Download";
 
-    button.addEventListener("dragstart", function (event) {
-      event.dataTransfer.setData("text/plain", button.dataset.installUrl);
-      event.dataTransfer.effectAllowed = "copy";
-      group.classList.add("is-dragging");
-    });
-
-    button.addEventListener("dragend", function () {
-      group.classList.remove("is-dragging");
-    });
+  const group = container.querySelector(".anyimage-install-group");
+  const button = group.querySelector("button");
+  button.addEventListener("dragstart", event => {
+    event.dataTransfer.setData("text/plain", drag.href);
+    event.dataTransfer.effectAllowed = "copy";
+    group.classList.add("is-dragging");
   });
+  button.addEventListener("dragend", () => group.classList.remove("is-dragging"));
+  group.hidden = false;
 }
 
-if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", initInstallDrag);
-} else {
-  initInstallDrag();
-}
+initInstall().catch(console.warn);

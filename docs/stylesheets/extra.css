@@ -36,12 +36,9 @@
 }
 
 .anyimage-install {
+  margin-bottom: 1.6rem;
   font-size: 14px;
   line-height: 1.4286;
-}
-
-.anyimage-install-item {
-  margin-bottom: 1.6rem;
 }
 
 .anyimage-install [class^="i-"]:before,
@@ -62,11 +59,6 @@
 
 .anyimage-install .i-move:before {
   content: "\e8d5";
-}
-
-.anyimage-install-item.is-active ~ .anyimage-install-item.is-active {
-  border-top: 1px solid var(--md-default-fg-color--lightest);
-  padding-top: 1.6rem;
 }
 
 .anyimage-install-group {

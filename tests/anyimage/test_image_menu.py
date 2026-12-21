@@ -57,18 +57,17 @@ class ImageMenuTest(BlenderTestCase):
         )
         self.assertEqual(calls, [(self.anyimage.ObjectMenu.bl_idname, {"icon": "OUTLINER_OB_IMAGE"}), ("separator", {})])
 
-    def test_image_menu_reflects_target_size_and_available_models(self):
+    def test_image_menu_reflects_target_size_and_environment(self):
         context = SimpleNamespace(mode="OBJECT", object=SimpleNamespace(
             type="EMPTY", empty_display_type="IMAGE", data=SimpleNamespace(source="FILE", size=(640, 480), is_editable=True, get={}.get),
         ))
-        for missing, action in (
-            (("BEN2_BASE",), "anyimage.download_required_models"),
-            ((), "anyimage.open_ai_environment_settings"),
+        for ready, action in (
+            (False, "anyimage.setup_ai_server"),
+            (True, "anyimage.open_ai_environment_settings"),
         ):
-            with self.subTest(missing=missing):
+            with self.subTest(ready=ready):
                 layout = Mock()
-                status = {"environment_ready": True, "missing_models": missing, "ready": not missing}
-                with patch("anyimage.features.ai_setup.ai_status", return_value=status):
+                with patch.object(self.anyimage.runtime, "is_ready", return_value=ready):
                     self.anyimage.ImageMenu.draw(SimpleNamespace(layout=layout), context)
                 actions = {call.args[0]: call.kwargs for call in layout.operator.call_args_list}
                 self.assertIn(action, actions)

@@ -131,8 +131,7 @@ shared_api = (
 )
 ai_api = (
     'remove_bg', 'upscale', 'to_depth_plane', 'to_relief_plane',
-    'to_panorama', 'ai_status', 'setup_ai_server', 'download_model',
-    'download_required_models', 'unload_models',
+    'to_panorama', 'ai_status', 'setup_ai_server', 'download_model', 'unload_models',
 )
 
 def verify_api(addon, names):
@@ -248,6 +247,7 @@ jobs.clear()
 assert not first.JobsPanel.poll(bpy.context)
 assert bpy.types.ANYIMAGE_PT_color_match is first.ColorMatchPanel
 assert hasattr(bpy.types, 'ANYIMAGE_PT_server') == (first is full)
+assert ('open_storage' in dir(bpy.ops.anyimage)) == (first is full)
 assert bpy.types.ANYIMAGE_PT_danger_zone is (full.DangerZonePanel if first is full else lite.DangerZonePanelLite)
 for name in first.api.__all__:
     if name not in {'ai_status', 'unused_sequences'}:
@@ -259,6 +259,7 @@ assert hasattr(bpy.context.scene.anyimage_settings, 'cutout_generate_normal') ==
 first.unregister()
 assert not hasattr(bpy.types.Scene, 'anyimage_settings')
 second.register()
+assert ('open_storage' in dir(bpy.ops.anyimage)) == (second is full)
 assert hasattr(bpy.context.scene.anyimage_settings, 'cutout_generate_normal') == (second is full)
 second.unregister()
 assert not hasattr(bpy.types.Scene, 'anyimage_settings')

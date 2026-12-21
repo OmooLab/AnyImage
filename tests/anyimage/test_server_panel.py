@@ -39,15 +39,10 @@ class ServerPanelTest(BlenderTestCase):
                 self.assertIn(("row", label, icon), events.labels)
                 self.assertIn("anyimage.restart_server", operators)
                 self.assertIn("anyimage.stop_server", operators)
-                self.assertIn(("row", "Models Loaded", None), events.labels)
+                self.assertNotIn("Models Loaded", events.sequence)
                 self.assertNotIn("anyimage.unload_models", operators)
-                self.assertIn(("row", "Depth & Normal Model", "RADIOBUT_OFF"), events.labels)
-                self.assertIn(("row", "Remove Background", "RADIOBUT_OFF"), events.labels)
-                self.assertIn(("row", "Upscale Image", "RADIOBUT_OFF"), events.labels)
                 self.assertIn(("anyimage.open_server_log", True), events.operators)
                 self.assertNotIn("anyimage.clear_job_files", operators)
-                self.assertLess(events.sequence.index("anyimage.open_server_log"),
-                                events.sequence.index("Models Loaded"))
 
         for state in ("OFFLINE", "STARTING", "STOPPING", "ERROR"):
             with self.subTest(state=state):
@@ -60,11 +55,17 @@ class ServerPanelTest(BlenderTestCase):
                 if state == "STOPPING":
                     self.assertNotIn("anyimage.start_server", operators)
                     self.assertIn(("row", "Stopping", "TIME"), events.labels)
-                self.assertIn(("row", "Models Loaded", None), events.labels)
-                self.assertIn(("row", "Depth & Normal Model", "RADIOBUT_OFF"), events.labels)
-                self.assertIn(("row", "Remove Background", "RADIOBUT_OFF"), events.labels)
-                self.assertIn(("row", "Upscale Image", "RADIOBUT_OFF"), events.labels)
+                self.assertNotIn("Models Loaded", events.sequence)
 
+    def test_server_panel_lists_only_loaded_models(self):
+        empty = self._draw_server_panel("IDLE", cached_names=(None, None, None))
+        self.assertNotIn("Models Loaded", empty.sequence)
+        events = self._draw_server_panel("IDLE", cached_names=("MOGE2_VITS_NORMAL", None, None))
+        self.assertLess(events.sequence.index("anyimage.open_server_log"), events.sequence.index("Models Loaded"))
+        self.assertIn(("anyimage.unload_models", True), events.operators)
+        self.assertIn(("row", "Depth & Normal Model  [ Fast ]", "RADIOBUT_ON"), events.labels)
+        self.assertNotIn("Remove Background", events.sequence)
+        self.assertNotIn("Upscale Image", events.sequence)
 
     def test_maintenance_controls_without_environment(self):
         events = self._draw_server_panel("UNAVAILABLE")

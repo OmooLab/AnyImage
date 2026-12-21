@@ -6,7 +6,6 @@ import numpy as np
 from ..preferences import addon_preferences
 from ..runtime import runtime
 from ..ai_preferences import configured_max_ai_input_size, configured_model
-from ..server.model_catalog import UPSCALE_MODELS
 from ..common.ai import ImageEditJob, load_float_edit_result, load_result_frames, model_job_parameters
 from ..common.animation import save_frames, sequence_frame, sequence_source
 from ..common.hdr_image import is_hdr_source, source_encoded_rgba
@@ -178,8 +177,7 @@ class Upscale(ImageEditJob, bpy.types.Operator):
     def run(self, context):
         parameters = _upscale_parameters(context)
         yield from _upscale(ImageEditTarget.bind(context), parameters, configured_max_ai_input_size(context))
-        model_label = UPSCALE_MODELS[parameters["model"]].label
-        return bpy.app.translations.pgettext_iface("Image is upscaled with {model}").format(model=model_label)
+        return "Image upscale complete"
 
 
 def prepare_upscale_frames(source, inputs):

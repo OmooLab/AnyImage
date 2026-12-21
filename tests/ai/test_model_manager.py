@@ -186,40 +186,6 @@ def test_verified_large_file_is_reused_until_identity_changes(tmp_path):
         assert not manager.ready(spec.key)
 
 
-def test_required_downloads_skip_ready_models_and_aggregate_progress(tmp_path):
-    manager = ModelManager(tmp_path)
-    context = SimpleNamespace(progress=Mock())
-    with patch.object(manager, "ready", side_effect=lambda key: key == "BEN2_BASE"), patch.object(manager, "download") as download:
-        result = manager.download_missing(context, ("BEN2_BASE", "MOGE3_VITL"))
-    assert result == {"downloaded": ["MOGE3_VITL"]}
-    assert download.call_args.args[1] == "MOGE3_VITL"
-    download.call_args.args[2](0.5, "loading")
-    context.progress.assert_called_once_with(0.5, "loading")
-
-
-def test_required_models_clear_stale_errors_after_files_are_repaired(tmp_path):
-    manager = ModelManager(tmp_path)
-    manager.validation_errors = {"BIREFNET_LITE": "Old failure", "BEN2_BASE": "Unrelated failure"}
-    context = SimpleNamespace(progress=Mock())
-    with patch.object(manager, "download") as download:
-        assert manager.download_missing(context, ("BIREFNET_LITE",), online=False) == {"downloaded": []}
-    download.assert_not_called()
-    assert manager.snapshot()["validation_errors"] == {"BEN2_BASE": "Unrelated failure"}
-
-
-@pytest.mark.parametrize("ready", (True, False))
-def test_offline_preparation_only_accepts_verified_models(tmp_path, ready):
-    manager = ModelManager(tmp_path)
-    context = SimpleNamespace(progress=Mock())
-    with patch.object(manager, "ready", return_value=ready), patch.object(manager, "download") as download:
-        if ready:
-            assert manager.download_missing(context, ("BEN2_BASE",), online=False) == {"downloaded": []}
-        else:
-            with pytest.raises(RuntimeError, match="Online Access"):
-                manager.download_missing(context, ("BEN2_BASE",), online=False)
-    download.assert_not_called()
-
-
 def test_corrupt_file_blocks_loading_and_repair_clears_only_its_state(tmp_path, monkeypatch):
     key = "BEN2_BASE"
     manager = ModelManager(tmp_path)

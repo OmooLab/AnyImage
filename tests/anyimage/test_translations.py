@@ -69,12 +69,14 @@ class TranslationsTest(BlenderTestCase):
         self.assertIs(type(runtime), JobRuntime)
         business = self.anyimage.TRANSLATIONS["zh_HANS"]
         builtin = BLENDJOB_TRANSLATIONS["zh_HANS"]
-        for source in ("Installing Python", "Preparing Server", "Move Folder", "Clear Folder", "Downloading packages {count}"):
+        for source in ("Installing Python", "Preparing Server", "Open Folder", "Move Folder", "Clear Folder",
+                       "Downloading packages {count}"):
             self.assertNotIn(("*", source), business)
             self.assertIn(("*", source), builtin)
         catalog = {**builtin, **business}
         cases = (
             ("Removing background", {}, "背景移除中"),
+            ("Frame {index}/{count}", {"index": 2, "count": 5}, "第 2/5 帧"),
             ("Generating panorama view {index}/{total}", {"index": 3, "total": 12}, "全景视角生成中 3/12"),
             ("Downloading {item} (mirror) {rate}", {"item": "MoGe 2", "rate": "1.2 MB/s"}, "MoGe 2 下载中（镜像） 1.2 MB/s"),
             ("Loading {model}", {"model": "Model {raw}"}, "Model {raw} 加载中"),

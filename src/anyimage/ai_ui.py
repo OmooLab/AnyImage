@@ -2,7 +2,7 @@
 
 import bpy
 
-from .ai_preferences import configured_model, cutout_model
+from .ai_preferences import configured_model
 from .common.image import image_size
 from .common.image_target import editable_image, is_image_object
 from .menus import SeamlessGroupMenu, draw_color_actions, draw_image_menu_header
@@ -10,7 +10,7 @@ from .features.to_plane import ToPlane
 from .features.sequences import CleanUnusedSequences
 from .features.to_world import ToWorld
 from .features.bake_mesh import BakeMesh
-from .features.ai_setup import OpenAIEnvironmentSettings, SetupAIServer, UnloadModels, draw_ai_setup
+from .features.ai_setup import OpenAIEnvironmentSettings, SetupAIServer, UnloadModels
 from .features.to_panorama import ToPanorama
 from .features.to_depth_plane import ToDepthPlane, ToReliefPlane
 from .features.remove_bg import RemoveBg
@@ -74,8 +74,10 @@ def draw_image_actions(layout, context, *, seamless=False):
     if seamless:
         layout.menu(SeamlessGroupMenu.bl_idname)
         layout.separator()
-    if draw_ai_setup(layout):
+    if runtime.is_ready():
         layout.operator(OpenAIEnvironmentSettings.bl_idname, icon="PREFERENCES")
+    else:
+        layout.operator(SetupAIServer.bl_idname, icon="IMPORT")
 
 
 def upscale_menu_label(context):
@@ -94,7 +96,7 @@ def upscale_menu_label(context):
 
 def cutout_model_items(_settings, _context):
     items = [(m.key, m.tier, m.label, m.enum_value) for m in MOGE_MODELS.values() if model_available(m.key)]
-    # Keep the RNA value valid while the setup button replaces the selector.
+    # Keep the RNA value valid while no model is available.
     return items or [("NONE", "Unavailable", "", -1)]
 
 
@@ -118,7 +120,7 @@ def set_cutout_model(settings, value):
 class Settings(SettingsLite):
     cutout_model: bpy.props.EnumProperty(
         name="Model",
-        description="Choose the Cutout depth and normal model for this scene. Select the default to follow Preferences.",
+        description="Select the default model to follow Preferences",
         items=cutout_model_items,
         get=get_cutout_model,
         set=set_cutout_model,
@@ -127,10 +129,7 @@ class Settings(SettingsLite):
 
     cutout_generate_normal: bpy.props.BoolProperty(
         name="Normal Map",
-        description=(
-            "Generate a normal map to add surface detail under lighting for Flat and Solid shapes. "
-            "Depth Solid and Depth Symmetry always generate normal maps."
-        ),
+        description="Generate normals for Flat and Solid. Depth shapes always include normals",
         default=False,
     )
 
@@ -139,9 +138,14 @@ class CutoutTool(SharedCutoutTool):
     def draw_settings(context, layout, tool):
         SharedCutoutTool.draw_settings(context, layout, tool)
         settings = context.scene.anyimage_settings
-        ready = draw_ai_setup(layout, model=cutout_model(context))
+        environment_ready = runtime.is_ready()
+        ready = environment_ready and settings.cutout_model != "NONE"
         if ready:
             layout.prop(settings, "cutout_model")
+        elif environment_ready:
+            layout.operator(OpenAIEnvironmentSettings.bl_idname, icon="PREFERENCES")
+        else:
+            layout.operator(SetupAIServer.bl_idname, icon="IMPORT")
         row = layout.row()
         row.enabled = ready
         row.prop(settings, "cutout_generate_normal")
@@ -162,6 +166,8 @@ class ServerPanel(bpy.types.Panel):
             return
 
         cached = runtime.resource("model_manager").get("loaded", {})
+        if not any(cached.values()):
+            return
         slots = (
             (cached.get("geometry"), "Depth & Normal Model"),
             (cached.get("background"), "Remove Background"),
@@ -169,19 +175,17 @@ class ServerPanel(bpy.types.Panel):
         )
         cached_row = layout.row(align=True)
         cached_row.label(text="Models Loaded")
-        if any(name for name, _ in slots):
-            clear = cached_row.row(align=True)
-            clear.enabled = runtime.state() == "IDLE"
-            clear.operator(UnloadModels.bl_idname, text="Unload", icon="TRASH")
+        cached_row.operator(UnloadModels.bl_idname, text="Unload", icon="TRASH")
         cached_list = layout.column(align=True)
         translate = bpy.app.translations.pgettext_iface
         for name, job in slots:
+            if not name:
+                continue
             model = DOWNLOADABLE_MODELS.get(name)
             label = translate(job)
             if model and model.tier:
                 label = translate("{job}  [ {tier} ]").format(job=label, tier=model.tier)
-            icon = "RADIOBUT_ON" if name else "RADIOBUT_OFF"
-            cached_list.row(align=True).label(text=label, translate=False, icon=icon)
+            cached_list.row(align=True).label(text=label, translate=False, icon="RADIOBUT_ON")
 
 
 class DangerZonePanel(bpy.types.Panel):

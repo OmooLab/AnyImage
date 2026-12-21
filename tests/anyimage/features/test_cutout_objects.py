@@ -550,7 +550,7 @@ def test_missing_cutout_model_keeps_local_shapes_and_rejects_explicit_depth(api_
     with patch.object(anyimage.runtime, "call") as request:
         assert anyimage.cutout(api_source).wait().type == "MESH"
         for shape in ("SOLID", "DEPTH_SOLID"):
-            with pytest.raises(RuntimeError, match="Download MoGe-3"):
+            with pytest.raises(RuntimeError, match="Preferences > Add-ons > Any Image > AI"):
                 anyimage.cutout(api_source, shape=shape, model="MOGE3_VITL").wait()
         request.assert_not_called()
 

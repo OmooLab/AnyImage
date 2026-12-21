@@ -7,7 +7,6 @@ import bpy
 from ..ai_preferences import configured_device, configured_model
 from ..preferences import addon_preferences
 from ..runtime import JobOperator, model_available, require_environment, runtime
-from ..server.model_catalog import DEFAULT_MODEL_KEYS, get_downloadable_model
 from .animation import sequence_input_ready
 from .color_image import save_float_png
 from .hdr_image import save_hdr_image
@@ -43,22 +42,24 @@ def model_ready(model):
 
 
 def invoke_ai_setup_if_needed(operator, model):
-    try:
-        if not runtime.is_ready():
+    if not runtime.is_ready():
+        try:
             return bpy.ops.anyimage.setup_ai_server("INVOKE_DEFAULT")
-        if model_available(model):
-            return None
-        if model in DEFAULT_MODEL_KEYS:
-            return bpy.ops.anyimage.download_required_models("INVOKE_DEFAULT")
-        return bpy.ops.anyimage.download_model("INVOKE_DEFAULT", model=model)
+        except RuntimeError as error:
+            operator.report({"ERROR"}, str(error).removeprefix("Error: ").strip())
+            return {"CANCELLED"}
+    try:
+        require_model(model)
     except RuntimeError as error:
-        operator.report({"ERROR"}, str(error).removeprefix("Error: ").strip())
+        operator.report({"WARNING"}, str(error))
         return {"CANCELLED"}
 
 
 def require_model(model_key):
     if not model_available(model_key):
-        raise RuntimeError(f"Download {get_downloadable_model(model_key).label} first")
+        raise RuntimeError(bpy.app.translations.pgettext_rpt(
+            "Download the selected model in Preferences > Add-ons > Any Image > AI."
+        ))
 
 
 def model_job_parameters(model):

@@ -28,7 +28,6 @@ class AddonRegistrationTest(BlenderTestCase):
         self.assertIs(runtime.root_setting, self.anyimage.preferences.server_location)
         self.assertEqual(runtime.config["progress_width"], 15)
         self.assertTrue(runtime.config["progress_cursor"])
-        self.assertIs(runtime.post_setup, self.runtime.prepare_models)
         self.assertIn("anyimage.server.model_catalog", sys.modules)
         self.assertNotIn("anyimage.server.model_manager", sys.modules)
         self.assertNotIn("anyimage.server.functions", sys.modules)
@@ -174,7 +173,9 @@ class AddonRegistrationTest(BlenderTestCase):
         cache = self.anyimage.features.color_match.reference
         self.assertIn(cache.clear_color_references, self.fake_bpy.app.handlers.load_post)
         registered_ids = {getattr(cls, "bl_idname", None) for cls in self.registered}
-        self.assertTrue({"anyimage.cancel_job", "anyimage.setup_server", "anyimage.start_server"} <= registered_ids)
+        self.assertTrue({
+            "anyimage.cancel_job", "anyimage.setup_server", "anyimage.start_server", "anyimage.open_storage",
+        } <= registered_ids)
         self.assertEqual(
             self.registered_tools,
             [

@@ -108,7 +108,7 @@ def image_edit_undo(operation, edit_context, directory):
 
 def assert_image_actions(menu, context, *, bake=False):
     layout = Mock()
-    with patch("anyimage.features.ai_setup.ai_status", return_value={"environment_ready": True, "ready": True}):
+    with patch("anyimage.ai_ui.runtime.is_ready", return_value=True):
         menu.draw(SimpleNamespace(layout=layout), context)
     expected = ["anyimage.bake_mesh"] if bake else []
     expected.extend([

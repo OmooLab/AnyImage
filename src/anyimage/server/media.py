@@ -83,7 +83,8 @@ def job_frames(context, parameters, *, progress_start):
             raise ValueError(f"Unexpected frame size: {path}")
         yield rgba
         if index < count:
-            context.progress(progress_start + (1 - progress_start) * index / count, f"Frame {index}/{count}")
+            context.progress(progress_start + (1 - progress_start) * index / count,
+                             "Frame {index}/{count}", index=index, count=count)
 
 
 def write_frame(output, pixels, count):

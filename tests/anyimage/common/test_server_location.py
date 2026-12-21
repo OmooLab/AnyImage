@@ -27,18 +27,6 @@ class ServerLocationTest(BlenderTestCase):
         with self.assertRaises(ValueError):
             self.ai_setup.server_root("")
 
-
-    def test_inspection_adds_model_status_to_runtime_environment_status(self):
-        with (
-            patch.object(self.anyimage.runtime, "inspect_installation", return_value={"environment_ready": True}) as inspect,
-            patch.object(self.ai_setup, "DEFAULT_MODEL_KEYS", ("first", "second")),
-            patch.object(self.ai_setup, "get_downloadable_model", side_effect=lambda key: key),
-            patch.object(self.ai_setup, "model_files_installed", side_effect=(True, False)),
-        ):
-            status = self.ai_setup.inspect_installation(self.target)
-        inspect.assert_called_once_with(self.target)
-        self.assertEqual(status, {"environment_ready": True, "missing_models": ("second",)})
-
     def test_save_failure_restores_previous_preference(self):
         preferences = self.fake_bpy.context.preferences.addons["anyimage"].preferences
         previous = preferences.storage_root

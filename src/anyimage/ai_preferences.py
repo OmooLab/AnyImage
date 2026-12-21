@@ -3,9 +3,9 @@ import sys
 
 import bpy
 
-from .preferences import ADDON_PACKAGE, DEFAULT_ROOT, PreferencesLite, addon_preferences, server_location
-from .features.ai_setup import DownloadModel, SetupAIServer, draw_ai_setup
-from .runtime import ai_status, runtime
+from .preferences import ADDON_PACKAGE, DEFAULT_ROOT, PreferencesLite, addon_preferences
+from .features.ai_setup import DownloadModel, SetupAIServer
+from .runtime import model_status, runtime
 from .server.model_catalog import (
     BACKGROUND_MODELS,
     MOGE_MODELS,
@@ -156,10 +156,7 @@ class Preferences(PreferencesLite):
 
     geometry_resolution_level: bpy.props.IntProperty(
         name="MoGe Resolution Level",
-        description=(
-            "Set the processing resolution for depth and normal generation. "
-            "Higher levels can capture finer details but take more time and memory."
-        ),
+        description="Higher levels capture finer detail but use more time and memory",
         default=3,
         min=0,
         max=9,
@@ -174,22 +171,9 @@ class Preferences(PreferencesLite):
 
     def draw(self, _context):
         layout = self.layout
-        status = ai_status()
         server = self._draw_box(layout, "AI Server")
-        location_row = server.row(align=True)
-        location_row.label(text=str(server_location()), icon="FILE_FOLDER")
-        if not status["environment_ready"]:
-            setup_row = server.row(align=True)
-            setup_row.enabled = (runtime.state() == "UNAVAILABLE")
-            setup_row.operator(SetupAIServer.bl_idname, icon="IMPORT")
-        else:
-            storage_actions = location_row.row(align=True)
-            storage_actions.operator("anyimage.migrate_storage", icon="FILE_FOLDER")
-            storage_actions.operator("anyimage.clear_storage", text="", icon="TRASH")
-            server.label(text="AI Environment", icon="CHECKMARK")
-            draw_ai_setup(server, status)
-
-        if status["environment_ready"]:
+        if runtime.draw_storage_controls(server, setup_operator=SetupAIServer.bl_idname):
+            models = model_status()
             ai = self._draw_box(layout, "AI")
             ai.prop(self, "device")
             ai.prop(self, "max_ai_input_size")
@@ -198,7 +182,7 @@ class Preferences(PreferencesLite):
                 key = configured_model(name, self)
                 split = ai.split(factor=0.58, align=True)
                 split.column(align=True).prop(self, name, text="")
-                self._draw_model_status(split.column(align=True), status["models"].get(key), label)
+                self._draw_model_status(split.column(align=True), models.get(key), label)
             ai.prop(self, "geometry_resolution_level")
             if self.geometry_model == "MOGE3_VITL":
                 ai.prop(self, "geometry_refine_steps")
@@ -217,9 +201,8 @@ class Preferences(PreferencesLite):
         elif model.get("installed"):
             row.label(text=ready_label, icon="CHECKMARK")
             return
-        download_row = row.row(align=True)
-        download_row.enabled = runtime.can_submit()
-        operator = download_row.operator(
+        row.operator_context = "INVOKE_DEFAULT"
+        operator = row.operator(
             DownloadModel.bl_idname,
             text="Download Again" if error else "Download",
             icon="IMPORT",

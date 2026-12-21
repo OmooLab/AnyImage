@@ -100,36 +100,13 @@ class ModelManager:
         self.verified_files.clear()
         self.validation_errors.clear()
 
-    def download_missing(self, context, model_keys, *, online=True):
-        missing = []
-        for key in model_keys:
-            if self.ready(key):
-                self.validation_errors.pop(key, None)
-            else:
-                missing.append(key)
-        if not missing:
-            context.progress(1.0, "Required models are ready")
-            return {"downloaded": []}
-
-        if not online:
-            raise RuntimeError("Online Access is disabled in Blender Preferences")
-
-        total = len(missing)
-        for index, model_key in enumerate(missing):
-
-            def report(value, message, *, offset=index, **message_args):
-                context.progress((offset + value) / total, message, **message_args)
-
-            self.download(context, model_key, report)
-        return {"downloaded": missing}
-
-    def download(self, context, model_key, progress=None):
+    def download(self, context, model_key):
         model = model_catalog.get_downloadable_model(model_key)
         context.check_cancelled()
         self._release_model(model)
         directory = self.directory(model_key)
         for filename, _size, _checksum in model.files:
             self.verified_files.pop(directory / filename, None)
-        download_model(model, directory, progress or context.progress, context.check_cancelled)
+        download_model(model, directory, context.progress, context.check_cancelled)
         context.check_cancelled()
         self.validation_errors.pop(model_key, None)

@@ -24,10 +24,9 @@ def remove_bg(context, parameters):
     key = parameters["model"]
     if key not in BACKGROUND_MODELS:
         raise ValueError(f"Unknown background removal model: {key}")
-    context.progress(0.02, "Starting Environment")
     context.check_cancelled()
     count = len(parameters["inputs"])
-    context.progress(0.12, "Loading {model}", model=key)
+    context.progress(0.12, "Loading {model}", model=BACKGROUND_MODELS[key].label)
     model = context.resource("model_manager").get_session(key, parameters["device"])
     adapter = model_adapter(key)
     context.check_cancelled()

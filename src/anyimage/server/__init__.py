@@ -34,14 +34,6 @@ def download_model(context, parameters):
 
 
 @server.function
-def download_required_models(context, parameters):
-    from .model_catalog import DEFAULT_MODEL_KEYS
-
-    manager = context.resource("model_manager")
-    return manager.download_missing(context, DEFAULT_MODEL_KEYS, online=parameters["online"])
-
-
-@server.function
 def remove_bg(context, parameters):
     from .functions import remove_bg
 

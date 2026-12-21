@@ -357,7 +357,7 @@ def test_movie_texture_and_mesh_menus_offer_extraction(movie_texture):
 
     node_context = texture_context(movie_texture)
     mesh = SimpleNamespace(type="MESH", active_material=node_context.space_data.id, get={"o_image_object": True}.get)
-    with patch("anyimage.ai_ui.draw_ai_setup", return_value=True):
+    with patch("anyimage.ai_ui.runtime.is_ready", return_value=True):
         for context, menus in (
             (node_context, (TextureNodeMenu, TextureNodeMenuLite)),
             (SimpleNamespace(object=mesh), (ObjectMenu, ObjectMenuLite)),

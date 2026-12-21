@@ -1,4 +1,5 @@
 from pathlib import Path
+import sys
 
 import bpy
 from blendjob import JobRuntime
@@ -6,6 +7,8 @@ from blendjob import JobRuntime
 from .preferences import server_location
 from .server import model_catalog
 
+
+ONLINE_ACCESS_HINT = 'Enable "Allow Online Access" in Edit > Preferences > System.'
 
 ENVIRONMENT = {
     "python": "3.12",
@@ -20,14 +23,20 @@ ENVIRONMENT = {
     },
 }
 
-
-def request_required_models(runtime):
-    result = yield from runtime.call("download_required_models", {"online": bpy.app.online_access})
-    return result.value["downloaded"]
+# Approximate uncached download for uv, Python 3.12 and the wheels above.
+ENVIRONMENT_DOWNLOAD_MB = {"win32": 130, "darwin": 100, "linux": 140}[sys.platform]
 
 
 def prepare_models(runtime):
-    runtime.submit(request_required_models(runtime))
+    missing = missing_default_models(runtime.root())
+    if not missing:
+        return
+
+    def download_defaults():
+        for key in missing:
+            yield from download_model_job(key)
+
+    runtime.submit(download_defaults())
 
 
 runtime = JobRuntime(
@@ -39,6 +48,11 @@ runtime = JobRuntime(
 
 
 JobOperator = runtime.JobOperator
+
+
+def require_online_access():
+    if not bpy.app.online_access:
+        raise RuntimeError(ONLINE_ACCESS_HINT)
 
 
 def require_environment():
@@ -54,25 +68,38 @@ def model_files_installed(root, model):
         return False
 
 
-def model_available(model_key):
-    """Check just the requested model, independent of the default installation."""
+def model_available(model_key, root=None):
+    """Only apply the active server's validation errors to its own directory."""
     model = model_catalog.get_downloadable_model(model_key)
+    current = runtime.root()
+    if root is not None and root != current:
+        return model_files_installed(root, model)
     errors = runtime.resource("model_manager").get("validation_errors", {})
-    return not errors.get(model_key) and model_files_installed(runtime.root(), model)
+    return not errors.get(model_key) and model_files_installed(current, model)
+
+
+def missing_default_models(root):
+    return tuple(key for key in model_catalog.DEFAULT_MODEL_KEYS if not model_available(key, root))
+
+
+def download_model_job(model):
+    require_online_access()
+    require_environment()
+    model_catalog.get_downloadable_model(model)
+    yield from runtime.call("download_model", {"model": model})
+    return model
+
+
+def model_status():
+    """Return installation and validation status for each downloadable model."""
+    errors = runtime.resource("model_manager").get("validation_errors", {})
+    root = runtime.root()
+    return {
+        key: {"key": key, "installed": model_files_installed(root, model), "validation_error": errors.get(key, "")}
+        for key, model in model_catalog.DOWNLOADABLE_MODELS.items()
+    }
 
 
 def ai_status():
     """Return environment readiness, installed models and validation errors."""
-    environment_ready = runtime.is_ready()
-    errors = runtime.resource("model_manager").get("validation_errors", {})
-    root = runtime.root()
-    models = {
-        key: {"key": key, "installed": model_files_installed(root, model), "validation_error": errors.get(key, "")}
-        for key, model in model_catalog.DOWNLOADABLE_MODELS.items()
-    }
-    missing = tuple(
-        key for key in model_catalog.DEFAULT_MODEL_KEYS
-        if key not in models or not models[key]["installed"] or models[key]["validation_error"]
-    )
-    return {"environment_ready": environment_ready, "models": models, "missing_models": missing,
-            "ready": environment_ready and not missing}
+    return {"environment_ready": runtime.is_ready(), "models": model_status()}

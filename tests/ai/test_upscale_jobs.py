@@ -214,7 +214,10 @@ def test_frame_order_and_progress(tmp_path, job):
     else:
         with patch.object(onnx_ben2, "infer_alpha", side_effect=lambda _, image: np.asarray(image)[..., 0] / 255):
             remove_bg(context, dict(inputs=inputs, model="BEN2_BASE", device="cpu"))
+        context.progress.assert_any_call(0.12, "Loading {model}", model="BEN2 Base")
         values = np.load(context.directory / "alpha.npy")[:, 0, 0] * 255
     np.testing.assert_allclose(values, [1, 2, 3])
+    frames = [call.kwargs for call in context.progress.call_args_list if call.args[1] == "Frame {index}/{count}"]
+    assert frames == [{"index": 1, "count": 3}, {"index": 2, "count": 3}]
     progress = [call.args[0] for call in context.progress.call_args_list]
     assert progress == sorted(set(progress)) and progress[-1] == 1

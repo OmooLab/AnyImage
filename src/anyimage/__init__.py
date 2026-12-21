@@ -17,9 +17,7 @@ from .features.seamless import OBJECT_TYPES, CreateSeamlessGroup, SetSeamlessGro
 from .features.sequences import CleanUnusedSequences, ExtractFrames
 from .features.to_plane import ToPlane
 from .features.to_world import ToWorld
-from .features.ai_setup import (
-    DownloadModel, DownloadRequiredModels, OpenAIEnvironmentSettings, SetupAIServer, UnloadModels,
-)
+from .features.ai_setup import DownloadModel, OpenAIEnvironmentSettings, SetupAIServer, UnloadModels
 from .features.cutout import Cutout
 from .features.cutout.ai_operators import CutoutAI, CutoutGesture
 from .features.to_depth_plane import ToDepthPlane, ToReliefPlane
@@ -106,7 +104,6 @@ CLASSES = (
     SetupAIServer,
     OpenAIEnvironmentSettings,
     DownloadModel,
-    DownloadRequiredModels,
     UnloadModels,
     RemoveBg,
     Upscale,

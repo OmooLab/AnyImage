@@ -3,7 +3,7 @@
 For functions returning a Job, use on_done(job) in the UI or job.wait() in background mode.
 """
 
-from .features.ai_setup import download_model, download_required_models, setup_ai_server, unload_models
+from .features.ai_setup import download_model, setup_ai_server, unload_models
 from .features.bake_mesh.operators import bake_mesh
 from .features.clipboard.operators import paste_clipboard_image
 from .features.color_match.operators import match_color_ref, set_color_ref
@@ -30,5 +30,5 @@ __all__ = (
     "extract_frames", "unused_sequences", "clean_unused_sequences",
     "remove_bg", "upscale",
     "to_depth_plane", "to_relief_plane", "to_panorama",
-    "ai_status", "setup_ai_server", "download_model", "download_required_models", "unload_models",
+    "ai_status", "setup_ai_server", "download_model", "unload_models",
 )

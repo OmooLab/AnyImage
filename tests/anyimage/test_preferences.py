@@ -9,9 +9,10 @@ class RecordingLayout:
 
     enabled = True
 
-    def __init__(self, operators):
+    def __init__(self):
         self.properties = []
-        self.operators = operators
+        self.operators = []
+        self.labels = []
 
     def prop(self, _owner, name, **_options):
         self.properties.append(name)
@@ -33,8 +34,8 @@ class RecordingLayout:
     def column(self, **_options):
         return self
 
-    def label(self, **_options):
-        return None
+    def label(self, **options):
+        self.labels.append(options)
 
     def separator(self, **_options):
         return None
@@ -45,7 +46,7 @@ class PreferencesTest(BlenderTestCase):
         preferences = self.anyimage.preferences.PreferencesLite()
         self.assertTrue(preferences.__annotations__["auto_material_preview"]["default"])
         self.assertEqual(preferences.__annotations__["color_compensation"]["default"], 0.3)
-        preferences.layout = RecordingLayout([])
+        preferences.layout = RecordingLayout()
         preferences.draw(None)
         self.assertEqual(preferences.layout.properties, [
             "auto_material_preview", "color_compensation", "max_frame_resolution", "min_cutout_relative_edge_length",
@@ -109,24 +110,24 @@ class PreferencesTest(BlenderTestCase):
             key: {"key": key, "installed": False}
             for key in ("MOGE2_VITS_NORMAL", "BEN2_BASE", "HAT_GAN_X4_SHARPER")
         }
-        missing_environment = {
-            "environment_ready": False,
-            "missing_models": (),
-            "ready": False,
-        }
-        operators = self.draw_preferences(missing_environment, {})
-        self.assertEqual(
-            [identifier for identifier, _options in operators],
-            ["anyimage.setup_ai_server"],
-        )
+        setup = self.draw_preferences("UNAVAILABLE", {})
+        self.assertEqual([name for name, _ in setup.operators], ["anyimage.setup_ai_server"])
+        self.assertFalse(any(label.get("icon") == "FILE_FOLDER" for label in setup.labels))
 
-        ready = {"environment_ready": True, "missing_models": (), "ready": True}
-        operators = self.draw_preferences(ready, catalog)
-        self.assertIn("anyimage.migrate_storage", [identifier for identifier, _operator in operators])
-        self.assertEqual(dict(operators)["anyimage.clear_storage"].options, {"text": "", "icon": "TRASH"})
+        installed = self.draw_preferences("IDLE", catalog)
+        self.assertIn(
+            {"text": str(self.anyimage.runtime.root()), "icon": "FILE_FOLDER", "translate": False},
+            installed.labels,
+        )
+        self.assertNotIn("AI Environment", [label.get("text") for label in installed.labels])
+        self.assertEqual([(name, op.options) for name, op in installed.operators[:3]], [
+            ("anyimage.open_storage", {"text": "", "icon": "FILE_FOLDER"}),
+            ("anyimage.migrate_storage", {}),
+            ("anyimage.clear_storage", {"text": "", "icon": "TRASH"}),
+        ])
         downloads = [
             operator.model
-            for identifier, operator in operators
+            for identifier, operator in installed.operators
             if identifier == "anyimage.download_model"
         ]
         self.assertEqual(
@@ -169,26 +170,26 @@ class PreferencesTest(BlenderTestCase):
                 self.assertTrue(record["installed"])
                 self.assertEqual(record["validation_error"], "Checksum mismatch")
                 layout = Mock()
-                operator = layout.row.return_value.row.return_value.operator.return_value
+                operator = layout.row.return_value.operator.return_value
                 self.anyimage.Preferences._draw_model_status(layout, record, "Remove Background")
                 self.assertEqual(operator.model, spec.key)
-                self.assertEqual(layout.row.return_value.row.return_value.operator.call_args.kwargs["text"], "Download Again")
+                self.assertEqual(layout.row.return_value.operator_context, "INVOKE_DEFAULT")
+                self.assertEqual(layout.row.return_value.operator.call_args.kwargs["text"], "Download Again")
 
 
-    def draw_preferences(self, status, catalog):
-        operators = []
+    def draw_preferences(self, state, catalog):
         preferences = self.anyimage.Preferences()
-        preferences.layout = RecordingLayout(operators)
+        preferences.layout = RecordingLayout()
         preferences.geometry_model = "MOGE2_VITS_NORMAL"
         preferences.background_model = "BEN2_BASE"
         preferences.upscale_model = "HAT_GAN_X4_SHARPER"
         with (
-            patch.object(self.anyimage.ai_preferences, "ai_status", return_value={**status, "models": catalog}),
-            patch.object(self.anyimage.runtime, "state", return_value="IDLE"),
+            patch.object(self.anyimage.ai_preferences, "model_status", return_value=catalog),
+            patch.object(self.anyimage.runtime, "state", return_value=state),
         ):
             preferences.draw(None)
         self.assertIn("auto_material_preview", preferences.layout.properties)
-        return operators
+        return preferences.layout
 
 
 def test_saved_storage_root_is_used_directly(tmp_path):

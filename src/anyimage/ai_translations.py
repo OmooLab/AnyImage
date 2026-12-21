@@ -4,47 +4,40 @@
 # 服务器与运行环境
 ENVIRONMENT = {
     'AI Server': 'AI 服务器',
-    'Install the environment and required AI models': '安装运行环境和所需的 AI 模型',
+    'Set up the AI environment': '设置运行环境',
     'Open the Any Image add-on preferences': '打开「任意图！」插件偏好设置',
     'Server Root Folder': '服务器根目录',
     'Choose where Any Image stores its AI environment, downloaded models, and job files.': '选择「任意图！」存放 AI 环境、已下载模型和任务文件的位置。',
     'Choose a Server Location': '请选择服务器位置',
     'Choose a location with a regular .anyimage directory': '请选择包含普通 .anyimage 目录的位置',
-    'Choose .anyimage, a folder inside it, or a parent folder for a new installation': '选择 .anyimage 文件夹、其内部文件夹，或用于新安装的父文件夹',
+    'Choose an installation folder or an existing .anyimage folder': '选择安装位置或已有的 .anyimage 文件夹',
     'Download Python and packages from China mirrors': '从中国镜像下载 Python 和依赖包',
     'Continue': '继续',
     'Enable "Allow Online Access" in Edit > Preferences > System.': '请在「编辑 > 偏好设置 > 系统」中开启「允许联网」。',
-    'Set up AI features for depth, background removal and upscaling.': '设置深度生成、背景移除和2倍高清等 AI 功能。',
-    'Use existing AI Server installation.': '使用现有的 AI 服务器安装。',
-    'Starting Environment': '运行环境启动中',
-    'AI Environment': 'AI 环境',
+    'Use existing environment. No download needed.': '使用已有运行环境，无需下载',
+    'Use existing environment (about {size:.0f} MB to download, {minutes} min)': '使用已有运行环境，需下载约 {size:.0f} MB，预计 {minutes} 分钟',
+    'Set up environment (about {size:.0f} MB to download, {minutes} min)': '设置运行环境，需下载约 {size:.0f} MB，预计 {minutes} 分钟',
     'Install the Any Image Environment first': '请先安装「任意图！」运行环境',
-    'Online Access is disabled in Blender Preferences': 'Blender 偏好设置中已禁用网络访问',
-    'Downloads the runtime and required models ({size} for models).': '下载运行环境和所需模型（模型共 {size}）。',
-    '{size} · Usually 2–10 minutes.': '{size} · 通常需要 2–10 分钟。',
 }
 
 
 # 模型管理
 MODELS = {
     'Models Loaded': '已加载 AI 模型',
-    'Download Required Models': '下载所需模型',
+    'Download the selected model in Preferences > Add-ons > Any Image > AI.': '请在偏好设置 > 插件 > Any Image > AI 中下载对应模型。',
     'Download Model': '下载模型',
     'Download Again': '重新下载',
     'Download': '下载',
     'Validation failed': '校验失败',
     'Unload': '卸载',
     'Unload Models': '卸载模型',
-    'Free memory used by AI models to keep viewport and rendering responsive': '释放 AI 模型占用的内存，保持视口和渲染流畅',
-    'Starting required model downloads': '所需模型下载启动中',
-    'Required models are ready': '所需模型已就绪',
+    'Free memory used by loaded models': '释放已加载模型占用的内存',
     'Downloading {item}': '{item} 下载中',
     'Downloading {item} {rate}': '{item} 下载中 {rate}',
     'Downloading {item} (mirror)': '{item} 下载中（镜像）',
     'Downloading {item} (mirror) {rate}': '{item} 下载中（镜像） {rate}',
     'Loading {model}': '{model} 加载中',
     '{model} ready': '{model} 已就绪',
-    'Download: {models}': '下载：{models}',
     '{description}; license: {license}': '{description}；许可证：{license}',
     'Starting model download': '模型下载启动中',
 }
@@ -58,13 +51,14 @@ PROCESSING = {
     'Limit the longest input edge for depth and normal generation and upscaling': '仅限制深度生成、法线生成和2倍高清的输入长边',
     'Image long edge must be smaller than Maximum AI Input Size ({size} px)': '图像最长边必须小于处理分辨率上限（{size} 像素）',
     '{job}  [ {tier} ]': '{job}  [ {tier} ]',
+    'Frame {index}/{count}': '第 {index}/{count} 帧',
 }
 
 
 # 深度与法线
 AI_GEOMETRY = {
     'Model': '模型',
-    'Choose the Cutout depth and normal model for this scene. Select the default to follow Preferences.': '选择当前场景立体裁切使用的深度与法线模型。选回默认模型后，继续跟随偏好设置。',
+    'Select the default model to follow Preferences': '选择默认模型以跟随偏好设置',
     'Depth & Normal Model': '深度与法线模型',
     'Choose the AI model used to generate depth and surface normals.': '选择用于生成深度和表面法线的 AI 模型。',
     'Generate depth and surface normals with the fastest MoGe-2 option.': '使用速度最快的 MoGe-2 模型生成深度和表面法线。',
@@ -73,9 +67,9 @@ AI_GEOMETRY = {
     'MoGe 3 Refine Steps': 'MoGe 3 细化次数',
     'Number of geometry refinement steps after the initial prediction': '初始预测后的几何细化次数',
     'MoGe Resolution Level': 'MoGe 分辨率级别',
-    'Set the processing resolution for depth and normal generation. Higher levels can capture finer details but take more time and memory.': '设置生成深度和法线的处理分辨率。级别越高，细节越丰富，但耗时和内存占用也越多。',
+    'Higher levels capture finer detail but use more time and memory': '级别越高，细节越丰富，耗时和内存占用也越多',
     'Normal Map': '法线贴图',
-    'Generate a normal map to add surface detail under lighting for Flat and Solid shapes. Depth Solid and Depth Symmetry always generate normal maps.': '为面片和体块生成法线贴图，增加光照下的表面细节。凹凸体块和对称凹凸始终生成法线贴图。',
+    'Generate normals for Flat and Solid. Depth shapes always include normals': '为面片和体块生成法线贴图。凹凸体块和对称凹凸始终生成法线贴图',
     'Convert to Depth Plane': '转为凹凸面',
     "Use AI-estimated depth to turn the image into a 3D surface that follows the source image's perspective.": '使用 AI 估计的深度，将图像转换为符合原图透视的三维表面。',
     'Convert to Relief': '转为浮雕',
@@ -127,7 +121,6 @@ UPSCALE = {
     'Preparing upscale input': '2倍高清输入图像准备中',
     'Upscaling image': '2倍高清图像生成中',
     'Image upscale complete': '2倍高清已完成',
-    'Image is upscaled with {model}': '已使用 {model} 生成2倍高清图像',
 }
 
 

@@ -32,7 +32,7 @@ COMMON = {
     'Color Compensation': '颜色补偿',
     'Blend from sRGB to full inverse view transform when creating color textures': '创建颜色贴图时，从 sRGB 混合到完全逆向视图变换',
     'Automatic Viewport Setup': '自动调整视图',
-    'Enable Show Overlays and Extras when pasting reference images, preview materials after Cutout, Plane, Depth Plane or Relief conversion, and use the scene World for World or Panorama': '粘贴参考图时开启叠加层和附加物，抠图或转换为平面、深度平面、浮雕后预览材质，转换为世界环境或全景后使用场景世界环境',
+    'Adjust overlays, material preview and scene world lighting for each operation': '根据操作自动调整叠加层、材质预览和场景环境光',
     'Gesture': '手势',
     'None': '无',
     'Seamless Groups': '融合组',

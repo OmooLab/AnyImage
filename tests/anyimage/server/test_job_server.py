@@ -28,7 +28,7 @@ def test_server_registration_and_metadata_do_not_load_backend_dependencies():
         from server import model_catalog
 
         assert set(server.server.handlers) == {
-            'download_model', 'download_required_models', 'remove_bg',
+            'download_model', 'remove_bg',
             'upscale_image', 'generate_depth_plane_geometry',
             'generate_cutout_artifacts', 'generate_panorama_geometry',
         }

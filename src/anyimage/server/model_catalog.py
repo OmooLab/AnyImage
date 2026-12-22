@@ -16,13 +16,12 @@ class ModelSpec:
     description: str
     files: tuple[tuple[str, int, str], ...]
     huggingface_repository: str = ""
-    device: str = ""
     tile_border: int = 16
 
 
 BIREFNET_LITE = ModelSpec(
     "BIREFNET_LITE", "BiRefNet Lite", "birefnet-lite",
-    family="background", adapter="onnx_birefnet", tier="Fast", enum_value=1,
+    family="background", adapter="onnx_birefnet", tier="Base", enum_value=1,
     license_name="MIT",
     description="Remove backgrounds at 1024 px processing resolution while preserving soft, semi-transparent edges.",
     files=(
@@ -31,29 +30,14 @@ BIREFNET_LITE = ModelSpec(
     ),
 )
 
-BEN2_MODEL = ModelSpec(
-    "BEN2_BASE", "BEN2 Base", "BEN2-ONNX",
-    family="background", adapter="onnx_ben2", tier="Base", enum_value=0,
-    license_name="Apache 2.0",
-    huggingface_repository="onnx-community/BEN2-ONNX",
-    description="Remove backgrounds from general images while preserving foreground transparency.",
+BEN3 = ModelSpec(
+    "BEN3", "BEN3", "ben3",
+    family="background", adapter="onnx_ben3", tier="Pro", enum_value=2,
+    license_name="MIT + DINOv3",
+    description="Remove backgrounds at 1024 px by selecting the highest-scoring of three foreground masks.",
     files=(
-        ("onnx/model_fp16.onnx", 219121675, "dfdc25f421f32a0d1268e0f2ff2153d340e8f1d52d3dd16f5dc33c1ce85cedf1"),
-    ),
-)
-
-BIREFNET_HR_MATTING = ModelSpec(
-    "BIREFNET_HR_MATTING", "BiRefNet HR-matting (CPU)", "birefnet-hr-matting",
-    family="background", adapter="onnx_birefnet", tier="Pro", enum_value=2,
-    license_name="MIT",
-    device="cpu",
-    description=(
-        "Remove backgrounds at 2048 px processing resolution while preserving soft, semi-transparent edges. "
-        "Runs on CPU and requires more time and memory."
-    ),
-    files=(
-        ("model.onnx", 529467341, "b3abc34843a4d96f669ca9fb1a2a16b3417ab8b91c987573fdbda36d20514133"),
-        ("LICENSE.txt", 1066, "92a7089e0915fc32bc40067560b398f1e6a7a5958abd7d04eda393629a5acefb"),
+        ("LICENSE.txt", 8610, "e8576e4aa95be3dcad25123cd3f42290ac5434d6a83de0567a2af8ea6b69761b"),
+        ("ben3.onnx", 431727379, "a8aee342cb7742e95cf1a3251201608e0978701c6ddc39598ca1b6fce7ccd4f3"),
     ),
 )
 
@@ -127,7 +111,7 @@ MOGE3_VITL = ModelSpec(
 )
 
 
-BACKGROUND_MODELS = {model.key: model for model in (BIREFNET_LITE, BEN2_MODEL, BIREFNET_HR_MATTING)}
+BACKGROUND_MODELS = {model.key: model for model in (BIREFNET_LITE, BEN3)}
 UPSCALE_MODELS = {
     model.key: model for model in (REALESRGAN_GENERAL_WDN_X4V3, REALESRGAN_X4PLUS, HAT_GAN_X4_SHARPER)
 }

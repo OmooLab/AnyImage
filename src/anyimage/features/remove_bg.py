@@ -1,4 +1,4 @@
-"""Prepare recognition input and apply the predicted mask to the submitted colors."""
+"""Prepare recognition input and apply the predicted mask to the source colors."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,7 +41,7 @@ def background_source(image, rgba):
 
 @dataclass
 class BackgroundInput:
-    """Keep the submitted pixels for applying the predicted opacity."""
+    """Keep the original pixels for applying the predicted opacity."""
 
     rgba: np.ndarray
     image_format: ImageFormat

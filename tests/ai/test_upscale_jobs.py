@@ -195,7 +195,7 @@ def test_hdr_shadow_chroma_keeps_model_luma_and_colored_shadows():
 @pytest.mark.parametrize("job", ["upscale", "remove_bg"])
 def test_frame_order_and_progress(tmp_path, job):
     from server.functions import remove_bg
-    from server.models import onnx_ben2
+    from server.models import onnx_ben3
 
     paths = [tmp_path / "last.npy", tmp_path / "first.npy", tmp_path / "other.npy"]
     for index, path in enumerate(paths, 1):
@@ -212,9 +212,9 @@ def test_frame_order_and_progress(tmp_path, job):
         adapter.assert_called_once_with("REALESRGAN_X4PLUS")
         values = np.load(context.directory / "upscale.npy")[:, 0, 0, 0]
     else:
-        with patch.object(onnx_ben2, "infer_alpha", side_effect=lambda _, image: np.asarray(image)[..., 0] / 255):
-            remove_bg(context, dict(inputs=inputs, model="BEN2_BASE", device="cpu"))
-        context.progress.assert_any_call(0.12, "Loading {model}", model="BEN2 Base")
+        with patch.object(onnx_ben3, "infer_alpha", side_effect=lambda _, image: np.asarray(image)[..., 0] / 255):
+            remove_bg(context, dict(inputs=inputs, model="BEN3", device="cpu"))
+        context.progress.assert_any_call(0.12, "Loading {model}", model="BEN3")
         values = np.load(context.directory / "alpha.npy")[:, 0, 0] * 255
     np.testing.assert_allclose(values, [1, 2, 3])
     frames = [call.kwargs for call in context.progress.call_args_list if call.args[1] == "Frame {index}/{count}"]

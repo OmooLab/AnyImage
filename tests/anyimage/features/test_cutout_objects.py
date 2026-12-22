@@ -665,7 +665,7 @@ def test_cutout_api_rejects_invalid_input_before_ai_or_scene_changes(api_source)
     with patch.object(anyimage.runtime, "call") as request:
         for options in ({"mode": "POLYLINE"}, {"alpha_threshold": 1.2}, {"edge_length": 0},
                         {"points": []}, {"points": points[:2]}, {"generate_normal": "False"},
-                        {"model": "BEN2"}, {"model": "UNKNOWN"}):
+                        {"model": "BEN3"}, {"model": "UNKNOWN"}):
             job = anyimage.cutout(api_source, shape="DEPTH_SOLID", **{"points": points, **options})
             assert job.done and job.state == "failed" and job.error and job.result is None
         request.assert_not_called()

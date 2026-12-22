@@ -8,15 +8,12 @@ from .model_catalog import BACKGROUND_MODELS, UPSCALE_MODELS
 from .models import model_adapter
 
 
-def infer_mask(model, adapter, rgba):
+def infer_mask(session, adapter, rgba):
     if rgba.dtype != np.uint8:
         raise ValueError("Background removal requires byte RGBA input")
     rgb = rgba[..., :3].copy()
     rgb[rgba[..., 3] == 0] = 0
-    alpha = adapter.infer_alpha(model, Image.fromarray(rgb))
-    if alpha.shape != rgba.shape[:2] or not np.isfinite(alpha).all() or alpha.min() < 0 or alpha.max() > 1:
-        raise ValueError("Invalid background alpha result")
-    return alpha
+    return adapter.infer_alpha(session, Image.fromarray(rgb))
 
 
 def remove_bg(context, parameters):
@@ -27,7 +24,7 @@ def remove_bg(context, parameters):
     context.check_cancelled()
     count = len(parameters["inputs"])
     context.progress(0.12, "Loading {model}", model=BACKGROUND_MODELS[key].label)
-    model = context.resource("model_manager").get_session(key, parameters["device"])
+    session = context.resource("model_manager").get_session(key, parameters["device"])
     adapter = model_adapter(key)
     context.check_cancelled()
     context.progress(0.35, "Removing background")
@@ -35,7 +32,7 @@ def remove_bg(context, parameters):
     name = "rgba" if return_rgba else "alpha"
     with npy_output(context, name) as output:
         for frame in job_frames(context, parameters, progress_start=0.35):
-            alpha = np.asarray(infer_mask(model, adapter, frame), dtype=np.float32)
+            alpha = infer_mask(session, adapter, frame)
             context.check_cancelled()
             if return_rgba:
                 pixels = frame.copy()

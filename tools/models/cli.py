@@ -5,6 +5,7 @@ import hashlib
 import shutil
 import subprocess
 import sys
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.request import Request, urlopen
@@ -15,7 +16,7 @@ MODELS_DIR = PROJECT_ROOT / "models"
 MODEL_CACHE_DIR = PROJECT_ROOT / ".model-cache"
 sys.path.insert(0, str(PROJECT_ROOT / "src/anyimage/server"))
 try:
-    from model_catalog import DOWNLOADABLE_MODELS, REALESRGAN_GENERAL_WDN_X4V3
+    from model_catalog import BEN3, DOWNLOADABLE_MODELS, REALESRGAN_GENERAL_WDN_X4V3
     from model_download import save_verified_file
 finally:
     sys.path.pop(0)
@@ -25,11 +26,11 @@ WDN_SOURCE = "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/
 WDN_SIZE = 4885111
 WDN_SHA256 = "1641f8c4464b9f097c9fdda5589273713f67cf59f3d909e0bd688f0cee269dca"
 
+BEN3_SOURCE = "https://huggingface.co/PramaLLC/BEN3/resolve/65375e59851e9ce58ca5033bfa44f4ff75aa00d5/ben3.onnx"
 ISOLATED_EXPORTERS = {
-    "MOGE3_VITL": ("moge3_export.py", ()),
-    "HAT_GAN_X4_SHARPER": ("hat_export.py", ()),
-    "BIREFNET_LITE": ("birefnet_export.py", ("--variant", "lite")),
-    "BIREFNET_HR_MATTING": ("birefnet_export.py", ("--variant", "hr-matting")),
+    "MOGE3_VITL": "moge3_export.py",
+    "HAT_GAN_X4_SHARPER": "hat_export.py",
+    "BIREFNET_LITE": "birefnet_export.py",
 }
 
 
@@ -70,10 +71,10 @@ def export_model(model, directory):
         return
     if model.key not in ISOLATED_EXPORTERS:
         raise RuntimeError(f"No upstream source or builder for {model.key}")
-    exporter, arguments = ISOLATED_EXPORTERS[model.key]
+    exporter = ISOLATED_EXPORTERS[model.key]
     subprocess.run(
         ["uv", "run", "--script", str(Path(__file__).with_name(exporter)),
-         *arguments, "--destination", str(directory)],
+         "--destination", str(directory)],
         cwd=PROJECT_ROOT, check=True,
     )
 
@@ -84,6 +85,11 @@ def prepare_model(model):
         destination = folder / filename
         if verify_file(destination, size, sha256):
             print(f"Skip existing: {destination.relative_to(PROJECT_ROOT)}")
+        elif model.key == BEN3.key and filename == "LICENSE.txt":
+            text = Path(__file__).with_name("ben3_license.txt").read_text(encoding="utf-8")
+            save_verified_file(BytesIO(text.encode("utf-8")), destination, size, sha256)
+        elif model.key == BEN3.key:
+            download_file(BEN3_SOURCE, destination, size, sha256)
         elif model.huggingface_repository:
             url = f"https://huggingface.co/{model.huggingface_repository}/resolve/main/{filename}"
             download_file(url, destination, size, sha256)

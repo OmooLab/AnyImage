@@ -35,14 +35,16 @@ def load_ai_input(path):
     return rgba
 
 
-def imagenet_rgb_tensor(image):
-    """Normalize RGB with ImageNet statistics and return a contiguous NCHW tensor."""
+def restore_alpha_mask(alpha, size):
+    """Validate foreground probabilities and resize them without quantizing alpha."""
     import numpy as np
+    from PIL import Image
 
-    array = np.asarray(image, dtype=np.float32) / 255.0
-    array -= np.array((0.485, 0.456, 0.406), dtype=np.float32)
-    array /= np.array((0.229, 0.224, 0.225), dtype=np.float32)
-    return np.ascontiguousarray(array.transpose(2, 0, 1)[None])
+    # A sigmoid can overshoot the unit interval by a float32 rounding error.
+    if not np.isfinite(alpha).all() or alpha.min() < -1e-6 or alpha.max() > 1 + 1e-6:
+        raise RuntimeError("Invalid foreground probability mask")
+    mask = Image.fromarray(alpha).resize(size, Image.Resampling.BILINEAR)
+    return np.clip(np.asarray(mask, dtype=np.float32), 0.0, 1.0)
 
 
 def read_frame(path, *, alpha):

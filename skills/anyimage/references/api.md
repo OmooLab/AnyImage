@@ -261,12 +261,13 @@ def match_camera(camera, plane):
 
 本节接口仅限**完整版**。
 
-`status = anyimage.ai_status()` **同步**返回字典。`environment_ready` 表示环境已安装，`missing_models` 列出缺失或校验异常的默认模型，`ready` 表示环境和默认模型都已就绪。偏好设置选用其他模型时，查 `status["models"][key]` 的 `installed` 和 `validation_error`。
+`status = anyimage.ai_status()` **同步**返回字典。先检查 `status["environment_ready"]`，再按模型键查看 `status["models"][key]` 的 `installed` 和 `validation_error`。
+
+`remove_bg` 使用插件偏好设置中的 `background_model`。Base 默认使用 `"BIREFNET_LITE"`，Pro 使用 `"BEN3"`。选用 Pro 时可通过 `anyimage.download_model("BEN3")` 下载模型。
 
 | 函数 | 返回 | 作用 |
 | --- | --- | --- |
 | `setup_ai_server(location=None, *, use_mirror=False, on_done=None)` | Operation | 环境缺失时安装，默认按偏好设置定位。可指定 `.anyimage` 或父目录。`use_mirror=True` 为 Python 和依赖启用国内镜像。成功后另启模型下载 Job，完成后重新读取 `ai_status()` |
-| `download_required_models(*, on_done=None)` | Job | 补齐默认模型，返回本次下载的模型键列表 |
 | `download_model(model, *, on_done=None)` | Job | 用 `status["models"]` 中的键下载，例如 `"BIREFNET_LITE"`，返回模型键 |
 | `unload_models(*, on_done=None)` | Operation | Server 处于 `IDLE` 时释放模型内存，保留本地文件 |
 

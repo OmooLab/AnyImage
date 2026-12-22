@@ -4,17 +4,16 @@
 
 ## 环境装好后还有一次模型下载
 
-`setup_ai_server()` 返回的 Operation 跟踪环境安装。安装成功后，`runtime.py` 的 `prepare_models()` 通过 `post_setup` 回调提交独立的下载 Job。Server 按 `DEFAULT_MODEL_KEYS` 逐个校验文件，补齐缺失或损坏的模型。
+`setup_ai_server()` 返回的 Operation 跟踪环境安装。安装成功后，`runtime.py` 的 `prepare_models()` 通过 `post_setup` 回调检查默认模型。文件缺失、大小不符或已报告校验错误时，插件提交独立的 Job 下载对应模型。
 
-因此，环境安装成功后，模型仍可能在下载。`ai_status()` 区分这几种状态。
+默认模型是 MoGe-2 ViT-S Normal、BiRefNet Lite 和 Real-ESRGAN General WDN x4v3。环境就绪时，模型仍可能在下载。`ai_status()` 分别返回环境和模型的状态。
 
 | 字段 | 含义 |
 | --- | --- |
 | `environment_ready` | BlendJob 已准备好运行环境 |
-| `missing_models` | 默认模型中，文件缺失、大小不符或有校验错误的模型键 |
-| `ready` | 环境就绪且默认模型已齐备 |
+| `models` | 按模型键索引的记录，每项包含 `key`、`installed` 和 `validation_error` |
 
-默认模型分别是 MoGe-2 ViT-S Normal、BiRefNet Lite 和 Real-ESRGAN General WDN x4v3。单个工具检查偏好设置里实际选中的模型。例如默认模型已齐备，用户又将移除背景切换到了 BEN2 Base。此时 `ready` 仍为真，移除背景会单独检查 BEN2 Base 是否已安装。
+将[移除背景](remove-bg.md)切换到 Pro 后，工具会检查 BEN3 是否可用。可在插件偏好设置中下载，也可以通过 `download_model("BEN3")` 提交下载任务。脚本可用 `ai_status()["models"]["BEN3"]` 查看安装状态和校验错误。
 
 ## 文件校验与内存缓存
 

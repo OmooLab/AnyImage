@@ -75,7 +75,7 @@ def test_atomic_file_download_verifies_bytes_and_removes_partial_file(tmp_path, 
 def test_download_catalog_files_with_verified_fallback_and_cancellation(tmp_path, source):
     content = b"valid model"
     files = (("onnx/model.onnx", len(content), hashlib.sha256(content).hexdigest()),)
-    model = replace(model_catalog.BEN2_MODEL, files=files, huggingface_repository="" if source == "r2_only" else "owner/model")
+    model = replace(model_catalog.BEN3, files=files, huggingface_repository="" if source == "r2_only" else "owner/model")
     urls = []
     cancelled = False
 

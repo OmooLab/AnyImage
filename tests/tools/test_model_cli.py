@@ -97,6 +97,7 @@ def test_catalog_sources():
     for model in module.DOWNLOADABLE_MODELS.values():
         assert sum((
             bool(model.huggingface_repository),
+            model.key == module.BEN3.key,
             model.key in module.ISOLATED_EXPORTERS,
             model.key == module.REALESRGAN_GENERAL_WDN_X4V3.key,
         )) == 1
@@ -104,9 +105,30 @@ def test_catalog_sources():
     assert len(module.WDN_SHA256) == 64
 
 
+def test_ben3_prepares_official_graph_and_license(tmp_path):
+    with patch.object(module, "MODELS_DIR", tmp_path), patch.object(module, "download_file") as download:
+        module.prepare_model(module.BEN3)
+    folder = tmp_path / "ben3"
+    files = {name: (size, digest) for name, size, digest in module.BEN3.files}
+    assert module.verify_file(folder / "LICENSE.txt", *files["LICENSE.txt"])
+    download.assert_called_once_with(module.BEN3_SOURCE, folder / "ben3.onnx", *files["ben3.onnx"])
+
+
+def test_ben3_rejects_changed_license_before_caching(tmp_path):
+    with (
+        patch.object(module, "MODELS_DIR", tmp_path),
+        patch.object(Path, "read_text", return_value="incomplete"),
+        patch.object(module, "download_file") as download,
+        pytest.raises(RuntimeError, match="Size mismatch"),
+    ):
+        module.prepare_model(module.BEN3)
+    download.assert_not_called()
+    assert not list((tmp_path / "ben3").iterdir())
+
+
 def test_prepare_downloads_missing_files_from_upstream_and_preserves_cached_files(tmp_path):
     digest = module.hashlib.sha256(b"new").hexdigest()
-    model = replace(module.DOWNLOADABLE_MODELS["BEN2_BASE"],
+    model = replace(module.DOWNLOADABLE_MODELS["MOGE2_VITS_NORMAL"],
                     files=(("a.onnx", 3, digest), ("onnx/b.onnx", 3, digest)))
     folder = tmp_path / model.directory_name
     folder.mkdir()
@@ -118,7 +140,7 @@ def test_prepare_downloads_missing_files_from_upstream_and_preserves_cached_file
     ):
         module.prepare_model(model)
     download.assert_called_once()
-    assert download.call_args.args[0].full_url == "https://huggingface.co/onnx-community/BEN2-ONNX/resolve/main/onnx/b.onnx"
+    assert download.call_args.args[0].full_url == "https://huggingface.co/Ruicheng/moge-2-vits-normal-onnx/resolve/main/onnx/b.onnx"
     assert (folder / "onnx/b.onnx").read_bytes() == b"new"
 
 

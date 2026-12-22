@@ -57,7 +57,6 @@ class ModelManager:
             self._release_model(model)
             raise RuntimeError(message)
         self.validation_errors.pop(model_key, None)
-        device = model.device or device
         cached = self.sessions.get(model.family)
         if cached and cached[:2] == (model_key, device):
             return cached[2]

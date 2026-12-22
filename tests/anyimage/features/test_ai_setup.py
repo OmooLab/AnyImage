@@ -211,7 +211,7 @@ class AiSetupTest(BlenderTestCase):
                 self.assertEqual(set(status), {"environment_ready", "models"})
                 self.assertEqual(status["environment_ready"], state == "IDLE")
                 self.assertFalse(status["models"]["BIREFNET_LITE"]["installed"])
-                self.assertTrue(status["models"]["BEN2_BASE"]["installed"])
+                self.assertTrue(status["models"]["BEN3"]["installed"])
 
     def test_setup_prepares_the_selected_location_without_changing_preferences(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -343,8 +343,8 @@ class AiSetupTest(BlenderTestCase):
         from dataclasses import replace
 
         catalog = self.runtime.model_catalog
-        spec = replace(catalog.BEN2_MODEL, files=(("model.onnx", 1, "unused"),))
-        path = self.anyimage.runtime.root() / "models" / spec.directory_name / "model.onnx"
+        spec = replace(catalog.BEN3, files=(("ben3.onnx", 1, "unused"),))
+        path = self.anyimage.runtime.root() / "models" / spec.directory_name / "ben3.onnx"
         path.parent.mkdir(parents=True)
         path.write_bytes(b"a")
         with (
@@ -375,7 +375,7 @@ class AiSetupTest(BlenderTestCase):
             patch.object(self.anyimage.runtime, "is_ready", return_value=True),
             patch.object(self.anyimage.runtime, "submit") as submit,
         ):
-            for key in ("BIREFNET_LITE", "BEN2_BASE"):
+            for key in ("BIREFNET_LITE", "BEN3"):
                 self.ai.addon_preferences().background_model = key
                 operator = self.anyimage.RemoveBg()
                 operator.report = Mock()

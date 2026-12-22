@@ -24,7 +24,7 @@ from anyimage.features.remove_bg import RemoveBg
 from blendjob.result import JobResult
 from blendjob.server import JobCancelled
 from server.functions import remove_bg, upscale
-from server.models import onnx_ben2, onnx_upscale
+from server.models import onnx_ben3, onnx_upscale
 from tests.anyimage.server.support import FakeJobContext
 from tests.support.color_reference import create_rgba_image, registered_color_reference
 from tests.support.image_texture import (
@@ -111,8 +111,8 @@ def sequence_job(operator=RemoveBg, context=None):
 
 def remove(edit, directory):
     context = FakeJobContext(directory, "remove_bg")
-    with patch.object(onnx_ben2, "infer_alpha", side_effect=lambda _, image: np.full(image.size[::-1], .4, np.float32)):
-        value = remove_bg(context, dict(edit.parameters, model="BEN2_BASE", device="cpu"))
+    with patch.object(onnx_ben3, "infer_alpha", side_effect=lambda _, image: np.full(image.size[::-1], .4, np.float32)):
+        value = remove_bg(context, dict(edit.parameters, model="BEN3", device="cpu"))
     return JobResult(directory.name, directory, value)
 
 
@@ -631,10 +631,10 @@ def test_plane_undo_redo(empty):
 def test_cancelled_job_removes_incomplete_npy(empty, tmp_path):
     edit = sequence_job()
     context = FakeJobContext(tmp_path / "job", "remove_bg")
-    with patch.object(onnx_ben2, "infer_alpha", side_effect=[
+    with patch.object(onnx_ben3, "infer_alpha", side_effect=[
         np.ones((8, 16), np.float32), JobCancelled("cancelled"),
     ]), pytest.raises(JobCancelled):
-        remove_bg(context, dict(edit.parameters, model="BEN2_BASE", device="cpu"))
+        remove_bg(context, dict(edit.parameters, model="BEN3", device="cpu"))
     assert not (context.directory / "rgba.npy").exists()
 
 
@@ -847,9 +847,9 @@ def test_linear_sequence_matches_still_ai(linear_sequence, tmp_path, operator, m
     background = operator == RemoveBg
     module = background_op if background else upscale_op
     server = remove_bg if background else upscale
-    model = "BEN2_BASE" if background else "HAT_GAN_X4_SHARPER"
+    model = "BEN3" if background else "HAT_GAN_X4_SHARPER"
     monkeypatch.setattr(module, "model_job_parameters", lambda _: dict(model=model, device="cpu"))
-    monkeypatch.setattr(onnx_ben2, "infer_alpha", lambda *_: np.full((8, 16), .4, np.float32))
+    monkeypatch.setattr(onnx_ben3, "infer_alpha", lambda *_: np.full((8, 16), .4, np.float32))
     monkeypatch.setattr(onnx_upscale, "infer", lambda _, rgb, **kw: rgb)
     job = image_job_state(operator)
     job.bind(bpy.context)

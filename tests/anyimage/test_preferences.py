@@ -69,12 +69,21 @@ class PreferencesTest(BlenderTestCase):
             ):
                 self.assertEqual(properties.supported_devices(), expected)
 
+    def test_background_tiers(self):
+        preferences = self.anyimage.ai_preferences
+        models, default, _ = preferences.MODEL_PROPERTIES["background_model"]
+        self.assertEqual(default, "BIREFNET_LITE")
+        self.assertEqual([(item[0], item[1]) for item in preferences.model_items(models)], [
+            ("BIREFNET_LITE", "Base | BiRefNet Lite"),
+            ("BEN3", "Pro | BEN3"),
+        ])
+
     def test_model_preferences_keep_valid_choices_and_reset_unknown_keys(self):
         stored = self.fake_bpy.context.preferences.addons["anyimage"].preferences
         reader = self.anyimage.ai_preferences.configured_model
         for attribute, valid, default in (
             ("geometry_model", "MOGE3_VITL", "MOGE2_VITS_NORMAL"),
-            ("background_model", "BEN2_BASE", "BIREFNET_LITE"),
+            ("background_model", "BEN3", "BIREFNET_LITE"),
             ("upscale_model", "REALESRGAN_X4PLUS", "REALESRGAN_GENERAL_WDN_X4V3"),
         ):
             setattr(stored, attribute, valid)
@@ -108,7 +117,7 @@ class PreferencesTest(BlenderTestCase):
     def test_preferences_draw_follows_ai_status(self):
         catalog = {
             key: {"key": key, "installed": False}
-            for key in ("MOGE2_VITS_NORMAL", "BEN2_BASE", "HAT_GAN_X4_SHARPER")
+            for key in ("MOGE2_VITS_NORMAL", "BEN3", "HAT_GAN_X4_SHARPER")
         }
         setup = self.draw_preferences("UNAVAILABLE", {})
         self.assertEqual([name for name, _ in setup.operators], ["anyimage.setup_ai_server"])
@@ -132,7 +141,7 @@ class PreferencesTest(BlenderTestCase):
         ]
         self.assertEqual(
             downloads,
-            ["MOGE2_VITS_NORMAL", "BEN2_BASE", "HAT_GAN_X4_SHARPER"],
+            ["MOGE2_VITS_NORMAL", "BEN3", "HAT_GAN_X4_SHARPER"],
         )
 
     def test_installed_model_shows_only_checkmark_and_label(self):
@@ -151,10 +160,10 @@ class PreferencesTest(BlenderTestCase):
         from unittest.mock import Mock
 
         properties = self.runtime
-        spec = replace(properties.model_catalog.BEN2_MODEL, files=(("model.onnx", 4, "checksum"),))
+        spec = replace(properties.model_catalog.BEN3, files=(("ben3.onnx", 4, "checksum"),))
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            path = root / "models" / spec.directory_name / "model.onnx"
+            path = root / "models" / spec.directory_name / "ben3.onnx"
             path.parent.mkdir(parents=True)
             path.write_bytes(b"bad!")
             state = {"resources": {"model_manager": {"validation_errors": {spec.key: "Checksum mismatch"}}}}
@@ -181,7 +190,7 @@ class PreferencesTest(BlenderTestCase):
         preferences = self.anyimage.Preferences()
         preferences.layout = RecordingLayout()
         preferences.geometry_model = "MOGE2_VITS_NORMAL"
-        preferences.background_model = "BEN2_BASE"
+        preferences.background_model = "BEN3"
         preferences.upscale_model = "HAT_GAN_X4_SHARPER"
         with (
             patch.object(self.anyimage.ai_preferences, "model_status", return_value=catalog),

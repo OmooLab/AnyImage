@@ -20,6 +20,8 @@ Any Image saves PNG or EXR frames in `AnyImage/` next to the project. Each run c
 
 Choose **Remove Background** to make the background transparent. Place the subject directly into your scene, or use **Cutout** to turn it into a model. Transparent areas are excluded from the shape.
 
+The default **Base | BiRefNet Lite** model helps preserve soft edges such as fur. If it misses part of the subject against a busy background, open **Preferences > Add-ons > Any Image > AI** and switch the background removal model to **Pro | BEN3**. On first use, click **Download** next to the model (about 432 MB). Once the download finishes, run **Remove Background** on the original image.
+
 ![Use Remove Background to remove the white background and text, keeping the pterosaur](assets/demos/remove-background.gif)
 
 ## Upscale

@@ -26,15 +26,15 @@ def test_idle_server_unloads_models_and_allows_reload(tmp_path):
     server.resource("model_manager")(lambda _: manager)
     manager.validation_errors["other"] = "Invalid file"
     try:
-        with patch.object(model_adapter("BEN2_BASE"), "create_session", side_effect=lambda *_: Session()):
-            previous = weakref.ref(manager.get_session("BEN2_BASE", "cpu"))
+        with patch.object(model_adapter("BEN3"), "create_session", side_effect=lambda *_: Session()):
+            previous = weakref.ref(manager.get_session("BEN3", "cpu"))
             assert previous() is not None
             assert server.clear_resource("model_manager")
             assert previous() is None
             snapshot = server.resource_snapshot("model_manager")
             assert not any(snapshot["loaded"].values())
             assert snapshot["validation_errors"] == {"other": "Invalid file"}
-            assert manager.get_session("BEN2_BASE", "cpu") is not None
+            assert manager.get_session("BEN3", "cpu") is not None
     finally:
         server.close()
 
@@ -55,17 +55,16 @@ def installed_models(tmp_path, monkeypatch):
     monkeypatch.setattr(model_catalog, "DOWNLOADABLE_MODELS", specs)
 
 
-@pytest.mark.parametrize("key", ["BEN2_BASE", "BIREFNET_HR_MATTING"])
-def test_session_reuses_model_and_applies_catalog_device(tmp_path, key):
+def test_session_reuses_model_on_same_device(tmp_path):
     manager = ModelManager(tmp_path)
-    spec = model_catalog.get_downloadable_model(key)
+    key = "BEN3"
     with patch.object(model_adapter(key), "create_session", return_value=Session()) as create:
         first = manager.get_session(key, "directml")
         second = manager.get_session(key, "directml")
     assert first is second
     assert first is create.return_value
-    assert spec.key in manager.snapshot()["loaded"].values()
-    create.assert_called_once_with(manager.directory(key), spec.device or "directml")
+    assert manager.snapshot()["loaded"]["background"] == key
+    create.assert_called_once_with(manager.directory(key), "directml")
     manager.close()
     assert not any(manager.snapshot()["loaded"].values())
 
@@ -89,7 +88,7 @@ def test_switching_model_or_device_releases_previous_session_before_loading(tmp_
 
 def test_cache_keeps_three_families_and_only_replaces_selected_family(tmp_path):
     manager = ModelManager(tmp_path)
-    keys = ("BEN2_BASE", "MOGE2_VITS_NORMAL", "REALESRGAN_X4PLUS")
+    keys = ("BEN3", "MOGE2_VITS_NORMAL", "REALESRGAN_X4PLUS")
     for key in keys:
         with patch.object(model_adapter(key), "create_session", side_effect=lambda *_: Session()):
             manager.get_session(key, "cpu")
@@ -99,7 +98,7 @@ def test_cache_keeps_three_families_and_only_replaces_selected_family(tmp_path):
     assert manager.snapshot()["loaded"] == {**before["loaded"], "geometry": "MOGE3_VITL"}
 
 
-@pytest.mark.parametrize("key,error_type", [("BEN2_BASE", OnnxResourceError), ("MOGE2_VITS_NORMAL", MemoryError)])
+@pytest.mark.parametrize("key,error_type", [("BEN3", OnnxResourceError), ("MOGE2_VITS_NORMAL", MemoryError)])
 def test_resource_failure_releases_failed_frames_before_retry(tmp_path, key, error_type):
     manager = ModelManager(tmp_path)
     refs = []
@@ -141,8 +140,8 @@ def test_failed_moge3_refiner_releases_backbone_even_while_error_is_retained(tmp
 @pytest.mark.parametrize("error_type, attempts", ((OnnxResourceError, 2), (RuntimeError, 1)))
 def test_load_failure_has_bounded_retries_and_preserves_unrelated_cache(tmp_path, error_type, attempts):
     manager = ModelManager(tmp_path)
-    with patch.object(model_adapter("BEN2_BASE"), "create_session", return_value=Session()):
-        manager.get_session("BEN2_BASE", "cpu")
+    with patch.object(model_adapter("BEN3"), "create_session", return_value=Session()):
+        manager.get_session("BEN3", "cpu")
     with patch.object(model_adapter("MOGE3_VITL"), "create_session", side_effect=error_type("failed")) as create:
         with pytest.raises(error_type):
             manager.get_session("MOGE3_VITL", "cpu")
@@ -151,31 +150,24 @@ def test_load_failure_has_bounded_retries_and_preserves_unrelated_cache(tmp_path
     assert manager.snapshot()["loaded"]["geometry"] is None
 
 
-@pytest.mark.parametrize("key", ["BEN2_BASE", "BIREFNET_LITE"])
+@pytest.mark.parametrize("key", ["BEN3", "BIREFNET_LITE"])
 def test_ready_checks_every_declared_file_and_same_size_corruption(tmp_path, key):
-    spec = model_catalog.get_downloadable_model(key)
-    content = b"verified"
-    files = tuple((name, len(content), hashlib.sha256(content).hexdigest()) for name, _, _ in spec.files)
-    spec = replace(spec, files=files)
-    manager = ModelManager(tmp_path / "missing")
-    with patch.object(model_catalog, "get_downloadable_model", return_value=spec):
+    manager = ModelManager(tmp_path)
+    for name, _, _ in model_catalog.get_downloadable_model(key).files:
+        path = manager.directory(key) / name
+        path.unlink()
         assert not manager.ready(key)
-        for name, _, _ in files:
-            path = manager.directory(key) / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(content)
-        assert manager.ready(key)
         path.write_bytes(b"damaged!")
         assert not manager.ready(key)
+        path.write_bytes(b"verified")
+        assert manager.ready(key)
 
 
 def test_verified_large_file_is_reused_until_identity_changes(tmp_path):
     content = b"a" * (1024 * 1024)
-    spec = replace(model_catalog.BEN2_MODEL, files=(("model.onnx", len(content), hashlib.sha256(content).hexdigest()),))
+    spec = replace(model_catalog.BEN3, files=(("ben3.onnx", len(content), hashlib.sha256(content).hexdigest()),))
     manager = ModelManager(tmp_path)
-    directory = manager.directory(spec.key)
-    directory.mkdir(exist_ok=True)
-    path = directory / "model.onnx"
+    path = manager.directory(spec.key) / "ben3.onnx"
     path.write_bytes(content)
     os.utime(path, (1, 1))
     with patch.object(model_catalog, "get_downloadable_model", return_value=spec), patch.object(hashlib, "file_digest", wraps=hashlib.file_digest) as digest:
@@ -187,7 +179,7 @@ def test_verified_large_file_is_reused_until_identity_changes(tmp_path):
 
 
 def test_corrupt_file_blocks_loading_and_repair_clears_only_its_state(tmp_path, monkeypatch):
-    key = "BEN2_BASE"
+    key = "BEN3"
     manager = ModelManager(tmp_path)
     model = model_catalog.get_downloadable_model(key)
     other_key = "MOGE2_VITS_NORMAL"
@@ -216,7 +208,7 @@ def test_corrupt_file_blocks_loading_and_repair_clears_only_its_state(tmp_path, 
 
 
 def test_repair_failure_keeps_validation_error_and_releases_target_session(tmp_path, monkeypatch):
-    key = "BEN2_BASE"
+    key = "BEN3"
     manager = ModelManager(tmp_path)
     with patch.object(model_adapter(key), "create_session", return_value=Session()):
         manager.get_session(key, "cpu")

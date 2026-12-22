@@ -37,31 +37,32 @@ def paste_clipboard_image(target=None, *, location=None):
     A node tree or World creates a new node. An image node, Image Empty
     or active paint brush receives the pasted image directly.
     """
+    context = bpy.context
     movie = _clipboard_movie() if target is None else None
     if movie:
-        result = paste_movie(bpy.context, movie, location)
+        result = paste_movie(context, movie, location)
     else:
-        replacement = _paste_replacement(target, location)
+        replacement = _paste_replacement(context, target, location)
         data, suffix = read_clipboard_image()
         if replacement is not None:
             prepare_image_undo(replacement.image)
         with clipboard_source(data, suffix) as image:
             if replacement is not None:
-                replace_pasted_image(replacement, image)
+                replace_pasted_image(replacement, image, context.scene)
                 result = target
             else:
-                result = paste_image(bpy.context, image, target, location)
+                result = paste_image(context, image, target, location)
     push_edit_undo(PasteClipboardImage.bl_label)
     return result
 
 
-def _paste_replacement(target, location):
+def _paste_replacement(context, target, location):
     if target is None or isinstance(target, (bpy.types.NodeTree, bpy.types.World)):
         return None
     if location is not None:
         raise ValueError("Location only applies when creating an Empty or node")
     if isinstance(target, bpy.types.Brush):
-        if target != active_brush(bpy.context):
+        if target != active_brush(context):
             raise ValueError("Expected the active paint brush")
         return replacement_for_brush(target)
     if not is_image_empty(target) and not (isinstance(target, bpy.types.Node) and target.bl_idname in IMAGE_NODE_TYPES):
@@ -108,7 +109,7 @@ class PasteClipboardImage(bpy.types.Operator):
             replacement = replacement_for_context(context)
             with clipboard_source(image_data, suffix) as image:
                 if replacement is not None:
-                    pasted = replace_pasted_image(replacement, image)
+                    pasted = replace_pasted_image(replacement, image, context.scene)
                 else:
                     location = self.location if self.properties.is_property_set("location") else None
                     pasted = paste_in_editor(context, image, location)

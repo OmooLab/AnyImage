@@ -21,6 +21,9 @@ from ...common.image_target import push_edit_undo
 from ...common.material import create_image_material
 from ...common.node import load_node_group, set_modifier_input
 from ...common.viewport import apply_material_preview
+from ...preferences import (
+    addon_preferences, configured_cutout_boundary_padding, configured_min_cutout_relative_edge_length,
+)
 from .geometry import (
     build_reference_mask,
     build_cutout_shape,
@@ -28,34 +31,57 @@ from .geometry import (
 )
 from .shape import BALLOON_ATTRIBUTE_NAME, CUTOUT_NODE_GROUP_NAMES, DEPTH_CUTOUT_SHAPES
 from .boundary_padding import pad_cutout_images
-from ...preferences import DEFAULT_CUTOUT_BOUNDARY_PADDING
 
 
-@dataclass
+@dataclass(frozen=True)
+class CutoutTarget:
+    """Bind placement and tool settings independently of the source pixels."""
+
+    scene: object
+    view_layer: object
+    collection: object
+    matrix_world: object
+    scene_frame: int
+    compensation: tuple[str, float]
+    boundary_padding: float
+    min_relative_edge_length: float
+    balloon_algorithm: str
+
+    @classmethod
+    def bind(cls, context, source):
+        context.view_layer.update()
+        return cls(
+            scene=context.scene, view_layer=context.view_layer, collection=context.collection,
+            matrix_world=source.matrix_world.copy(), scene_frame=context.scene.frame_current,
+            compensation=color_compensation(context.scene),
+            boundary_padding=configured_cutout_boundary_padding(context),
+            min_relative_edge_length=configured_min_cutout_relative_edge_length(context),
+            balloon_algorithm=getattr(addon_preferences(context), "balloon_profile_algorithm", "POISSON"),
+        )
+
+
+@dataclass(frozen=True)
 class CutoutSource:
     """Source values needed to create a cutout after the original is gone."""
 
     name: str
     session_uid: int
     image_name: str
-    matrix_world: object
-    collection: object
     bounds: tuple
     rgba: object
     image_format: ImageFormat
-    compensation: tuple[str, float]
     highlight_threshold: float
 
     @classmethod
-    def capture(cls, context, source, bounds, rgba):
+    def capture(cls, source, bounds, rgba, compensation):
         image = source.data
         fmt = ImageFormat.capture(image)
-        compensation = color_compensation(context.scene)
         threshold = material_highlight_threshold(image, rgba, compensation)
         left, top, right, bottom = bounds
-        local_bounds = crop_plane_bounds(image_empty_bounds(source), bounds, rgba.shape[1::-1])
-        return cls(source.name, source.session_uid, image_base_name(image), source.matrix_world.copy(), context.collection,
-                   local_bounds, rgba[top:bottom, left:right].copy(), fmt, compensation, threshold)
+        size = rgba.shape[1::-1]
+        local_bounds = crop_plane_bounds(image_empty_bounds(source, size), bounds, size)
+        return cls(source.name, source.session_uid, image_base_name(image), local_bounds,
+                   rgba[top:bottom, left:right].copy(), fmt, threshold)
 
 
 def populate_cutout_mesh(mesh, base_shape, material):
@@ -89,7 +115,7 @@ def create_cutout_modifier(obj, group, shape, mode):
 
 
 def create_shape_object(
-    context,
+    target,
     source,
     shape,
     base_shape,
@@ -116,8 +142,8 @@ def create_shape_object(
         mesh = bpy.data.meshes.new(source.name)
         populate_cutout_mesh(mesh, base_shape, material)
         mesh_object = bpy.data.objects.new(source.name, mesh)
-        source.collection.objects.link(mesh_object)
-        mesh_object.matrix_world = build_image_plane_matrix(source.matrix_world, source.bounds)
+        target.collection.objects.link(mesh_object)
+        mesh_object.matrix_world = build_image_plane_matrix(target.matrix_world, source.bounds)
         mesh_object["o_image_object"] = True
         node_group = load_node_group(
             CUTOUT_NODE_GROUP_NAMES["DEPTH_SOLID" if shape == "DEPTH_SYMMETRY" else shape]
@@ -151,7 +177,7 @@ def create_shape_object(
                 symmetry.node_group = symmetry_group
                 symmetry.show_group_selector = False
                 set_modifier_input(symmetry, "Direction", depth_node_direction(direction))
-        activate_conversion_result(context, source.session_uid, mesh_object)
+        activate_conversion_result(target.view_layer, source.session_uid, mesh_object)
         return mesh_object
     except Exception:
         if mesh_object is not None:
@@ -164,7 +190,7 @@ def create_shape_object(
 
 
 def create_cutout_shape(
-    context,
+    target,
     source,
     shape,
     edge_length,
@@ -175,22 +201,24 @@ def create_cutout_shape(
     depth_image=None,
     intrinsics=None,
     normal_image=None,
-    boundary_padding=DEFAULT_CUTOUT_BOUNDARY_PADDING,
     mode="BALLOON",
     report=None,
 ):
+    root = target.scene.collection
+    if target.collection != root and target.collection not in root.children_recursive:
+        raise RuntimeError("The cutout collection is no longer available")
     base_shape = build_cutout_shape(
-        context, source, edge_length, selection.values, source.bounds,
+        target, edge_length, selection.values, source.bounds,
         alpha_threshold, fine_outline, report,
     )
     depth_pixels = pad_cutout_images(
-        source.rgba, depth_image, intrinsics, base_shape.mask, boundary_padding,
+        source.rgba, depth_image, intrinsics, base_shape.mask, target.boundary_padding,
     )
-    color_image = create_crop_color_image(source.image_name, source.image_format, source.rgba, source.compensation)
+    color_image = create_crop_color_image(source.image_name, source.image_format, source.rgba, target.compensation)
     try:
-        apply_material_preview(context)
+        apply_material_preview(target.view_layer)
         result = create_shape_object(
-            context, source, shape, base_shape, content_values=selection.values,
+            target, source, shape, base_shape, content_values=selection.values,
             depth_pixels=depth_pixels, alpha_threshold=alpha_threshold,
             depth_image=depth_image, intrinsics=intrinsics, normal_image=normal_image,
             color_image=color_image, mode=mode,

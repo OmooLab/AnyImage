@@ -22,6 +22,7 @@ COMMON = {
     'Select an Image Empty or a shader texture with an image': '请选择图像空物体或带有图像的着色器纹理节点',
     'The source Image Empty is no longer available': '源图像空物体已不可用',
     'The source image target is no longer available or has changed': '源图像目标已不可用或已改变',
+    'The source image target is no longer available': '源图像目标已不可用',
     'The source image content or settings have changed': '源图像内容或设置已改变',
     'The conversion source image has changed': '源图像已改变',
     'Any Image': '任意图！',
@@ -105,7 +106,6 @@ COLOR = {
 # 重设画框
 FRAME = {
     'Frame\u200b': '重设画框',
-    'The active Image Empty is not a Frame source': '活动图像空物体不在重设画框来源中',
     'Frame does not overlap the active Image Empty': '画框区域与活动图像空物体没有重叠',
     'The selected Image Empties changed during Frame': '选中的图像空物体在重设画框期间发生了变化',
     'Maximum Frame Resolution': '画框分辨率上限',

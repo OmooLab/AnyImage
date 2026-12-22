@@ -2,7 +2,6 @@
 
 from dataclasses import dataclass
 from uuid import uuid4
-from weakref import WeakValueDictionary
 
 import bpy
 
@@ -18,8 +17,6 @@ from .image import (
     replace_image,
     restore_image_content,
 )
-
-_image_targets = WeakValueDictionary()
 
 
 def _editable_texture(node, types):
@@ -63,13 +60,12 @@ def is_image_object(obj):
     )
 
 
-def object_image_texture(obj):
+def object_image_texture(obj, engine="ALL"):
     """Find a connected texture in the current material, preferring a color image."""
     material = getattr(obj, "active_material", None)
     tree = getattr(material, "node_tree", None)
     if tree is None or not tree.is_editable:
         return None
-    engine = bpy.context.scene.render.engine
     target = {"CYCLES": "CYCLES", "BLENDER_EEVEE_NEXT": "EEVEE"}.get(engine, "ALL")
     output = tree.get_output_node(target)
     if output is None:
@@ -125,7 +121,9 @@ def image_edit_owner(context):
         owner = active_texture_node(context)
     else:
         obj = getattr(context, "object", None)
-        owner = obj if is_image_empty(obj) else object_image_texture(obj)
+        if obj is None:
+            return None
+        owner = obj if is_image_empty(obj) else object_image_texture(obj, context.scene.render.engine)
     return owner if _has_editable_image(owner) else None
 
 
@@ -140,10 +138,10 @@ def editable_image(context):
     return owner_image(image_edit_owner(context))
 
 
-def explicit_image_owner(source):
+def explicit_image_owner(source, scene):
     """Resolve an editable object or texture node without using the current selection."""
     if isinstance(source, bpy.types.Object) and source.is_editable:
-        owner = source if is_image_empty(source) else object_image_texture(source)
+        owner = source if is_image_empty(source) else object_image_texture(source, scene.render.engine)
     elif isinstance(source, bpy.types.Node) and _editable_texture(
         source, {"ShaderNodeTexImage", "ShaderNodeTexEnvironment"}
     ):
@@ -187,17 +185,17 @@ def prepare_image_undo(*images):
             raise RuntimeError("Unable to preserve the source image for Undo")
 
 
-@dataclass
+@dataclass(frozen=True)
 class ImageEditTarget:
-    """Hold main-thread RNA identities for a single asynchronous image edit."""
+    """Bind an Empty or texture node and read its current image on demand."""
 
-    owner: object
-    image: object
+    _owner: object
+    scene: object
     tree: object = None
     node_identity: str = ""
     object_owner: object = None
-    material: object = None
     material_slot: int = -1
+    duplicate_name: str = ""
 
     @classmethod
     def bind(cls, context):
@@ -205,118 +203,110 @@ class ImageEditTarget:
         if owner is None:
             raise RuntimeError("Select an Image Empty or a shader texture with an image")
         if is_image_empty(owner) or getattr(getattr(context, "space_data", None), "type", None) == "NODE_EDITOR":
-            return cls._bind(owner)
-        return cls._bind(owner, context.object)
+            return cls._bind(owner, context.scene)
+        return cls._bind(owner, context.scene, context.object)
 
     @classmethod
-    def from_source(cls, source):
-        owner = explicit_image_owner(source)
-        return cls._bind(owner, source if owner is not source else None)
+    def from_source(cls, source, scene):
+        owner = explicit_image_owner(source, scene)
+        return cls._bind(owner, scene, source if owner is not source else None)
 
     @classmethod
-    def _bind(cls, owner, object_owner=None):
-        image = owner_image(owner)
-        tree = None if is_image_empty(owner) else owner.id_data
-        material_slot = object_owner.active_material_index if object_owner is not None else -1
-        material = object_owner.active_material if object_owner is not None else None
-        identity = ""
-        if tree is not None:
-            identity = owner.get("anyimage_identity")
-            if not identity:
-                identity = uuid4().hex
-                owner["anyimage_identity"] = identity
-        key = (object_owner or owner).as_pointer()
-        target = cls(owner, image, tree, identity, object_owner, material, material_slot)
-        if is_animated_image(image):
-            return target
-        pending = _image_targets.get(key)
-        if pending == target:
-            target = pending
+    def _bind(cls, owner, scene, object_owner=None):
+        if is_image_empty(owner):
+            return cls(owner, scene)
+        # Blender can reuse a deleted node's address. Material copies keep this key.
+        identity = owner.get("anyimage_identity")
+        duplicate_name = ""
+        if not identity:
+            identity = uuid4().hex
+            owner["anyimage_identity"] = identity
+        elif object_owner is not None and any(
+            node != owner and node.get("anyimage_identity") == identity for node in owner.id_data.nodes
+        ):
+            # Duplicates share the key. Material.copy() preserves unique node names.
+            duplicate_name = owner.name
+        slot = object_owner.active_material_index if object_owner is not None else -1
+        return cls(owner, scene, owner.id_data, identity, object_owner, slot, duplicate_name)
+
+    @property
+    def source(self):
+        return self.object_owner if self.object_owner is not None else self._owner
+
+    @property
+    def material(self):
+        return self.object_owner.material_slots[self.material_slot].material
+
+    def _texture_node(self):
+        tree = self.tree if self.object_owner is None else getattr(self.material, "node_tree", None)
+        if tree is None or not tree.is_editable:
+            return None
+        if tree == self.tree:
+            node = next((node for node in tree.nodes if node == self._owner), None)
+        elif self.duplicate_name:
+            node = tree.nodes.get(self.duplicate_name)
         else:
-            _image_targets[key] = target
-        return target
+            matches = [node for node in tree.nodes if node.get("anyimage_identity") == self.node_identity]
+            return matches[0] if len(matches) == 1 else None
+        if node is not None and node.get("anyimage_identity") == self.node_identity:
+            return node
 
-    def validate_binding(self):
-        """Reject a removed owner or a changed image assignment."""
+    @property
+    def owner(self):
         try:
-            if self.tree is None:
-                valid = is_image_empty(self.owner) and self.owner.data == self.image
-            else:
-                # 删除后的节点引用可能仍持有地址，只读取当前集合中节点的属性。
-                valid = (
-                    self.tree.is_editable
-                    and self.image.is_editable
-                    and any(
-                        node == self.owner
-                        and node.get("anyimage_identity") == self.node_identity
-                        and node.image == self.image
-                        for node in self.tree.nodes
-                    )
-                )
-                if valid and self.object_owner is not None:
-                    slots = self.object_owner.material_slots
-                    valid = (
-                        0 <= self.material_slot < len(slots)
-                        and slots[self.material_slot].material == self.material
-                        and self.material.node_tree == self.tree
-                        and object_image_texture(self.object_owner) == self.owner
-                    )
-            if valid:
-                return
-        except ReferenceError:
+            owner = self._owner if self.tree is None else self._texture_node()
+            if _has_editable_image(owner):
+                return owner
+        except (ReferenceError, IndexError):
             pass
-        raise RuntimeError("The source image target is no longer available or has changed")
+        raise RuntimeError("The source image target is no longer available")
+
+    @property
+    def image(self):
+        return owner_image(self.owner)
 
     def commit(self, result_image, *, prepare_undo=False, timing=None, show_alpha=False):
         """Commit an owned, fully prepared image through the target transaction."""
         try:
-            self.validate_binding()
+            owner = self.owner
+            scene_frame = self.scene.frame_current if timing is not None else None
             if show_alpha and result_image.alpha_mode in {"NONE", "CHANNEL_PACKED"}:
                 result_image.alpha_mode = "STRAIGHT"
             if prepare_undo:
-                prepare_image_undo(self.image)
+                prepare_image_undo(owner_image(owner))
         except Exception:
             bpy.data.images.remove(result_image)
             raise
-        if self.object_owner is not None and material_has_other_object_user(
-            self.material,
-            self.object_owner,
-        ):
-            image = self._commit_isolated_material(result_image, timing)
-        else:
-            image = replace_image(self.owner, result_image, timing=timing)
-        if show_alpha and is_image_empty(self.owner):
-            self.owner.use_empty_image_alpha = True
-        # Pending edits of the same owner follow only our successful replacements.
-        self.image = image
+        if self.object_owner is not None and material_has_other_object_user(self.material, self.object_owner):
+            return self._commit_isolated_material(owner, result_image, timing, scene_frame)
+        image = replace_image(owner, result_image, timing=timing, scene_frame=scene_frame)
+        if show_alpha and is_image_empty(owner):
+            owner.use_empty_image_alpha = True
         return image
 
-    def _commit_isolated_material(self, result_image, timing=None):
+    def _commit_isolated_material(self, owner, result_image, timing, scene_frame):
         """Copy a shared material before committing this object's Color result."""
         slot = self.object_owner.material_slots[self.material_slot]
-        original_link = slot.link
+        original, original_link = slot.material, slot.link
         material = None
         try:
-            material = self.material.copy()
-            node = material.node_tree.nodes[self.owner.name]
+            material = original.copy()
+            node = material.node_tree.nodes[owner.name]
             if timing is None:
                 pack_image_result(result_image)
             node.image = result_image
             if timing is not None:
-                set_playback(node, timing)
+                set_playback(node, timing, scene_frame=scene_frame)
             if self.object_owner.data.users > 1:
                 slot.link = "OBJECT"
             slot.material = material
         except Exception:
-            slot.material = self.material
+            slot.material = original
             slot.link = original_link
             if material is not None:
                 bpy.data.materials.remove(material)
             bpy.data.images.remove(result_image)
             raise
-        self.material = material
-        self.tree = material.node_tree
-        self.owner = node
         return result_image
 
 

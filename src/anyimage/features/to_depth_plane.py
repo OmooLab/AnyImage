@@ -5,8 +5,8 @@ from tempfile import TemporaryDirectory
 
 import bpy
 
-from ..ai_preferences import configured_max_ai_input_size, configured_model
-from ..common.ai import geometry_job_parameters, invoke_ai_setup_if_needed
+from ..ai_preferences import configured_model
+from ..common.ai import bind_geometry_conversion, invoke_ai_setup_if_needed
 from ..common.animation import current_frame
 from ..common.color_image import load_material_color, write_material_color
 from ..common.depth_geometry import (
@@ -20,15 +20,16 @@ from ..common.depth_geometry import (
 )
 from ..common.image import ImageFormat, image_base_name, image_empty_bounds, image_rgba, is_image_empty
 from ..common.image_input import prepare_ai_input
-from ..common.conversion import conversion_source, create_plane_object, validate_conversion
+from ..common.conversion import create_plane_object, validate_conversion
 from ..common.image_target import prepare_image_undo, push_edit_undo
+from ..common.jobs import submit_failed
 from ..common.material import create_image_material
 from ..common.viewport import apply_material_preview
 from ..runtime import JobOperator, runtime
 
 
 def create_depth_plane_object(
-    context,
+    view_layer,
     source_object,
     subdivisions,
     material,
@@ -58,42 +59,46 @@ def create_depth_plane_object(
             fit_image_depth_direction(depth, valid, bounds, uniform_scale)
         )
         inputs.append(("Depth Direction", depth_direction))
-    return create_plane_object(context, source_object, material, bounds, group, inputs)
+    return create_plane_object(view_layer, source_object, material, bounds, group, inputs)
 
 
 def to_depth_plane(source, *, on_done=None):
     """Return a Job replacing an Image Empty with a perspective depth mesh."""
-    return runtime.submit(_depth_plane_job(bpy.context, source, "DEPTH"), on_done=on_done)
+    return _submit_depth_plane(source, "DEPTH", on_done)
 
 
 def to_relief_plane(source, *, on_done=None):
     """Return a Job replacing an Image Empty with a raised relief mesh."""
-    return runtime.submit(_depth_plane_job(bpy.context, source, "RELIEF"), on_done=on_done)
+    return _submit_depth_plane(source, "RELIEF", on_done)
 
 
-def _depth_plane_job(context, source, plane_type):
-    validate_conversion(context, source)
-    scene = context.scene
-    source_image = source.data
-    parameters = geometry_job_parameters(context)
+def _submit_depth_plane(source, plane_type, on_done):
+    try:
+        inputs = bind_geometry_conversion(bpy.context, source)
+    except Exception as error:
+        return submit_failed(error, on_done)
+    return runtime.submit(_depth_plane_job(plane_type, **inputs), on_done=on_done)
+
+
+def _depth_plane_job(plane_type, *, scene, view_layer, source, scene_frame, compensation, parameters, max_input_size):
     with TemporaryDirectory(prefix="anyimage-input-", ignore_cleanup_errors=True) as folder:
-        with current_frame(source) as image:
+        with current_frame(source, scene_frame) as image:
             rgba = image_rgba(image)
             directory = Path(folder)
             input_path = prepare_ai_input(
-                image, rgba, path=directory / "input.npy", max_input_size=configured_max_ai_input_size(context),
+                image, rgba, path=directory / "input.npy", max_input_size=max_input_size,
             )
             color_format = ImageFormat.capture(image)
-            color_path = write_material_color(directory / "color.exr", color_format, rgba)
+            color_path = write_material_color(directory / "color.exr", color_format, rgba, compensation)
             parameters.update(input=str(input_path), output_size=tuple(image.size), plane_type=plane_type)
 
         del rgba
         result = yield from runtime.call("generate_depth_plane_geometry", parameters)
-        conversion_source(source, source_image, scene)
-        return create_plane(context, source, result, color_path, color_format, plane_type)
+        validate_conversion(scene, view_layer, source)
+        return create_plane(view_layer, source, result, color_path, color_format, plane_type)
 
 
-def create_plane(context, source_object, result, color_path, color_format, plane_type):
+def create_plane(view_layer, source_object, result, color_path, color_format, plane_type):
     normal_space = {"DEPTH": "OBJECT", "RELIEF": "TANGENT"}[plane_type]
     prepare_image_undo(source_object.data)
     color_image = material = depth_image = normal_image = None
@@ -108,7 +113,7 @@ def create_plane(context, source_object, result, color_path, color_format, plane
             color_image, material_name=name, normal_image=normal_image, normal_space=normal_space,
         )
         obj = create_depth_plane_object(
-            context, source_object, 6, material,
+            view_layer, source_object, 6, material,
             depth_image, result.value["intrinsics"], plane_type, image_size=color_image.size,
         )
     except Exception:
@@ -119,7 +124,7 @@ def create_plane(context, source_object, result, color_path, color_format, plane
                 bpy.data.images.remove(image, do_unlink=True)
         raise
     push_edit_undo(ToDepthPlane.bl_label if plane_type == "DEPTH" else ToReliefPlane.bl_label)
-    apply_material_preview(context)
+    apply_material_preview(view_layer)
     return obj
 
 
@@ -135,8 +140,11 @@ class DepthPlaneJob(JobOperator):
         setup = invoke_ai_setup_if_needed(self, configured_model("geometry_model"))
         return setup if setup is not None else self.execute(context)
 
-    def run(self, context):
-        yield from _depth_plane_job(context, context.object, self.plane_type)
+    def bind(self, context):
+        self._inputs = bind_geometry_conversion(context, context.object)
+
+    def run(self):
+        yield from _depth_plane_job(self.plane_type, **self._inputs)
         return self.ready_message
 
 

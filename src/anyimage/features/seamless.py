@@ -139,7 +139,7 @@ def create_group(context, label, names):
 
 
 def preview_group(context):
-    apply_material_preview(context)
+    apply_material_preview(context.view_layer)
     if context.area and context.area.type == "VIEW_3D":
         context.space_data.shading.use_compositor = "ALWAYS"
 
@@ -179,8 +179,7 @@ def update_groups(context, names, group):
     return bool(changes)
 
 
-def object_names(objects):
-    layer = bpy.context.view_layer
+def object_names(layer, objects):
     if not objects or any(
         not isinstance(obj, bpy.types.Object) or obj.type not in OBJECT_TYPES or layer.objects.get(obj.name) != obj
         for obj in objects
@@ -191,21 +190,23 @@ def object_names(objects):
 
 def create_seamless_group(objects, *, name=None):
     """Create a Seamless group for the objects and return its compositor node."""
+    context = bpy.context
     targets = tuple(objects)
-    names = object_names(targets)
-    label = default_group_name(bpy.context.scene, targets[0].name) if name is None else name
+    names = object_names(context.view_layer, targets)
+    label = default_group_name(context.scene, targets[0].name) if name is None else name
     if not isinstance(label, str) or not label.strip():
         raise ValueError("Expected a non-empty group name")
-    node = create_group(bpy.context, label.strip(), names)
+    node = create_group(context, label.strip(), names)
     push_edit_undo(CreateSeamlessGroup.bl_label)
     return node
 
 
 def set_seamless_group(objects, group):
     """Add objects to a Seamless node or pass None to leave all groups. Return the objects."""
+    context = bpy.context
     targets = tuple(objects)
-    names = object_names(targets)
-    if update_groups(bpy.context, names, group):
+    names = object_names(context.view_layer, targets)
+    if update_groups(context, names, group):
         push_edit_undo(SetSeamlessGroup.bl_label)
     return targets
 

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 import bpy
 
-from ...common.color_image import create_material_color_image
+from ...common.color_image import color_compensation, create_material_color_image
 from ...common.image import (
     CLIPBOARD_HASH_PROPERTY,
     assign_owner_image,
@@ -148,7 +148,7 @@ def replacement_for_owner(owner, brush=None):
     return ClipboardImageTarget(image, owner, brush)
 
 
-def replace_pasted_image(target, image):
+def replace_pasted_image(target, image, scene):
     """Replace one owner's content, isolating images used by other owners."""
     if min(image.size) <= 0:
         raise RuntimeError("The clipboard image has invalid dimensions")
@@ -165,7 +165,7 @@ def replace_pasted_image(target, image):
     content = None
     try:
         if target.brush is not None and not image.is_float:
-            brush_image = create_material_color_image(image)
+            brush_image = create_material_color_image(image, compensation=color_compensation(scene))
             image = brush_image
         if shared:
             destination = source.copy()
@@ -269,7 +269,8 @@ def add_reference_image(context, image, location=None):
     reference.empty_display_size = REFERENCE_IMAGE_SIZE
     try:
         if getattr(image, "source", None) == "MOVIE":
-            set_playback(reference, (context.scene.frame_current, 0, image.frame_duration, True))
+            start = context.scene.frame_current
+            set_playback(reference, (start, 0, image.frame_duration, True), scene_frame=start)
         context.collection.objects.link(reference)
         _place_in_view(context, reference, location)
         for obj in getattr(context, "selected_objects", ()):

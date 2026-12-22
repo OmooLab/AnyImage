@@ -59,11 +59,13 @@ def test_three_jobs_submit_the_same_half_transparent_color(texture, monkeypatch,
     for module in (background, upscale):
         monkeypatch.setattr(module, "model_job_parameters", lambda _: {})
     context.object = SimpleNamespace(type="EMPTY", empty_display_type="IMAGE", data=image)
-    monkeypatch.setattr(to_depth_plane, "validate_conversion", lambda *_: None)
-    monkeypatch.setattr(to_depth_plane, "geometry_job_parameters", lambda _: {})
+    monkeypatch.setattr(ai, "validate_conversion", lambda *_: None)
+    monkeypatch.setattr(ai, "geometry_job_parameters", lambda _: {})
     snapshots = []
     for operation in (background.RemoveBg, upscale.Upscale, to_depth_plane.ToDepthPlane):
-        steps = image_job_state(operation).run(context)
+        job = image_job_state(operation)
+        job.bind(context)
+        steps = job.run()
         try:
             request = next_call(steps).parameters
             path = request["input"] if operation is to_depth_plane.ToDepthPlane else request["inputs"][0]
@@ -87,7 +89,8 @@ def test_inverse_material_edits_roundtrip_source_samples(texture, tmp_path, monk
     state = image_job_state(upscale.Upscale)
     monkeypatch.setattr(upscale, "model_job_parameters", lambda model: {"model": model})
     try:
-        steps = state.run(context)
+        state.bind(context)
+        steps = state.run()
         request = next_call(steps).parameters
         submitted = np.load(request["inputs"][0])
         np.testing.assert_array_equal(submitted, original)
@@ -171,7 +174,7 @@ def test_missing_model_stops_before_image_capture(operation, monkeypatch):
     monkeypatch.setattr(ai, "require_environment", lambda: None)
     monkeypatch.setattr(ai, "require_model", Mock(side_effect=RuntimeError("Download model first")))
     with pytest.raises(RuntimeError, match="Download model first"):
-        next(image_job_state(operation).run(bpy.context))
+        image_job_state(operation).bind(bpy.context)
     bind.assert_not_called()
 
 
@@ -194,7 +197,8 @@ def test_upscale_preserves_16bit_sdr_and_checks_hdr_edit_space(tmp_path, monkeyp
     operation = image_job_state(upscale.Upscale)
     try:
         assert image.is_float and upscale.Upscale.poll(bpy.context)
-        steps = operation.run(bpy.context)
+        operation.bind(bpy.context)
+        steps = operation.run()
         parameters = next_call(steps).parameters
         snapshot = np.load(parameters["inputs"][0])
         assert snapshot.dtype == np.uint8
@@ -206,13 +210,15 @@ def test_upscale_preserves_16bit_sdr_and_checks_hdr_edit_space(tmp_path, monkeyp
         list(resume_job(steps, SimpleNamespace(file=lambda key: output)))
         image.reload()
         assert image.is_float and image.colorspace_settings.name == space
-        steps = operation.run(bpy.context)
+        operation.bind(bpy.context)
+        steps = operation.run()
         again = next_call(steps).parameters
         np.testing.assert_array_equal(np.load(again["inputs"][0]), doubled)
         image.pixels[0] = 2
         image.update()
         steps.close()
-        steps = operation.run(bpy.context)
+        operation.bind(bpy.context)
+        steps = operation.run()
         if space == "Linear Rec.709":
             assert np.load(next_call(steps).parameters["inputs"][0]).dtype == np.float32
         else:
@@ -302,7 +308,8 @@ def test_linear_upscale_restores_signed_colors_and_alpha(tmp_path, monkeypatch, 
     monkeypatch.setattr(upscale, "model_job_parameters", lambda model: {"model": model})
     state = image_job_state(upscale.Upscale)
     try:
-        steps = state.run(SimpleNamespace(object=owner))
+        state.bind(SimpleNamespace(object=owner, scene=bpy.context.scene))
+        steps = state.run()
         request = next_call(steps).parameters
         assert "linear_hdr" not in request
         encoded = np.load(request["inputs"][0])

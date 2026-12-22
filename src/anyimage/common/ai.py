@@ -4,11 +4,12 @@ from pathlib import Path
 
 import bpy
 
-from ..ai_preferences import configured_device, configured_model
+from ..ai_preferences import configured_device, configured_max_ai_input_size, configured_model
 from ..preferences import addon_preferences
 from ..runtime import JobOperator, model_available, require_environment, runtime
 from .animation import sequence_input_ready
-from .color_image import save_float_png
+from .color_image import color_compensation, save_float_png
+from .conversion import validate_conversion
 from .hdr_image import save_hdr_image
 from .image import load_image_edit_result
 from .image_target import editable_image
@@ -77,6 +78,20 @@ def geometry_job_parameters(context, model=None):
     if model == "MOGE3_VITL":
         parameters["refine_steps"] = int(getattr(preferences, "geometry_refine_steps", 1))
     return parameters
+
+
+def bind_geometry_conversion(context, source):
+    """Bind depth, relief and panorama inputs without reading image pixels."""
+    validate_conversion(context.scene, context.view_layer, source)
+    return dict(
+        scene=context.scene,
+        view_layer=context.view_layer,
+        source=source,
+        scene_frame=context.scene.frame_current,
+        compensation=color_compensation(context.scene),
+        parameters=geometry_job_parameters(context),
+        max_input_size=configured_max_ai_input_size(context),
+    )
 
 
 class ImageEditJob(JobOperator):

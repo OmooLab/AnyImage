@@ -7,12 +7,14 @@ import pytest
 from PIL import Image
 
 from tests.support.color_reference import create_clipboard_image, create_image_empty, registered_color_reference, isolate_reference_cache
+from tests.support.image_texture import image_job_state
 from anyimage.features.color_match import reference as reference_cache
 from anyimage.features.color_match.matching import build_color_mapping, build_color_match, apply_color_match
 from anyimage.common.color_space import image_rgba_to_linear, linear_rgba_to_image
 from anyimage.common.image import image_rgba, image_user_settings, set_playback
 from anyimage.features.color_match.operators import (
     MatchColorRef,
+    MatchColorSequence,
     current_color_reference,
     draw_match_status,
 )
@@ -23,6 +25,7 @@ def _context(owner, reference=None):
         space_data=SimpleNamespace(type="VIEW_3D"),
         object=owner,
         scene=SimpleNamespace(
+            frame_current=bpy.context.scene.frame_current,
             anyimage_settings=SimpleNamespace(color_reference=reference),
         ),
     )
@@ -85,7 +88,7 @@ def test_match_rejects_missing_same_or_animated_images():
     context.scene.anyimage_settings.color_reference = image
     assert not MatchColorRef.poll(context)
     image.source = "SEQUENCE"
-    assert current_color_reference(context) is None
+    assert current_color_reference(context.scene) is None
 
 
 def test_match_transforms_all_rgb_and_preserves_target_alpha():
@@ -143,8 +146,8 @@ def test_match_preview_and_full_size_result_preserve_color_settings(space):
     assert not reports
 
 
-@pytest.mark.parametrize("direct", [False, True])
-def test_sequence_reuses_preview_frame_mapping(registered_color_reference, tmp_path, direct):
+@pytest.mark.parametrize("entry", ["preview", "direct", "queued"])
+def test_sequence_matches_submitted_frame_preview(registered_color_reference, tmp_path, entry):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     backgrounds = [(30, 40, 60), (30, 170, 50), (20, 40, 180), (150, 70, 40)]
     for number, rgb in enumerate(backgrounds, 1):
@@ -164,18 +167,26 @@ def test_sequence_reuses_preview_frame_mapping(registered_color_reference, tmp_p
     output = tmp_path / "AnyImage"
     operator, reports = _modal_operator()
     assert MatchColorRef.invoke(operator, context, _event("LEFTMOUSE")) == {"RUNNING_MODAL"}
-    if not direct:
+    if entry == "preview":
         operator._last_preview_time = 0
         MatchColorRef.modal(operator, context, _event("MOUSEMOVE", x=180, y=200))
     preview = image_rgba(owner.data)
     assert not output.exists()
-    if direct:
+    if entry == "preview":
+        assert MatchColorRef.modal(operator, context, _event("RET")) == {"FINISHED"}
+    else:
         assert MatchColorRef.modal(operator, context, _event("ESC")) == {"CANCELLED"}
         assert owner.data == source and not output.exists()
         assert image_user_settings(owner) == (10, 1, 3, False)
-        assert bpy.ops.anyimage.match_color_ref() == {"FINISHED"}
-    else:
-        assert MatchColorRef.modal(operator, context, _event("RET")) == {"FINISHED"}
+        if entry == "direct":
+            assert bpy.ops.anyimage.match_color_ref() == {"FINISHED"}
+        else:
+            job = image_job_state(MatchColorSequence, color=.5, lightness=0)
+            job.bind(bpy.context)
+            bpy.context.scene.frame_set(12)
+            bpy.context.scene.anyimage_settings.color_reference = None
+            bpy.context.window.scene = bpy.data.scenes.new("Other")
+            list(job.run())
     assert not reports and owner.data.source == "SEQUENCE"
     assert image_user_settings(owner) == (10, 1, 3, True)
     paths = sorted(output.rglob("*.png"))
@@ -216,7 +227,7 @@ def test_exr_sequence_preview_preserves_highlights(registered_color_reference, t
     preview = image_rgba(owner.data)
     assert preview[0, 0, 0] > 1
     assert MatchColorRef.modal(operator, context, _event("RET")) == {"FINISHED"}, reports
-    with current_frame(owner) as frame:
+    with current_frame(owner, bpy.context.scene.frame_current) as frame:
         np.testing.assert_allclose(image_rgba(frame), preview, atol=1e-5)
 
 

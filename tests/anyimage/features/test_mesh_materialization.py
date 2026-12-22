@@ -549,11 +549,11 @@ def test_conversion_preserves_fixed_light_appearance(cutout, tmp_path, bump):
 
 
 def test_compensated_color_keeps_original_alpha_in_atlas(cutout):
-    from anyimage.common.color_image import create_material_color_image, linear_color_rgba
+    from anyimage.common.color_image import color_compensation, create_material_color_image, linear_color_rgba
 
     source = bpy.data.images.new("Source", width=64, height=64, alpha=True)
     source.pixels.foreach_set(np.tile(np.array([1, .4, .8, .6], np.float32), 64 * 64))
-    image = create_material_color_image(source)
+    image = create_material_color_image(source, compensation=color_compensation(bpy.context.scene))
     layer = texture_layer(cutout)
     layer.inputs["Color Texture"].links[0].from_node.image = image
     layer.inputs["Alpha Scale"].default_value = .5

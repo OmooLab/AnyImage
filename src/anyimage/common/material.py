@@ -21,6 +21,7 @@ def create_image_material(
     highlight_threshold=None,
     material_name=None,
     timing=None,
+    scene_frame=None,
 ):
     if color_image.source == "GENERATED" or color_image.is_dirty:
         color_image.pack()
@@ -51,7 +52,7 @@ def create_image_material(
             material_inputs.inputs["Bump Scale"].default_value = 1.0
         if timing is not None:
             color_image.source = "SEQUENCE"
-            set_playback(color_texture, timing)
+            set_playback(color_texture, timing, scene_frame=scene_frame)
         if normal_space not in {"TANGENT", "OBJECT"}:
             raise ValueError(f"Unsupported normal space: {normal_space}")
         # Without a normal texture, the neutral tangent input follows the mesh.

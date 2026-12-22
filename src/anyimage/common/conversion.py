@@ -15,12 +15,18 @@ def require_single_scene(source):
         raise ValueError(f"'{source.name}' is shared by multiple scenes. Make a copy in this scene first.")
 
 
-def validate_conversion(context, source):
+def require_view_layer(scene, view_layer):
+    """Check the owning scene before using a potentially removed ViewLayer."""
+    if scene not in bpy.data.scenes[:] or view_layer not in scene.view_layers[:]:
+        raise ValueError("The original scene or view layer is no longer available")
+
+
+def validate_conversion(scene, view_layer, source):
     """Validate the target before a conversion replaces the Empty."""
-    if not is_image_empty(source) or not source.is_editable or context.scene.objects.get(source.name) != source:
-        raise ValueError("Conversion requires an editable Image Empty in the current scene")
+    require_view_layer(scene, view_layer)
+    if not is_image_empty(source) or not source.is_editable or scene.objects.get(source.name) != source:
+        raise ValueError("Conversion requires an editable Image Empty in the original scene")
     require_single_scene(source)
-    context.view_layer.update()
 
 
 def build_image_plane_matrix(matrix_world, bounds):
@@ -67,46 +73,35 @@ def create_image_plane_mesh(name, bounds):
     return mesh
 
 
-def conversion_source(source, image, scene=None):
-    """Return the original Empty if it still holds the submitted image."""
-    try:
-        if is_image_empty(source) and source.data == image:
-            if scene is not None:
-                if scene != bpy.context.scene or scene.objects.get(source.name) != source:
-                    raise RuntimeError("The conversion source is no longer in this scene")
-                require_single_scene(source)
-            return source
-    except ReferenceError:
-        pass
-    raise RuntimeError("The conversion source image has changed")
-
-
-def activate_conversion_result(context, source_uid, result_object):
-    """Keep another object active if the user switched during processing."""
-    active = context.view_layer.objects.active
+def activate_conversion_result(view_layer, source_uid, result_object):
+    """Leave the selection alone if the user switched layer or object."""
+    if bpy.context.view_layer != view_layer:
+        return
+    active = view_layer.objects.active
     if active is not None and active.session_uid != source_uid:
         return
-    if result_object.name not in context.view_layer.objects:
+    if result_object.name not in view_layer.objects:
         return
-    for selected in context.selected_objects:
+    for selected in bpy.context.selected_objects:
         selected.select_set(False)
     result_object.select_set(True)
-    context.view_layer.objects.active = result_object
+    view_layer.objects.active = result_object
 
 
-def finalize_object_result(context, source_object, result_object):
+def finalize_object_result(view_layer, source_object, result_object):
     """Replace the original Empty with the completed object."""
     source_name = source_object.name
     for collection in source_object.users_collection:
         collection.objects.link(result_object)
-    activate_conversion_result(context, source_object.session_uid, result_object)
+    activate_conversion_result(view_layer, source_object.session_uid, result_object)
     bpy.data.objects.remove(source_object, do_unlink=True)
     result_object.name = source_name
     return result_object
 
 
-def create_plane_object(context, source_object, material, bounds, group_name=IMAGE_PLANE_NODE_GROUP_NAME, inputs=()):
+def create_plane_object(view_layer, source_object, material, bounds, group_name=IMAGE_PLANE_NODE_GROUP_NAME, inputs=()):
     """Replace an Image Empty with a plane driven by the selected node group."""
+    view_layer.update()
     source_name = source_object.name
     group = load_node_group(group_name)
     mesh = create_image_plane_mesh(source_name, bounds)
@@ -121,7 +116,7 @@ def create_plane_object(context, source_object, material, bounds, group_name=IMA
         modifier.show_group_selector = False
         for name, value in inputs:
             set_modifier_input(modifier, name, value)
-        return finalize_object_result(context, source_object, plane)
+        return finalize_object_result(view_layer, source_object, plane)
     except Exception:
         if plane is not None:
             bpy.data.objects.remove(plane, do_unlink=True)

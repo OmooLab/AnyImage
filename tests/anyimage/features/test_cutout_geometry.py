@@ -1,6 +1,5 @@
 from types import SimpleNamespace
 
-import bpy
 from anyimage.common.image import crop_plane_bounds, image_empty_bounds
 import numpy as np
 from mathutils import Matrix
@@ -50,7 +49,7 @@ def test_cutout_reference_mask_resamples_content_to_depth_resolution():
 
 
 def test_mesh_threshold_selects_visible_islands_and_preserves_source_alpha():
-    source = SimpleNamespace(matrix_world=Matrix.Identity(4))
+    source = SimpleNamespace(matrix_world=Matrix.Identity(4), min_relative_edge_length=.01, balloon_algorithm="POISSON")
     alpha = np.zeros((40, 60), dtype=np.float32)
     alpha[5:25, 5:25] = 0.5
     alpha[12, 20:45] = 0.5
@@ -58,7 +57,7 @@ def test_mesh_threshold_selects_visible_islands_and_preserves_source_alpha():
     original = alpha.copy()
     for threshold, keep_branch in ((0, True), (0.5, True), (0.9, False)):
         shape = cutout_geometry.build_cutout_shape(
-            bpy.context, source, 32, alpha, (0, 60, 0, 40), threshold, fine_outline=True,
+            source, 32, alpha, (0, 60, 0, 40), threshold, fine_outline=True,
         )
         assert shape.mask[12, 44] == keep_branch
         assert shape.mask[32, 50] != keep_branch
@@ -71,10 +70,11 @@ def test_small_selection_generates_a_centered_mesh_with_source_uvs():
     source = SimpleNamespace(
         data=SimpleNamespace(size=(4096, 4096)), matrix_world=Matrix.Identity(4),
         empty_display_size=2.0, empty_image_offset=(-0.5, -0.5),
+        min_relative_edge_length=.01, balloon_algorithm="POISSON",
     )
     crop = (2046, 2046, 2050, 2050)
     bounds = crop_plane_bounds(image_empty_bounds(source), crop, source.data.size)
-    shape = cutout_geometry.build_cutout_shape(bpy.context, source, .5, np.ones((4, 4)), bounds)
+    shape = cutout_geometry.build_cutout_shape(source, .5, np.ones((4, 4)), bounds)
     assert len(shape.faces) > 0
     xz = shape.vertices[:, (0, 2)]
     np.testing.assert_allclose(xz.min(axis=0) + xz.max(axis=0), 0, atol=1e-6)

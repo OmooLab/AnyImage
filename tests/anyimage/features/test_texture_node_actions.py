@@ -113,9 +113,8 @@ def test_linked_material_target_is_unavailable(texture, tmp_path):
     linked = destination.materials[0].node_tree.nodes["Source texture"]
     context = texture_context(linked)
     assert active_texture_node(context) is None
-    target = ImageEditTarget(linked, linked.image, linked.id_data)
-    with pytest.raises(RuntimeError, match="no longer available"):
-        target.validate_binding()
+    with pytest.raises(ValueError, match="editable"):
+        ImageEditTarget.from_source(linked, context.scene)
 
 
 def test_texture_menu_uses_node_dimensions_and_ai_settings(texture):

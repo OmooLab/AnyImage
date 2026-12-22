@@ -4,7 +4,6 @@ from typing import Literal
 import bpy
 
 from ...runtime import runtime
-from ...preferences import configured_cutout_boundary_padding
 from ...properties import (
     MIN_CUTOUT_EDGE_LENGTH,
     cutout_alpha_threshold_property,
@@ -14,11 +13,12 @@ from ...properties import (
 )
 from ...common.animation import current_frame
 from ...common.image import image_rgba, is_image_empty, require_image_empty
+from ...common.jobs import submit_failed
 from ...common.selection import ImageEditWarning, SelectionPath
 from ...common.image_gesture import ImageGesture
 from ...common.viewport import report_image_edit_exception
 from .geometry import cutout_selection_mask
-from .object import CutoutSource, create_cutout_shape
+from .object import CutoutSource, CutoutTarget, create_cutout_shape
 from .shape import CUTOUT_SHAPE_LABELS
 from .preview import CutoutGridPreview, screen_to_grid_matrix
 
@@ -30,29 +30,19 @@ def cutout_mode(gesture):
     return "SHELL" if gesture == "POLYLINE" else "BALLOON"
 
 
-def read_image_selection(source, path, alpha_threshold):
+def read_image_selection(source, path, alpha_threshold, scene_frame):
     """Read one frame and apply the selection path and opacity threshold."""
-    with current_frame(source) as frame:
+    with current_frame(source, scene_frame) as frame:
         rgba = image_rgba(frame)
     selection = cutout_selection_mask(rgba, path, alpha_threshold=alpha_threshold)
-    return source, rgba, selection
+    return rgba, selection
 
 
-def read_cutout_selection(operator, shapes):
+def cutout_selection_path(operator, shapes):
     source = require_image_empty(operator.source_object_name)
     if operator.shape not in shapes:
         raise ValueError(f"Unsupported Cutout shape: {operator.shape}")
-    path = SelectionPath.from_json(operator.selection_path_json)
-    return read_image_selection(source, path, operator.alpha_threshold)
-
-
-def create_local_cutout(context, source, rgba, selection, *, shape, mode, edge_length,
-                        alpha_threshold, fine_outline, report=None):
-    return create_cutout_shape(
-        context, CutoutSource.capture(context, source, selection.bounds, rgba),
-        shape, edge_length, selection, alpha_threshold=alpha_threshold, fine_outline=fine_outline,
-        boundary_padding=configured_cutout_boundary_padding(context), mode=mode, report=report,
-    )
+    return source, SelectionPath.from_json(operator.selection_path_json)
 
 
 def cutout(source, points=None, *, shape: Literal["FLAT", "SOLID"] = "FLAT",
@@ -63,20 +53,28 @@ def cutout(source, points=None, *, shape: Literal["FLAT", "SOLID"] = "FLAT",
     Use the full current frame and its alpha, or pass at least three (x, y)
     pixel coordinates from the top left. Omitted tool settings use the scene.
     """
-    def _cutout_job():
-        yield from ()  # Local Cutout completes on the first step.
-        inputs, options = prepare_cutout(
-            source, points, _LOCAL_SHAPES, shape=shape, mode=mode, edge_length=edge_length,
+    try:
+        inputs = bind_cutout(
+            bpy.context, source, points, _LOCAL_SHAPES, shape=shape, mode=mode, edge_length=edge_length,
             alpha_threshold=alpha_threshold, fine_outline=fine_outline,
         )
-        return create_local_cutout(bpy.context, *inputs, **options)
+    except Exception as error:
+        return submit_failed(error, on_done)
+    return runtime.submit(local_cutout_job(**inputs), on_done=on_done)
 
-    return runtime.submit(_cutout_job(), on_done=on_done)
+
+def local_cutout_job(*, target, source, path, shape, mode, edge_length, alpha_threshold, fine_outline):
+    yield from ()  # Local Cutout completes on the first step.
+    rgba, selection = read_image_selection(source, path, alpha_threshold, target.scene_frame)
+    cutout = CutoutSource.capture(source, selection.bounds, rgba, target.compensation)
+    return create_cutout_shape(
+        target, cutout, shape, edge_length, selection,
+        alpha_threshold=alpha_threshold, fine_outline=fine_outline, mode=mode,
+    )
 
 
-def prepare_cutout(source, points, shapes, *, shape, mode, edge_length, alpha_threshold, fine_outline):
-    """Resolve tool settings and read the current frame for either edition."""
-    context = bpy.context
+def bind_cutout(context, source, points, shapes, *, shape, mode, edge_length, alpha_threshold, fine_outline):
+    """Bind the Python API arguments and scene defaults for either edition."""
     settings = context.scene.anyimage_settings
     if edge_length is None:
         edge_length = settings.cutout_edge_length
@@ -99,11 +97,11 @@ def prepare_cutout(source, points, shapes, *, shape, mode, edge_length, alpha_th
         raise TypeError("fine_outline must be a boolean")
 
     path = None if points is None else SelectionPath(points)
-    context.view_layer.update()
-    inputs = read_image_selection(source, path, alpha_threshold)
-    options = dict(shape=shape, mode=mode, edge_length=edge_length,
-                   alpha_threshold=alpha_threshold, fine_outline=fine_outline)
-    return inputs, options
+    return dict(
+        target=CutoutTarget.bind(context, source), source=source, path=path,
+        shape=shape, mode=mode, edge_length=edge_length,
+        alpha_threshold=alpha_threshold, fine_outline=fine_outline,
+    )
 
 
 class Cutout(bpy.types.Operator):
@@ -121,12 +119,15 @@ class Cutout(bpy.types.Operator):
 
     def execute(self, context):
         try:
-            source, rgba, selection = read_cutout_selection(self, _LOCAL_SHAPES)
+            source, path = cutout_selection_path(self, _LOCAL_SHAPES)
+            rgba, selection = read_image_selection(source, path, self.alpha_threshold, context.scene.frame_current)
+            target = CutoutTarget.bind(context, source)
+            cutout = CutoutSource.capture(source, selection.bounds, rgba, target.compensation)
             context.view_layer.objects.active = source
             source.select_set(True)
-            create_local_cutout(
-                context, source, rgba, selection,
-                shape=self.shape, mode=cutout_mode(self.gesture), edge_length=self.edge_length,
+            create_cutout_shape(
+                target, cutout, self.shape, self.edge_length, selection,
+                mode=cutout_mode(self.gesture),
                 alpha_threshold=self.alpha_threshold, fine_outline=self.fine_outline, report=self.report,
             )
         except (ImageEditWarning, OSError, RuntimeError, TypeError, ValueError) as error:

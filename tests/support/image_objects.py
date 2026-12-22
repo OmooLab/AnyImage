@@ -4,7 +4,7 @@ import numpy as np
 
 from anyimage.common.image import image_rgba
 from anyimage.common.selection import SelectionMask
-from anyimage.features.cutout.object import CutoutSource, create_cutout_shape
+from anyimage.features.cutout.object import CutoutSource, CutoutTarget, create_cutout_shape
 
 
 def _inputs(group):
@@ -39,8 +39,9 @@ def _create_cutout_shape(
     left, top, right, bottom = bounds
     if selection_values is None:
         selection_values = np.ones((bottom - top, right - left), dtype=np.float32)
+    target = CutoutTarget.bind(bpy.context, source)
     return create_cutout_shape(
-        bpy.context, CutoutSource.capture(bpy.context, source, bounds, image_rgba(source.data)),
+        target, CutoutSource.capture(source, bounds, image_rgba(source.data), target.compensation),
         shape, edge_length, SelectionMask(selection_values, bounds),
         depth_image=depth_image,
         intrinsics=intrinsics,

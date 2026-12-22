@@ -19,23 +19,23 @@ def source_plane(size=(100, 100), display_size=1, matrix=None):
         empty_display_size=display_size,
         empty_image_offset=(-0.5, -0.5),
         matrix_world=Matrix.Identity(4) if matrix is None else matrix,
+        min_relative_edge_length=.01, balloon_algorithm="POISSON",
     )
 
 
-def test_relative_floor_uses_visible_world_bounds(monkeypatch):
-    monkeypatch.setattr(g, "configured_min_cutout_relative_edge_length", lambda _: 0.01)
+def test_relative_floor_uses_visible_world_bounds():
     visible = np.zeros((100, 100), dtype=bool)
     visible[25:75, 25:75] = True
     source = source_plane(display_size=2)
     def resolve(length):
         bounds = crop_plane_bounds(image_empty_bounds(source), (0, 0, 100, 100), source.data.size)
         metric, _ = g.world_plane_metric(source.matrix_world)
-        return g.effective_cutout_edge_length(None, bounds, length, visible, metric)
+        return g.effective_cutout_edge_length(bounds, length, visible, metric, source.min_relative_edge_length)
     assert resolve(0.001) == 0.01
     assert resolve(0.1) == 0.1
     source.matrix_world = Matrix.Rotation(0.7, 4, "Y") @ Matrix.Diagonal((2, 3, 1, 1))
     assert resolve(0.001) == pytest.approx(0.03)
-    monkeypatch.setattr(g, "configured_min_cutout_relative_edge_length", lambda _: 0.02)
+    source.min_relative_edge_length = .02
     assert resolve(0.001) == pytest.approx(0.06)
 
 
@@ -47,7 +47,7 @@ def test_mesh_density_survives_resolution_and_canvas_changes(fine_outline):
         alpha = np.zeros((size, size))
         alpha[inset:size-inset, inset:size-inset] = 1
         bounds = crop_plane_bounds(image_empty_bounds(source), (0, 0, size, size), source.data.size)
-        meshes.append(g.build_cutout_shape(bpy.context, source, 0.1, alpha, bounds, fine_outline=fine_outline))
+        meshes.append(g.build_cutout_shape(source, 0.1, alpha, bounds, fine_outline=fine_outline))
     counts = [len(mesh.vertices) for mesh in meshes]
     assert max(counts) / min(counts) < 1.05
     for mesh in meshes:
@@ -62,7 +62,7 @@ def test_world_scaling_adds_samples_and_rotation_preserves_density(fine_outline)
     for matrix in (Matrix.Identity(4), Matrix.Diagonal((2, 3, 1, 1)),
                    Matrix.Rotation(0.6, 4, "Z") @ Matrix.Diagonal((2, 3, 1, 1))):
         source = source_plane(matrix=matrix)
-        mesh = g.build_cutout_shape(bpy.context, source, 0.1, alpha, (-0.5, 0.5, -0.5, 0.5), fine_outline=fine_outline)
+        mesh = g.build_cutout_shape(source, 0.1, alpha, (-0.5, 0.5, -0.5, 0.5), fine_outline=fine_outline)
         counts.append(len(mesh.vertices))
         planar = mesh.vertices[:, [0, 2]] @ g.metric_transform(g.world_plane_metric(matrix)[0])
         edges = np.unique(np.sort(np.concatenate([mesh.faces[:, [0, 1]], mesh.faces[:, [1, 2]], mesh.faces[:, [2, 0]]]), axis=1), axis=0)
@@ -124,11 +124,15 @@ def test_operator_length_property_accepts_world_units():
 
 def test_effective_length_report_and_geometry_build_share_value():
     report = Mock()
-    context = SimpleNamespace(scene=SimpleNamespace(unit_settings=SimpleNamespace(system="METRIC", scale_length=0.01)))
-    source = source_plane(display_size=1000)
+    target = source_plane(display_size=1000)
+    target.collection = bpy.context.collection
+    target.scene = SimpleNamespace(collection=target.collection, unit_settings=SimpleNamespace(system="METRIC", scale_length=.01))
+    target.view_layer = bpy.context.view_layer
+    target.boundary_padding = 0.0
+    target.compensation = ("sRGB", 0)
+    source = SimpleNamespace()
     source.bounds = (-500, 500, -500, 500)
     source.image_format = Mock()
-    source.compensation = ("sRGB", 0)
     source.image_name = "source"
     source.rgba = np.ones((10, 10, 4))
     selection = SelectionMask(np.ones((10, 10)), (0, 0, 10, 10))
@@ -138,16 +142,15 @@ def test_effective_length_report_and_geometry_build_share_value():
          patch.object(operators, "create_shape_object") as create, \
          patch.object(operators.bpy.ops.ed, "undo_push", return_value={"FINISHED"}):
         operators.create_cutout_shape(
-            context,
+            target,
             source,
             "FLAT",
             10,
             selection,
-            boundary_padding=0.0,
             report=report,
         )
     assert build.call_args.args[1] == 20
-    assert create.call_args.args[0] is context
+    assert create.call_args.args[0] is target
     assert create.call_args.args[1] is source
     assert create.call_args.args[2] == "FLAT"
     assert create.call_args.kwargs["content_values"] is selection.values

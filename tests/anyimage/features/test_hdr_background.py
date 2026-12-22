@@ -40,10 +40,11 @@ def test_undo_move_after_removing_rgb_background(tmp_path, move_image):
         bpy.ops.ed.undo_push(message="Original image")
         rgba = image_rgba(owner.data)
         operator = image_job_state(remove_bg.RemoveBg)
-        steps = operator.run(bpy.context)
+        with patch.object(remove_bg, "model_job_parameters", return_value={}):
+            operator.bind(bpy.context)
+        steps = operator.run()
         try:
-            with patch.object(remove_bg, "model_job_parameters", return_value={}):
-                next_call(steps)
+            next_call(steps)
             list(resume_job(steps, SimpleNamespace(file=lambda _: alpha_path)))
         finally:
             steps.close()
@@ -96,7 +97,7 @@ def test_hdr_background_undo_redo(hdr_texture, tmp_path, owner_kind, shared):
         return SimpleNamespace(file=lambda _: alpha_path)
 
     owner = current_owner()
-    target_context = SimpleNamespace(object=owner, space_data=None) if owner_kind == "empty" else texture_context(owner)
+    target_context = SimpleNamespace(object=owner, scene=bpy.context.scene) if owner_kind == "empty" else texture_context(owner)
     operation = remove_bg.RemoveBg
     bpy.context.preferences.edit.use_global_undo = True
     with (
@@ -156,10 +157,11 @@ def test_hdr_submission_failure_releases_preview_and_snapshot(hdr_texture, outco
 def test_hdr_request_uses_alpha_output_and_current_still(hdr_texture):
     operation = remove_bg.RemoveBg
     operator = image_job_state(operation)
-    steps = operator.run(texture_context(hdr_texture))
+    with patch.object(remove_bg, "model_job_parameters", return_value={}):
+        operator.bind(texture_context(hdr_texture))
+    steps = operator.run()
     try:
-        with patch.object(remove_bg, "model_job_parameters", return_value={}):
-            parameters = next_call(steps).parameters
+        parameters = next_call(steps).parameters
         assert Path(parameters["inputs"][0]).is_file()
         assert "start_frame" not in parameters and "video_frames" not in parameters
     finally:

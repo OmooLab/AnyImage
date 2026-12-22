@@ -202,7 +202,7 @@ def materialize_mesh_and_textures(context, obj, modifiers):
             raise ValueError("The evaluated image object has no faces")
         tiles = build_layout(mesh, single_region=single_region)
         if tiles != ((0,),) or is_animated_image(source_color):
-            with current_frame(color) as frame:
+            with current_frame(color, context.scene.frame_current) as frame:
                 pixels = build_color_tiles(frame, tiles)
                 baked_color = create_image_edit_result(frame, pixels)
             updates.append((color.name, source_color, baked_color))
@@ -214,7 +214,7 @@ def materialize_mesh_and_textures(context, obj, modifiers):
             tiles != ((0,),) or layer.inputs["Object Space"].default_value or "o_normal_reduction" in mesh.attributes
         )
         if bake_normal or is_animated_image(source_normal):
-            with current_frame(normal) as frame:
+            with current_frame(normal, context.scene.frame_current) as frame:
                 if bake_normal:
                     size = (frame.size[0] * len(tiles[0]), frame.size[1] * len(tiles))
                     baked_normal = bake_tangent_normal(mesh, material, layer, obj.matrix_world, size, frame)

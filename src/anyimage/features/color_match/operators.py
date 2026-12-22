@@ -1,6 +1,5 @@
 """Apply one scene color reference to image targets."""
 
-import json
 import time
 
 import bpy
@@ -15,7 +14,6 @@ from .matching import (
     DEFAULT_COLOR,
     DEFAULT_LIGHTNESS,
     LIGHTNESS_LIMITS,
-    ColorMapping,
     apply_color_match,
     build_color_mapping,
     build_color_match,
@@ -43,6 +41,7 @@ from ...common.image_target import (
     image_edit_owner,
     push_edit_undo,
 )
+from ...common.jobs import submit_failed
 from ...common.tool_status import draw_tool_status
 from ...common.viewport import drawing_in_region
 from ...common.image_preview import draw_preview_caption
@@ -65,9 +64,9 @@ def draw_match_status(header, _context):
     )
 
 
-def current_color_reference(context):
+def current_color_reference(scene):
     """Return the current Scene color reference when it remains valid."""
-    settings = getattr(getattr(context, "scene", None), "anyimage_settings", None)
+    settings = getattr(scene, "anyimage_settings", None)
     reference = getattr(settings, "color_reference", None)
     return reference if is_static_image(reference) else None
 
@@ -101,43 +100,34 @@ def _matched_frames(source, mapping, color, lightness):
         yield matched if fmt.is_float else byte_pixels(linear_rgba_to_image(fmt, matched))
 
 
-def _match_sequence(target, source, mapping, color, lightness):
-    frames = _matched_frames(source, mapping, color, lightness)
-    yield from save_frames(target, source, frames, "match")
-
-
 class MatchColorSequence(JobOperator, bpy.types.Operator):
     bl_idname = "anyimage.match_color_sequence"
     bl_label = "Match Color Reference"
     bl_options = {"INTERNAL", "UNDO"}
 
-    mapping: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})
     color: bpy.props.FloatProperty(default=DEFAULT_COLOR, options={"HIDDEN", "SKIP_SAVE"})
     lightness: bpy.props.FloatProperty(default=DEFAULT_LIGHTNESS, options={"HIDDEN", "SKIP_SAVE"})
 
-    def run(self, context):
-        target = ImageEditTarget.bind(context)
-        source = sequence_source(target.image, target.owner)
-        anchors, deltas, source_lightness, reference_lightness = json.loads(self.mapping)
-        mapping = ColorMapping(
-            np.asarray(anchors, dtype=np.float32), np.asarray(deltas, dtype=np.float32),
-            np.asarray(source_lightness), np.asarray(reference_lightness),
+    def bind(self, context):
+        self._target = ImageEditTarget.bind(context)
+        self._reference = current_color_reference(context.scene)
+        self._scene_frame = context.scene.frame_current
+
+    def run(self):
+        yield from _match_color_ref_job(
+            self._target, self._reference, self._scene_frame, self.color, self.lightness,
         )
-        yield from _match_sequence(target, source, mapping, self.color, self.lightness)
 
 
-def _start_sequence_match(mapping, color, lightness):
-    status = bpy.ops.anyimage.match_color_sequence(
-        "EXEC_DEFAULT", True, mapping=json.dumps([values.tolist() for values in mapping]),
-        color=color, lightness=lightness,
-    )
+def _start_sequence_match(color, lightness):
+    status = bpy.ops.anyimage.match_color_sequence("EXEC_DEFAULT", True, color=color, lightness=lightness)
     return {"CANCELLED"} if "CANCELLED" in status else {"FINISHED"}
 
 
 def _set_color_ref(scene, owner):
     image = owner_image(owner)
     if is_animated_image(image):
-        with current_frame(owner) as frame:
+        with current_frame(owner, scene.frame_current) as frame:
             image = create_image_edit_result(frame, image_rgba(frame))
         try:
             image.pack()
@@ -150,7 +140,8 @@ def _set_color_ref(scene, owner):
 
 def set_color_ref(target):
     """Set the scene reference from the current frame and return the object or texture node."""
-    _set_color_ref(bpy.context.scene, explicit_image_owner(target))
+    scene = bpy.context.scene
+    _set_color_ref(scene, explicit_image_owner(target, scene))
     return target
 
 
@@ -171,9 +162,9 @@ class SetColorRef(bpy.types.Operator):
         return {"FINISHED"}
 
 
-def _match_input(context, target):
-    reference = _prepare_match_reference(current_color_reference(context), target.image)
-    with current_frame(target.owner) as frame:
+def _match_input(target, reference, scene_frame):
+    reference = _prepare_match_reference(reference, target.image)
+    with current_frame(target.owner, scene_frame) as frame:
         linear = image_rgba_to_linear(frame, image_rgba(frame))
     return build_color_mapping(reference.transfer, linear), linear
 
@@ -188,27 +179,42 @@ def match_color_ref(target, *, color=DEFAULT_COLOR, lightness=DEFAULT_LIGHTNESS,
 
     Color and lightness each range from 0 to 1. Extract movie frames before matching.
     """
-    return runtime.submit(_match_color_ref_job(target, color, lightness), on_done=on_done)
+    try:
+        scene = bpy.context.scene
+        if not (COLOR_LIMITS[0] <= color <= COLOR_LIMITS[1]
+                and LIGHTNESS_LIMITS[0] <= lightness <= LIGHTNESS_LIMITS[1]):
+            raise ValueError("Color and lightness must be between 0 and 1")
+        if not color and not lightness:
+            steps = _unchanged_match(target, explicit_image_owner(target, scene))
+        else:
+            binding = ImageEditTarget.from_source(target, scene)
+            steps = _match_color_ref_job(
+                binding, current_color_reference(scene), scene.frame_current, color, lightness, prepare_undo=True,
+            )
+    except Exception as error:
+        return submit_failed(error, on_done)
+    return runtime.submit(steps, on_done=on_done)
 
 
-def _match_color_ref_job(target, color, lightness):
-    if not (COLOR_LIMITS[0] <= color <= COLOR_LIMITS[1]
-            and LIGHTNESS_LIMITS[0] <= lightness <= LIGHTNESS_LIMITS[1]):
-        raise ValueError("Color and lightness must be between 0 and 1")
-    if not color and not lightness:
-        owner = explicit_image_owner(target)
-        sequence_source(owner_image(owner), owner)
-        return target
-    binding = ImageEditTarget.from_source(target)
-    source = sequence_source(binding.image, binding.owner)
-    mapping, linear = _match_input(bpy.context, binding)
+def _unchanged_match(target, owner):
+    """Validate the input without tagging a texture node for editing."""
+    yield from ()
+    sequence_source(owner_image(owner), owner)
+    return target
+
+
+def _match_color_ref_job(target, reference, scene_frame, color, lightness, *, prepare_undo=False):
+    source = sequence_source(target.image, target.owner)
+    mapping, linear = _match_input(target, reference, scene_frame)
     if source:
         del linear
-        yield from _match_sequence(binding, source, mapping, color, lightness)
+        frames = _matched_frames(source, mapping, color, lightness)
+        yield from save_frames(target, source, frames, "match")
     else:
-        _match_still(binding, linear, mapping, color, lightness, prepare_undo=True)
-    push_edit_undo(MatchColorRef.bl_label)
-    return target
+        _match_still(target, linear, mapping, color, lightness, prepare_undo=prepare_undo)
+    if prepare_undo:
+        push_edit_undo(MatchColorRef.bl_label)
+    return target.source
 
 
 class MatchColorRef(bpy.types.Operator):
@@ -223,7 +229,7 @@ class MatchColorRef(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        reference = current_color_reference(context)
+        reference = current_color_reference(context.scene)
         target = editable_image(context)
         return (
             reference is not None
@@ -234,12 +240,13 @@ class MatchColorRef(bpy.types.Operator):
     def execute(self, context):
         """Apply the default full-resolution match for direct execution."""
         try:
-            target = ImageEditTarget.bind(context)
-            if not sequence_input_ready(self, target.image):
+            image = editable_image(context)
+            if not sequence_input_ready(self, image):
                 return {"CANCELLED"}
-            mapping, linear = _match_input(context, target)
-            if is_animated_image(target.image):
-                return _start_sequence_match(mapping, DEFAULT_COLOR, DEFAULT_LIGHTNESS)
+            if is_animated_image(image):
+                return _start_sequence_match(DEFAULT_COLOR, DEFAULT_LIGHTNESS)
+            target = ImageEditTarget.bind(context)
+            mapping, linear = _match_input(target, current_color_reference(context.scene), context.scene.frame_current)
             _match_still(target, linear, mapping, DEFAULT_COLOR, DEFAULT_LIGHTNESS)
         except (ReferenceError, RuntimeError, TypeError, ValueError) as error:
             self.report({"ERROR"}, str(error))
@@ -263,10 +270,10 @@ class MatchColorRef(bpy.types.Operator):
         self._window_manager = context.window_manager
         try:
             self._target = ImageEditTarget.bind(context)
-            self._reference = _prepare_match_reference(current_color_reference(context), self._target.image)
+            self._reference = _prepare_match_reference(current_color_reference(context.scene), self._target.image)
             self._color = DEFAULT_COLOR
             self._lightness = DEFAULT_LIGHTNESS
-            with current_frame(self._target.owner) as frame:
+            with current_frame(self._target.owner, context.scene.frame_current) as frame:
                 rgba = image_rgba(frame)
                 self._preview_signature = image_content_signature(frame, rgba)
                 linear = image_rgba_to_linear(frame, rgba)
@@ -356,8 +363,10 @@ class MatchColorRef(bpy.types.Operator):
         self._preview_image = create_image_edit_result(frame, rgba)
         self._preview_image[TEMPORARY_IMAGE_PREVIEW_PROPERTY] = True
         owner = target.owner
+        self._original_image = owner_image(owner)
         if target.object_owner is not None and material_has_other_object_user(target.material, target.object_owner):
-            self._preview_material = target.material.copy()
+            self._original_material = target.material
+            self._preview_material = self._original_material.copy()
             owner = self._preview_material.node_tree.nodes[owner.name]
             slot = target.object_owner.material_slots[target.material_slot]
             self._original_slot_link = slot.link
@@ -379,10 +388,10 @@ class MatchColorRef(bpy.types.Operator):
                 slots = target.object_owner.material_slots
                 if target.material_slot < len(slots) and slots[target.material_slot].material == material:
                     slot = slots[target.material_slot]
-                    slot.material = target.material
+                    slot.material = self._original_material
                     slot.link = self._original_slot_link
             elif self._preview_owner is not None and owner_image(self._preview_owner) == image:
-                assign_owner_image(self._preview_owner, target.image)
+                assign_owner_image(self._preview_owner, self._original_image)
         except ReferenceError:
             pass
         finally:
@@ -391,6 +400,7 @@ class MatchColorRef(bpy.types.Operator):
             if image is not None:
                 bpy.data.images.remove(image)
             self._preview_material = self._preview_owner = self._preview_image = None
+            self._original_material = self._original_image = None
             if _live_datablock(self._preview_world) is not None:
                 self._preview_world.update_tag()
 
@@ -398,16 +408,15 @@ class MatchColorRef(bpy.types.Operator):
         self._finish()
 
     def _confirm_preview(self, context):
-        reference = current_color_reference(context)
+        reference = current_color_reference(context.scene)
         if reference != self._reference.image:
             raise RuntimeError("The color reference changed during preview")
         prepared = _prepare_match_reference(reference, self._target.image)
         if (prepared.content_digest != self._reference.content_digest
                 or prepared.metadata != self._reference.metadata):
             raise RuntimeError("The color reference changed during preview")
-        self._target.validate_binding()
         image = self._target.image
-        with current_frame(self._target.owner) as frame:
+        with current_frame(self._target.owner, context.scene.frame_current) as frame:
             rgba = image_rgba(frame)
             if image_content_signature(frame, rgba) != self._preview_signature:
                 raise RuntimeError("The source image content or settings have changed")
@@ -416,7 +425,7 @@ class MatchColorRef(bpy.types.Operator):
         if is_animated_image(image):
             if ImageEditTarget.bind(context) != self._target:
                 raise RuntimeError("The source image target is no longer available or has changed")
-            return _start_sequence_match(self._mapping, self._color, self._lightness)
+            return _start_sequence_match(self._color, self._lightness)
         linear = image_rgba_to_linear(image, rgba)
         _match_still(self._target, linear, self._mapping, self._color, self._lightness)
         return {"FINISHED"}

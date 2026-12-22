@@ -8,7 +8,7 @@ import pytest
 from PIL import Image
 
 import anyimage
-from anyimage.features import to_depth_plane, to_panorama
+from anyimage.common import ai
 from server.media import write_float_exr
 
 
@@ -29,13 +29,17 @@ def source():
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
+@pytest.mark.parametrize("queued", [False, True])
 @pytest.mark.parametrize("convert,group", [
     (anyimage.to_plane, "O Plane"),
     (anyimage.to_depth_plane, "O Depth Plane"),
     (anyimage.to_relief_plane, "O Depth Relief"),
     (anyimage.to_panorama, "O Depth Panorama"),
 ])
-def test_conversion_returns_result_without_changing_other_selection(source, tmp_path, monkeypatch, convert, group):
+def test_conversion_writes_to_submitted_scene(source, tmp_path, monkeypatch, convert, group, queued):
+    def hold_queue():
+        yield
+
     def predict(name, parameters):
         if group == "O Depth Panorama":
             assert name == "generate_panorama_geometry"
@@ -50,8 +54,7 @@ def test_conversion_returns_result_without_changing_other_selection(source, tmp_
             value={"intrinsics": [[16, 0, 8], [0, 16, 4], [0, 0, 1]]},
         )
 
-    monkeypatch.setattr(to_depth_plane, "geometry_job_parameters", lambda _: {})
-    monkeypatch.setattr(to_panorama, "geometry_job_parameters", lambda _: {})
+    monkeypatch.setattr(ai, "geometry_job_parameters", lambda _: {})
     monkeypatch.setattr(anyimage.runtime, "call", predict)
     collections = {bpy.data.collections.new(name) for name in ("Foreground", "Props")}
     for collection in collections:
@@ -59,18 +62,35 @@ def test_conversion_returns_result_without_changing_other_selection(source, tmp_
         bpy.context.view_layer.layer_collection.children[collection.name].exclude = True
         collection.objects.link(source)
     bpy.context.collection.objects.unlink(source)
+    scene = bpy.context.scene
     other = bpy.context.object
     image, name = source.data, source.name
     done = []
+    if queued:
+        anyimage.runtime.submit(hold_queue())
     job = convert(source, on_done=done.append)
+    if queued:
+        assert job.state == "queued"
+    elif convert != anyimage.to_plane:
+        assert not job.done
+    second = bpy.data.scenes.new("Second")
+    bpy.context.window.scene = second
+    selected = bpy.data.objects.new("Selected", None)
+    second.collection.objects.link(selected)
+    bpy.context.view_layer.objects.active = selected
+    selected.select_set(True)
     result = job.wait()
     assert result == job.result and done == [job] and not anyimage.runtime.jobs
-    assert bpy.context.object == other and other.select_get() and other.data == image
+    assert bpy.context.scene == second and second.world is None
+    assert bpy.context.object == selected and selected.select_get()
+    assert list(second.objects) == [selected]
+    layer = scene.view_layers[0]
+    assert layer.objects.active == other and other.select_get(view_layer=layer) and other.data == image
     assert result == bpy.data.objects[name]
     assert set(result.users_collection) == collections
     assert result.modifiers[0].node_group.name == group
     if group == "O Depth Panorama":
-        world = bpy.context.scene.world
+        world = scene.world
         environment = next(n for n in world.node_tree.nodes if n.type == "TEX_ENVIRONMENT")
         assert environment.image in [n.image for n in result.active_material.node_tree.nodes if n.type == "TEX_IMAGE"]
 
@@ -107,6 +127,32 @@ def test_invalid_conversion_never_uses_active_image(source):
             job = convert(target)
             assert job.state == "failed" and "Image Empty" in job.error
     assert bpy.context.object == active and active.type == "EMPTY" and not bpy.context.scene.world
+
+
+@pytest.mark.parametrize("removed", ["scene", "view_layer"])
+def test_depth_job_fails_safely_when_destination_is_removed(source, monkeypatch, removed):
+    def predict(name, parameters):
+        yield
+
+    monkeypatch.setattr(ai, "geometry_job_parameters", lambda _: {})
+    monkeypatch.setattr(anyimage.runtime, "call", predict)
+    scene = bpy.context.scene
+    done = []
+    job = anyimage.to_depth_plane(source, on_done=done.append)
+    invalid = anyimage.to_depth_plane(None, on_done=done.append)
+    assert invalid.state == "queued"
+    other = bpy.data.scenes.new("Other")
+    bpy.context.window.scene = other
+    if removed == "scene":
+        bpy.data.scenes.remove(scene)
+    else:
+        scene.view_layers.new("Other layer")
+        scene.view_layers.remove(scene.view_layers[0])
+    with pytest.raises(RuntimeError, match="original scene or view layer"):
+        job.wait()
+    with pytest.raises(RuntimeError, match="Image Empty"):
+        invalid.wait()
+    assert done == [job, invalid] and not other.objects
 
 
 def test_plane_job_uses_pending_source_transform(source):

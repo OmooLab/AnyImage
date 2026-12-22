@@ -177,7 +177,7 @@ class DownloadModel(JobOperator, bpy.types.Operator):
             return {"CANCELLED"}
         return self.execute(context)
 
-    def run(self, context):
+    def run(self):
         yield from download_model_job(self.model)
 
 

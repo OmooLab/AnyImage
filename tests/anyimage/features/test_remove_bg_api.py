@@ -91,12 +91,11 @@ def test_remove_bg_never_falls_back_to_active_object(texture, prediction):
     prediction.assert_not_called()
 
 
-def test_remove_bg_rejects_rebound_node(texture, prediction):
+def test_remove_bg_writes_back_to_the_bound_node_after_reassignment(texture, prediction):
     job = anyimage.remove_bg(texture)
     texture.image = bpy.data.images.new("Replacement", width=4, height=3)
-    with pytest.raises(RuntimeError, match="no longer available"):
-        job.wait()
-    assert job.result is None and texture.image.name == "Replacement"
+    assert job.wait() == texture
+    np.testing.assert_allclose(image_rgba(texture.image)[..., 3], .75 * .5, atol=1/255)
 
 
 def test_callbacks_chain_background_cutout_and_bake(texture, prediction):
@@ -105,18 +104,20 @@ def test_callbacks_chain_background_cutout_and_bake(texture, prediction):
     source.data = texture.image
     bpy.context.collection.objects.link(source)
     baked = []
+    cutouts = []
 
     def bake(job):
         baked.append(anyimage.bake_mesh(job.result))
 
     def cut(job):
-        anyimage.cutout(job.result, shape="SOLID", alpha_threshold=.2, edge_length=.25, on_done=bake)
+        cutouts.append(anyimage.cutout(job.result, shape="SOLID", alpha_threshold=.2, edge_length=.25, on_done=bake))
 
     bpy.utils.register_class(anyimage.Settings)
     bpy.types.Scene.anyimage_settings = bpy.props.PointerProperty(type=anyimage.Settings)
     try:
         first = anyimage.remove_bg(source, on_done=cut)
         assert first.wait() == source
+        cutouts[0].wait()
         mesh, = baked
         assert mesh.type == "MESH" and not mesh.modifiers
         assert mesh.data.uv_layers.active and len(mesh.data.polygons)

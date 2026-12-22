@@ -259,7 +259,7 @@ def save_float_png(rgba, path):
         bpy.data.images.remove(image)
 
 
-def create_material_color_image(source, bounds=None, rgba=None, *, linear=False):
+def create_material_color_image(source, bounds=None, rgba=None, *, compensation, linear=False):
     """Pack the selected source pixels as a material PNG or scene-linear EXR."""
     if rgba is None:
         if is_animated_image(source):
@@ -272,7 +272,7 @@ def create_material_color_image(source, bounds=None, rgba=None, *, linear=False)
     if not (0 <= left < right <= width and 0 <= top < bottom <= height):
         raise ValueError("The material color bounds are outside the image")
     cropped = rgba[top:bottom, left:right]
-    return create_crop_color_image(image_base_name(source), ImageFormat.capture(source), cropped, linear=linear)
+    return create_crop_color_image(image_base_name(source), ImageFormat.capture(source), cropped, compensation, linear=linear)
 
 
 def material_highlight_threshold(source, rgba, compensation, *, panorama=False):
@@ -285,7 +285,7 @@ def material_highlight_threshold(source, rgba, compensation, *, panorama=False):
     return estimate_highlight_threshold(source, rgba=rgba, material_space=space, panorama=panorama)
 
 
-def write_material_color(path, fmt, rgba, compensation=None):
+def write_material_color(path, fmt, rgba, compensation):
     """An explicit EXR path requires linear output. A stem allows PNG fallback."""
     from .hdr_image import save_hdr_image
 
@@ -297,8 +297,6 @@ def write_material_color(path, fmt, rgba, compensation=None):
     if require_linear and fmt.color_space == "Linear Rec.709":
         save_hdr_image(rgba, path, depth="16")
         return path
-    if compensation is None:
-        compensation = color_compensation(bpy.context.scene)
     linear = compensated_rgba(rgba, *compensation)
     if linear is None and require_linear:
         from .color_space import srgb_to_linear_rgb
@@ -332,7 +330,7 @@ def load_material_color(path, name, fmt, *, sequence=False):
         raise
 
 
-def create_crop_color_image(name, fmt, cropped, compensation=None, *, linear=False):
+def create_crop_color_image(name, fmt, cropped, compensation, *, linear=False):
     """Pack a captured material crop without accessing its source datablock."""
     with tempfile.TemporaryDirectory(prefix="anyimage-color-") as directory:
         filename = "color.exr" if linear else "color"
@@ -341,9 +339,9 @@ def create_crop_color_image(name, fmt, cropped, compensation=None, *, linear=Fal
 
 
 @contextmanager
-def material_color_image(source, *, bounds=None, rgba=None):
+def material_color_image(source, *, compensation, bounds=None, rgba=None):
     """Keep an independent material image while it has users."""
-    image = create_material_color_image(source, bounds, rgba)
+    image = create_material_color_image(source, bounds, rgba, compensation=compensation)
     try:
         yield image
     except Exception:

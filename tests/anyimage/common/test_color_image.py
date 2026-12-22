@@ -51,7 +51,7 @@ def test_color_artifact_preserves_bounds_and_library_reload(source, tmp_path, fl
     source["anyimage_clipboard_sha256"] = "original"
     before = images.image_rgba(source)
     state = (source.filepath_raw, source.colorspace_settings.name, source.alpha_mode)
-    color = colors.create_material_color_image(source, bounds)
+    color = colors.create_material_color_image(source, bounds, compensation=colors.color_compensation(bpy.context.scene))
     assert color != source and color.name.endswith("_color.exr" if floating else "_color.png")
     assert "anyimage_clipboard_sha256" not in color
     assert color.packed_file
@@ -84,7 +84,7 @@ def test_straight_exr_material_uses_visible_hdr_after_file_changes(tmp_path):
         source.alpha_mode = "STRAIGHT"
         visible = images.image_rgba(source)
         save_hdr_image(np.ones((2, 1, 4), np.float32), path)
-        with colors.material_color_image(source) as color:
+        with colors.material_color_image(source, compensation=colors.color_compensation(bpy.context.scene)) as color:
             assert color.is_float and color.file_format == "OPEN_EXR"
             np.testing.assert_array_equal(images.image_rgba(color), visible)
         assert source.alpha_mode == "STRAIGHT" and not source.is_dirty
@@ -96,7 +96,7 @@ def test_original_path_never_matches_material_color(tmp_path):
     path = tmp_path / "original.png"
     Image.new("RGBA", (2, 2), (100, 150, 200, 128)).save(path)
     source = bpy.data.images.load(str(path), check_existing=False)
-    with colors.material_color_image(source) as color:
+    with colors.material_color_image(source, compensation=colors.color_compensation(bpy.context.scene)) as color:
         result = material.create_image_material(color)
         color.pixels[0] = 1
         bpy.data.images.remove(source)
@@ -111,7 +111,7 @@ def test_original_path_never_matches_material_color(tmp_path):
 @pytest.mark.parametrize("kind", ["MOVIE", "SEQUENCE"])
 def test_static_input_rejects_single_frame_animation(kind):
     with pytest.raises(ValueError, match="static images"):
-        colors.create_material_color_image(SimpleNamespace(source=kind, frame_duration=1))
+        colors.create_material_color_image(SimpleNamespace(source=kind), compensation=("sRGB", 0))
 
 
 @pytest.mark.parametrize("stage", ["export", "material", "object"])
@@ -128,7 +128,7 @@ def test_failed_color_preparation_releases_owned_resources(source, tmp_path, mon
     result = None
     try:
         with pytest.raises(RuntimeError, match="Color failure"):
-            with colors.material_color_image(source) as color:
+            with colors.material_color_image(source, compensation=colors.color_compensation(bpy.context.scene)) as color:
                 result = material.create_image_material(color)
                 fail()
     finally:
@@ -145,7 +145,7 @@ def test_float_straight_uses_exr_interpretation_without_rejecting_hidden_rgb(sou
     source.colorspace_settings.name = color_space
     rgba = np.array([4, 2, .5, .25, 8, 3, 1, 0], np.float32)
     source.pixels.foreach_set(rgba)
-    with colors.material_color_image(source) as color:
+    with colors.material_color_image(source, compensation=colors.color_compensation(bpy.context.scene)) as color:
         assert color.alpha_mode == "PREMUL"
         assert color.colorspace_settings.name == "Linear Rec.709"
         library = tmp_path / "straight.blend"

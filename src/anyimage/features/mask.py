@@ -58,9 +58,9 @@ def _polygon_mask(source, path):
     return rasterize_selection_path(image_size(source.data), path, antialias=True)
 
 
-def apply_mask(source, selection_mask, mode, *, prepare_undo=False):
-    target = ImageEditTarget.from_source(source)
-    with current_frame(source) as image:
+def apply_mask(scene, source, selection_mask, mode, *, prepare_undo=False):
+    target = ImageEditTarget.from_source(source, scene)
+    with current_frame(source, scene.frame_current) as image:
         rgba = apply_alpha_mask(image_rgba(image), selection_mask, mode)
         result_image = create_image_edit_result(image, rgba)
     enable_alpha = result_image.alpha_mode in {"NONE", "CHANNEL_PACKED"}
@@ -75,9 +75,10 @@ def mask(source, points, *, mode=None):
     """
     if not is_image_empty(source):
         raise ValueError("Mask requires an Image Empty")
+    scene = bpy.context.scene
     if mode is None:
-        mode = bpy.context.scene.anyimage_settings.mask_mode
-    apply_mask(source, _polygon_mask(source, SelectionPath(points)), mode, prepare_undo=True)
+        mode = scene.anyimage_settings.mask_mode
+    apply_mask(scene, source, _polygon_mask(source, SelectionPath(points)), mode, prepare_undo=True)
     push_edit_undo(Mask.bl_label)
     return source
 
@@ -224,7 +225,7 @@ class Mask(ImageGesture, bpy.types.Operator):
 
     def _apply_mask(self, context, source_object, selection_mask):
         try:
-            apply_mask(source_object, selection_mask, self.mode)
+            apply_mask(context.scene, source_object, selection_mask, self.mode)
         except (RuntimeError, TypeError, ValueError) as error:
             report_image_edit_exception(self, error)
             return {"CANCELLED"}

@@ -318,7 +318,7 @@ class AiSetupTest(BlenderTestCase):
         operator = self.ai_setup.DownloadModel()
         operator.model = "BIREFNET_LITE"
         with patch.object(self.anyimage.runtime, "is_ready", return_value=True):
-            request = next(operator.run(self.fake_bpy.context))
+            request = next(operator.run())
         self.assertEqual(request.name, "download_model")
         self.assertEqual(request.parameters, {"model": operator.model})
 

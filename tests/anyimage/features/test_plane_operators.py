@@ -11,10 +11,12 @@ class PlaneOperatorsTest(BlenderTestCase):
         for kind, message in (("MOVIE", "Right-click > Extract Frames first."),
                               ("SEQUENCE", "Animated image requires a readable external file")):
             for duration in (1, 24):
-                source = SimpleNamespace(data=SimpleNamespace(source=kind, frame_duration=duration))
+                source = SimpleNamespace(type="EMPTY", empty_display_type="IMAGE",
+                                         data=SimpleNamespace(source=kind, frame_duration=duration))
                 operator = self.to_plane.ToPlane()
+                operator.bind(SimpleNamespace(object=source, view_layer=Mock(), scene=Mock()))
                 with patch.object(self.to_plane, "validate_conversion"), self.assertRaisesRegex(ValueError, message):
-                    next(operator.run(SimpleNamespace(object=source)))
+                    next(operator.run())
 
     def test_depth_plane_requests_ai_setup_for_movie_and_still(self):
         module = self.to_depth_plane
@@ -29,7 +31,8 @@ class PlaneOperatorsTest(BlenderTestCase):
     def test_depth_plane_results(self):
         module = self.to_depth_plane
         source = SimpleNamespace(data=SimpleNamespace(name="Source.png", source="FILE", is_dirty=False))
-        context = SimpleNamespace(scene=object())
+        self.fake_bpy.context.view_layer = Mock()
+        view_layer = Mock()
         result = SimpleNamespace(file=lambda key: Path("result") / key, value={"intrinsics": Mock()})
         for kind, space, failed in (("DEPTH", "OBJECT", False), ("RELIEF", "TANGENT", False), ("DEPTH", "OBJECT", True)):
             operator = module.ToDepthPlane if kind == "DEPTH" else module.ToReliefPlane
@@ -46,13 +49,13 @@ class PlaneOperatorsTest(BlenderTestCase):
                 if failed:
                     place.side_effect = RuntimeError("failed")
                     with self.assertRaisesRegex(RuntimeError, "failed"):
-                        module.create_plane(context, source, result, Mock(), Mock(), kind)
+                        module.create_plane(view_layer, source, result, Mock(), Mock(), kind)
                     data.materials.remove.assert_called_once_with(material, do_unlink=True)
                     self.assertEqual(data.images.remove.call_args_list,
                                      [call(image, do_unlink=True) for image in (depth, normal, color)])
                     undo.assert_not_called()
                 else:
-                    self.assertIs(module.create_plane(context, source, result, Mock(), Mock(), kind), place.return_value)
+                    self.assertIs(module.create_plane(view_layer, source, result, Mock(), Mock(), kind), place.return_value)
                     undo.assert_called_once_with(operator.bl_label)
                 load.assert_called_with(Path("result") / f"{space.lower()}_normal", "Source_normal.png")
                 create.assert_called_once_with(color, material_name="Source", normal_image=normal, normal_space=space)

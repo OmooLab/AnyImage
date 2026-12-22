@@ -37,7 +37,7 @@ def test_brush_matches_material_color(source, context, monkeypatch, factor):
 
     monkeypatch.setattr(preferences, "addon_preferences", lambda: SimpleNamespace(color_compensation=factor))
     before = images.image_pixels(source)
-    expected = color_image.create_material_color_image(source)
+    expected = color_image.create_material_color_image(source, compensation=color_image.color_compensation(context.scene))
     bound = brush_tools.set_tool_texture(context, source).image
     assert bound != source and bound.packed_file
     assert bound.colorspace_settings.name == ("Linear Rec.709" if factor else "sRGB")
@@ -146,7 +146,7 @@ def test_packed_brush_replacement_updates_preview_and_survives_reopen(tmp_path):
             mode="PAINT_TEXTURE", scene=bpy.context.scene,
             temp_override=bpy.context.temp_override,
         )
-        pasted = actions.replace_pasted_image(actions.ClipboardImageTarget(image, texture, brush), replacement)
+        pasted = actions.replace_pasted_image(actions.ClipboardImageTarget(image, texture, brush), replacement, context.scene)
         brush_tools.set_brush_preview(context, brush, pasted)
         bpy.data.images.remove(replacement)
         assert brush.texture == texture and texture.image == image

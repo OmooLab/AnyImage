@@ -2,7 +2,7 @@
 
 import bpy
 
-from ..common.color_image import material_color_image
+from ..common.color_image import color_compensation, material_color_image
 from ..common.animation import current_frame
 from ..common.conversion import validate_conversion
 from ..common.image import image_size, image_rgba, is_image_empty
@@ -13,28 +13,30 @@ from ..common.viewport import apply_material_preview
 
 def to_world(source):
     """Replace an Image Empty with the scene World from its centered 2:1 crop and return the World."""
-    world = _to_world(bpy.context, source)
+    context = bpy.context
+    world = _to_world(context.scene, context.view_layer, source)
     push_edit_undo(ToWorld.bl_label)
     return world
 
 
-def _to_world(context, source, operator=None):
-    validate_conversion(context, source)
-    with current_frame(source) as image:
+def _to_world(scene, view_layer, source, operator=None):
+    validate_conversion(scene, view_layer, source)
+    with current_frame(source, scene.frame_current) as image:
         bounds = panorama_crop_bounds(*image.size)
         if operator is not None:
             report_panorama_crop(operator, image.size, bounds)
-        with material_color_image(image, bounds=bounds, rgba=image_rgba(image)) as color:
-            previous_world = context.scene.world
+        with material_color_image(image, bounds=bounds, rgba=image_rgba(image),
+                                  compensation=color_compensation(scene)) as color:
+            previous_world = scene.world
             world = create_panorama_world(source.data, color)
             try:
-                context.scene.world = world
+                scene.world = world
                 bpy.data.objects.remove(source, do_unlink=True)
             except Exception:
-                context.scene.world = previous_world
+                scene.world = previous_world
                 bpy.data.worlds.remove(world)
                 raise
-    apply_material_preview(context, use_scene_world=True)
+    apply_material_preview(view_layer, use_scene_world=True)
     return world
 
 
@@ -54,7 +56,7 @@ class ToWorld(bpy.types.Operator):
 
     def execute(self, context):
         try:
-            _to_world(context, context.object, self)
+            _to_world(context.scene, context.view_layer, context.object, self)
         except ValueError as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}

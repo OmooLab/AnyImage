@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import bpy
 import pytest
 
 from anyimage import ai_ui as menu
@@ -39,7 +40,7 @@ def test_bake_menu_uses_image_prefix_with_arbitrary_modifiers(monkeypatch, group
         node_modifier("Any user group"),
     ]
     assert mesh_bake_modifiers(obj) == tuple(prefix[:count])
-    context = SimpleNamespace(object=obj, mode="OBJECT")
+    context = SimpleNamespace(object=obj, mode="OBJECT", scene=bpy.context.scene)
     assert BakeMesh.poll(context) is bool(count)
     layout = SimpleNamespace(operator=Mock(), separator=Mock(), menu=Mock())
     monkeypatch.setattr(menu, "draw_image_actions", Mock())

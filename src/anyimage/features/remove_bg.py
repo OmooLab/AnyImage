@@ -15,6 +15,7 @@ from ..common.image import ImageFormat, byte_pixels, create_image_edit_result, i
 from ..common.image_input import edit_inputs, build_hdr_recognition_rgba, prepare_ai_input, save_ai_input
 from ..common.animation import save_frames, sequence_frame, sequence_source
 from ..common.image_target import ImageEditTarget, editable_image, push_edit_undo
+from ..common.jobs import submit_failed
 
 
 def masked_rgba(source, alpha, fmt):
@@ -58,7 +59,6 @@ class BackgroundInput:
         return cls(source, ImageFormat.capture(image), path, is_hdr_source(image, rgba))
 
     def apply(self, target, alpha_path, *, prepare_undo=False):
-        target.validate_binding()
         image = target.image
         alpha = load_result_frames(alpha_path, 1)[0]
         fmt = self.image_format
@@ -78,7 +78,13 @@ def remove_bg(target, *, on_done=None):
     Image Texture or Environment Texture node. Object edits isolate shared
     materials. Node edits affect all users of that node.
     """
-    return runtime.submit(_remove_bg_job(target), on_done=on_done)
+    context = bpy.context
+    try:
+        parameters = _background_parameters(context)
+        binding = ImageEditTarget.from_source(target, context.scene)
+    except Exception as error:
+        return submit_failed(error, on_done)
+    return runtime.submit(_remove_bg(binding, parameters), on_done=on_done)
 
 
 def _background_parameters(context):
@@ -86,18 +92,13 @@ def _background_parameters(context):
     return model_job_parameters(model)
 
 
-def _remove_bg_job(source):
-    parameters = _background_parameters(bpy.context)
-    yield from _remove_bg(ImageEditTarget.from_source(source), parameters)
-    return source
-
-
 def _remove_bg(target, parameters):
-    sequence = sequence_source(target.image, target.owner)
+    image = target.image
+    sequence = sequence_source(image, target.owner)
     with edit_inputs(parameters, sequence):
         inputs = parameters["inputs"]
         if not sequence:
-            background_input = BackgroundInput.prepare(target.image, image_rgba(target.image), path=inputs[0])
+            background_input = BackgroundInput.prepare(image, image_rgba(image), path=inputs[0])
         elif sequence["format"].is_float:
             yield from prepare_background_frames(sequence, inputs)
         else:
@@ -108,6 +109,7 @@ def _remove_bg(target, parameters):
         else:
             background_input.apply(target, result.file("alpha"), prepare_undo=True)
     push_edit_undo(RemoveBg.bl_label)
+    return target.source
 
 
 class RemoveBg(ImageEditJob, bpy.types.Operator):
@@ -122,9 +124,12 @@ class RemoveBg(ImageEditJob, bpy.types.Operator):
     def poll(cls, context):
         return editable_image(context) is not None and runtime.can_submit()
 
-    def run(self, context):
-        parameters = _background_parameters(context)
-        yield from _remove_bg(ImageEditTarget.bind(context), parameters)
+    def bind(self, context):
+        self._parameters = _background_parameters(context)
+        self._target = ImageEditTarget.bind(context)
+
+    def run(self):
+        yield from _remove_bg(self._target, self._parameters)
         return "Image background is removed"
 
 

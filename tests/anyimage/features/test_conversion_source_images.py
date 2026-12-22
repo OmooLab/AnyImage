@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from anyimage.common import conversion as planes, image as images, material
+from anyimage.common import ai, conversion as planes, image as images, material
 from anyimage.common.color_space import srgb_to_linear_rgb
 from anyimage.features import to_plane as operators
 from anyimage.features import to_depth_plane as conversion
@@ -38,23 +38,31 @@ def share_image(source, sharing):
         existing.node_tree.nodes.new("ShaderNodeTexImage").image = source.data
 
 
+def finish_depth_conversion(steps, monkeypatch):
+    def load_depth(*_, **kwargs):
+        image = bpy.data.images.new("Depth", width=2, height=1, float_buffer=True)
+        image.colorspace_settings.name = "Non-Color"
+        image.pixels.foreach_set(np.ones(8, dtype=np.float32))
+        return image
+
+    monkeypatch.setattr(conversion, "load_geometry_image", load_depth)
+    result = SimpleNamespace(file=lambda key: key, value={"intrinsics": [[2, 0, 1], [0, 2, 0.5], [0, 0, 1]]})
+    list(resume_job(steps, result))
+
+
 def run_conversion(source, entry, monkeypatch):
     if entry == "PLANE":
-        assert not list(image_job_state(operators.ToPlane).run(bpy.context))
+        operator = image_job_state(operators.ToPlane)
+        operator.bind(bpy.context)
+        assert not list(operator.run())
     else:
-        def load_depth(*_, **kwargs):
-            image = bpy.data.images.new("Depth", width=2, height=1, float_buffer=True)
-            image.colorspace_settings.name = "Non-Color"
-            image.pixels.foreach_set(np.ones(8, dtype=np.float32))
-            return image
-        monkeypatch.setattr(conversion, "load_geometry_image", load_depth)
         monkeypatch.setattr(conversion, "push_edit_undo", lambda label: None)
         operator = image_job_state(conversion.ToDepthPlane if entry == "DEPTH" else conversion.ToReliefPlane)
-        monkeypatch.setattr(conversion, "geometry_job_parameters", lambda _: {})
-        steps = operator.run(bpy.context)
+        monkeypatch.setattr(ai, "geometry_job_parameters", lambda _: {})
+        operator.bind(bpy.context)
+        steps = operator.run()
         assert next(steps).name == "generate_depth_plane_geometry"
-        result = SimpleNamespace(file=lambda key: key, value={"intrinsics": [[2, 0, 1], [0, 2, 0.5], [0, 0, 1]]})
-        list(resume_job(steps, result))
+        finish_depth_conversion(steps, monkeypatch)
     return bpy.context.object
 
 
@@ -64,7 +72,7 @@ def test_conversion_requests_material_preview(source, monkeypatch, entry):
     module = operators if entry == "PLANE" else conversion
     monkeypatch.setattr(module, "apply_material_preview", calls.append)
     run_conversion(source, entry, monkeypatch)
-    assert calls == [bpy.context]
+    assert calls == [bpy.context.view_layer]
 
 
 @pytest.mark.parametrize("entry,sharing", [
@@ -96,14 +104,14 @@ def test_depth_plane_uses_submitted_color_and_aspect_after_resize(source, monkey
     bpy.context.scene.view_settings.view_transform = "Standard"
     expected = images.image_rgba(source.data)
     expected[..., :3] = srgb_to_linear_rgb(expected[..., :3]) * expected[..., 3:4]
-    check_binding = conversion.conversion_source
+    validate = conversion.validate_conversion
 
-    def resize_then_check(*args, **kwargs):
+    def resize_then_check(scene, view_layer, owner):
         source.data.scale(1, 4)
         source.data.pixels.foreach_set(np.zeros(16, dtype=np.float32))
-        return check_binding(*args, **kwargs)
+        validate(scene, view_layer, owner)
 
-    monkeypatch.setattr(conversion, "conversion_source", resize_then_check)
+    monkeypatch.setattr(conversion, "validate_conversion", resize_then_check)
     obj = run_conversion(source, "DEPTH", monkeypatch)
     color = next(node.image for node in obj.active_material.node_tree.nodes if node.type == "TEX_IMAGE")
     assert tuple(color.size) == (2, 1)
@@ -164,29 +172,74 @@ def test_conversion_pixels_survive_library_reload(source, tmp_path, monkeypatch,
     np.testing.assert_allclose(images.image_pixels(restored), expected, atol=1 / 255)
 
 
+@pytest.mark.parametrize("operator_type", [operators.ToPlane, conversion.ToDepthPlane, conversion.ToReliefPlane])
+def test_queued_conversion_uses_current_source_image(source, operator_type, monkeypatch):
+    monkeypatch.setattr(ai, "geometry_job_parameters", lambda _: {})
+    operator = image_job_state(operator_type)
+    operator.bind(bpy.context)
+    original = source.data
+    source.data = bpy.data.images.new("Replacement", 6, 3)
+    bpy.data.images.remove(original)
+    if operator_type is operators.ToPlane:
+        assert not list(operator.run())
+        color = next(n.image for n in bpy.context.object.active_material.node_tree.nodes if n.type == "TEX_IMAGE")
+        assert tuple(color.size) == (6, 3)
+    else:
+        steps = operator.run()
+        assert next(steps).parameters["output_size"] == (6, 3)
+        steps.close()
+
+
 @pytest.mark.parametrize("entry", ["DEPTH", "RELIEF"])
-def test_depth_result_rejects_replaced_source_image(source, entry, monkeypatch):
-    monkeypatch.setattr(conversion, "geometry_job_parameters", lambda _: {})
-    steps = image_job_state(conversion.DepthPlaneJob, plane_type=entry).run(bpy.context)
+def test_depth_result_rejects_missing_source_image(source, entry, monkeypatch):
+    monkeypatch.setattr(ai, "geometry_job_parameters", lambda _: {})
+    operator = image_job_state(conversion.DepthPlaneJob, plane_type=entry)
+    operator.bind(bpy.context)
+    steps = operator.run()
     assert next(steps).name == "generate_depth_plane_geometry"
-    source.data = source.data.copy()
-    with pytest.raises(RuntimeError, match="source image has changed"):
+    source.data = None
+    with pytest.raises(ValueError, match="Image Empty"):
         steps.send(None)
 
 
-@pytest.mark.parametrize("switch_scene", [False, True])
-def test_depth_result_rechecks_scene_ownership_before_replacement(source, monkeypatch, switch_scene):
-    monkeypatch.setattr(conversion, "geometry_job_parameters", lambda _: {})
-    steps = image_job_state(conversion.ToDepthPlane).run(bpy.context)
+@pytest.mark.parametrize("move", [False, True])
+def test_depth_result_rejects_shared_or_moved_source(source, monkeypatch, move):
+    monkeypatch.setattr(ai, "geometry_job_parameters", lambda _: {})
+    operator = image_job_state(conversion.ToDepthPlane)
+    operator.bind(bpy.context)
+    steps = operator.run()
     assert next(steps).name == "generate_depth_plane_geometry"
     scene = bpy.data.scenes.new("Other scene")
     scene.collection.objects.link(source)
-    if switch_scene:
-        bpy.context.window.scene = scene
-    error, message = (RuntimeError, "no longer in this scene") if switch_scene else (ValueError, "Make a copy")
-    with pytest.raises(error, match=message):
+    if move:
+        bpy.context.collection.objects.unlink(source)
+    bpy.context.window.scene = scene
+    with pytest.raises(ValueError, match="original scene" if move else "Make a copy"):
         steps.send(None)
-    assert len(source.users_scene) == 2
+    assert scene.objects.get(source.name) == source
+
+
+def test_depth_operator_writes_back_without_changing_other_viewport(source, monkeypatch):
+    scene, name = bpy.context.scene, source.name
+    scene.view_settings.view_transform = "Standard"
+    area = next(area for area in bpy.context.screen.areas if area.type == "VIEW_3D")
+    operator = image_job_state(conversion.ToDepthPlane)
+    monkeypatch.setattr(ai, "geometry_job_parameters", lambda _: {})
+    operator.bind(bpy.context)
+    scene.view_settings.view_transform = "AgX"
+    bpy.context.window.scene = bpy.data.scenes.new("Other")
+    steps = operator.run()
+    assert next(steps).name == "generate_depth_plane_geometry"
+
+    with bpy.context.temp_override(area=area):
+        finish_depth_conversion(steps, monkeypatch)
+        assert bpy.context.space_data.shading.type == "SOLID"
+    assert bpy.context.object is None and not bpy.context.scene.objects
+    mesh = scene.objects[name]
+    assert mesh.type == "MESH"
+    color = next(n.image for n in mesh.active_material.node_tree.nodes if n.type == "TEX_IMAGE")
+    np.testing.assert_allclose(images.image_rgba(color)[0, 0, :3], srgb_to_linear_rgb(np.array([.2, .4, .8])) * .25,
+                               atol=.001)
 
 
 @pytest.mark.parametrize("shared", [False, True])
@@ -215,24 +268,10 @@ def test_plane_undo_redo_restores_image_configuration(source, monkeypatch, share
         bpy.utils.unregister_class(operators.ToPlane)
 
 
-def test_conversion_source_survives_object_and_image_renaming(source):
-    from anyimage.common.conversion import conversion_source
-
-    image = source.data
+def test_queued_plane_survives_object_and_image_renaming(source):
+    operator = image_job_state(operators.ToPlane)
+    operator.bind(bpy.context)
     source.name = "Renamed source"
     source.data.name = "Renamed image"
-    assert conversion_source(source, image) == source
-
-
-@pytest.mark.parametrize("change", ["pixels", "size", "color_space"])
-def test_conversion_accepts_in_place_source_edits(source, change):
-    from anyimage.common.conversion import conversion_source
-
-    image = source.data
-    if change == "pixels":
-        source.data.pixels[0] = 0.8
-    elif change == "size":
-        source.data.scale(4, 2)
-    else:
-        source.data.colorspace_settings.name = "Non-Color"
-    assert conversion_source(source, image) == source
+    assert not list(operator.run())
+    assert bpy.context.object.name == "Renamed source"

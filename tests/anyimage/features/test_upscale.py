@@ -67,11 +67,12 @@ def test_upscale_result_replacement_undo_restores_source(tmp_path, shared, float
     try:
         bpy.ops.ed.undo_push(message="Before Upscale")
         operator = image_job_state(Upscale)
-        steps = operator.run(SimpleNamespace(object=owner))
         with (
             patch("anyimage.features.upscale.model_job_parameters", side_effect=lambda model: {"model": model}),
             patch("anyimage.features.upscale.prepare_still", return_value=None),
         ):
+            operator.bind(SimpleNamespace(object=owner, scene=bpy.context.scene))
+            steps = operator.run()
             next_call(steps)
         source.alpha_mode = "CHANNEL_PACKED"
         source.pixels[0] = .25

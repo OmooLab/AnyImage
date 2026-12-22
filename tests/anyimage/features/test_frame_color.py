@@ -20,6 +20,7 @@ def frame_context(monkeypatch):
     monkeypatch.setattr(operators, "configured_max_frame_resolution", lambda _: 2)
     monkeypatch.setattr(operators, "frame_result_transform", lambda *_: (Matrix.Identity(4), 2.0))
     yield SimpleNamespace(
+        scene=bpy.context.scene,
         region=SimpleNamespace(width=2, height=2),
         region_data=SimpleNamespace(
             perspective_matrix=Matrix.Identity(4), view_matrix=Matrix.Identity(4),
@@ -44,20 +45,45 @@ def image_empty(rgba, *, floating=False, depth=1):
     return obj
 
 
-def apply(context, sources):
+def frame_steps(context, sources, bounds=(0, 0, 2, 2)):
     context.active_object = sources[-1]
-    steps = operators.apply_frame(context, sources, ((0, 2), (2, 2), (2, 0), (0, 0)))
-    assert list(steps) == []
+    context.selected_objects = sources
+    task = SimpleNamespace(bounds=bounds)
+    operators.Frame.bind(task, context)
+    return operators.Frame.run(task)
+
+
+def apply(context, sources):
+    assert list(frame_steps(context, sources)) == []
     return image_rgba(context.active_object.data)[0, 0]
 
 
 def test_frame_outside_active_image_skips_pixel_reads(frame_context, monkeypatch):
     active = image_empty((1, 0, 0, 1))
     other = image_empty((0, 1, 0, 1))
-    frame_context.active_object = active
     monkeypatch.setattr(operators, "image_rgba", lambda _: pytest.fail("Unexpected pixel read"))
     with pytest.raises(operators.ImageEditWarning, match="does not overlap"):
-        operators.apply_frame(frame_context, (other, active), ((4, 6), (6, 6), (6, 4), (4, 4)))
+        frame_steps(frame_context, (other, active), (4, 4, 6, 6))
+
+
+def test_queued_frame_uses_original_view_and_scene_but_reassigned_layer(frame_context):
+    active = image_empty((1, 0, 0, 0))
+    layer = image_empty((0, 1, 0, 1))
+    scene = bpy.context.scene
+    steps = frame_steps(frame_context, (layer, active))
+    frame_context.region_data.perspective_matrix[0][3] = 10
+    frame_context.region.width = 100
+    bpy.context.window.scene = bpy.data.scenes.new("Other")
+    frame_context.scene = bpy.context.scene
+    other = image_empty((1, 0, 0, 1))
+    bpy.context.view_layer.objects.active = other
+    layer.data = bpy.data.images.new("Blue", 2, 2, alpha=True)
+    layer.data.pixels.foreach_set(np.tile([0, 0, 1, 1], 4).astype(np.float32))
+    assert list(steps) == []
+    assert list(scene.objects) == [active]
+    assert list(bpy.context.scene.objects) == [other]
+    assert bpy.context.object == other
+    np.testing.assert_allclose(image_rgba(active.data)[0, 0], (0, 0, 1, 1), atol=1/255)
 
 
 def test_frame_composites_two_empties_sharing_one_image(frame_context, monkeypatch):
@@ -116,7 +142,10 @@ def test_static_active_uses_displayed_animation_frame(frame_context, tmp_path):
     clip = sequence_empty(tmp_path, "clip", ["red", "blue"], (4, 0, 2, False), depth=2)
     active = image_empty((0, 0, 0, 0))
     bpy.context.scene.frame_set(5)
-    np.testing.assert_allclose(apply(frame_context, (clip, active)), (0, 0, 1, 1))
+    steps = frame_steps(frame_context, (clip, active))
+    bpy.context.scene.frame_set(4)
+    assert list(steps) == []
+    np.testing.assert_allclose(image_rgba(active.data)[0, 0], (0, 0, 1, 1))
     assert active.data.source != "SEQUENCE"
     assert not (tmp_path / "AnyImage").exists()
 
@@ -132,8 +161,7 @@ def test_active_sequence_controls_range_and_other_clip_uses_scene_time(frame_con
     other = sequence_empty(tmp_path, "other", ["red", "blue"], (6, 0, 2, cyclic), depth=2)
     active = sequence_empty(tmp_path, "active", ["white"] + [(0, 0, 0, 0)] * 4, (5, 1, 4, True))
     bpy.ops.wm.save_as_mainfile(filepath=str(tmp_path / "project.blend"))
-    frame_context.active_object = active
-    progress = operators.apply_frame(frame_context, (other, active), ((0, 2), (2, 2), (2, 0), (0, 0)))
+    progress = frame_steps(frame_context, (other, active))
     assert list(progress)[-1][0] == 1
     assert active.data.source == "SEQUENCE"
     assert image_user_settings(active) == (5, 1, 4, True)
@@ -152,8 +180,7 @@ def test_unfinished_sequence_keeps_original_objects(frame_context, tmp_path, can
     original = active.data
     other = image_empty((0, 1, 0, 1), depth=2)
     bpy.ops.wm.save_as_mainfile(filepath=str(tmp_path / "project.blend"))
-    frame_context.active_object = active
-    progress = operators.apply_frame(frame_context, (other, active), ((0, 2), (2, 2), (2, 0), (0, 0)))
+    progress = frame_steps(frame_context, (other, active))
     while next(progress)[0] == 0:
         pass
     if cancel:
@@ -173,25 +200,27 @@ def test_active_animation_reuses_static_background(frame_context, tmp_path):
     background = image_empty((0, 1, 0, 1), depth=2)
     active = sequence_empty(tmp_path, "clip", ["red", (0, 0, 0, 0)], (1, 0, 2, False))
     bpy.ops.wm.save_as_mainfile(filepath=str(tmp_path / "project.blend"))
-    frame_context.active_object = active
-    progress = operators.apply_frame(frame_context, (background, active), ((0, 2), (2, 2), (2, 0), (0, 0)))
+    progress = frame_steps(frame_context, (background, active))
     assert list(progress)[-1][0] == 1
     for number, expected in enumerate([(255, 0, 0, 255), (0, 255, 0, 255)], 1):
         with Image.open(tmp_path / f"AnyImage/clip_frame/frame.{number:04}.png") as image:
             assert image.getpixel((0, 0)) == expected
 
 
-def test_slow_frame_yields_before_writing_and_can_be_cancelled(frame_context, tmp_path, monkeypatch):
-    active = sequence_empty(tmp_path, "clip", ["red", "blue"], (1, 0, 2, False))
+@pytest.mark.parametrize("animated", [False, True])
+def test_slow_frame_yields_before_writing_and_can_be_cancelled(frame_context, tmp_path, monkeypatch, animated):
+    active = (sequence_empty(tmp_path, "clip", ["red", "blue"], (1, 0, 2, False))
+              if animated else image_empty((1, 0, 0, 1)))
+    original = active.data
     bpy.ops.wm.save_as_mainfile(filepath=str(tmp_path / "project.blend"))
-    frame_context.active_object = active
     monkeypatch.setattr(operators, "frame_output_size", lambda *_: (2, 128))
     monkeypatch.setattr(operators, "perf_counter", iter((0.0, 0.1)).__next__)
-    progress = operators.apply_frame(frame_context, (active,), ((0, 2), (2, 2), (2, 0), (0, 0)))
-    assert next(progress)[0] == 0
+    progress = frame_steps(frame_context, (active,))
+    assert next(progress)[0] == (0.25 if animated else 0.5)
     assert not list((tmp_path / "AnyImage").rglob("*.png"))
     progress.close()
-    assert not list((tmp_path / "AnyImage").iterdir())
+    assert active.data == original
+    assert not list((tmp_path / "AnyImage").glob("*"))
 
 
 def test_repeat_frame_undo_redo_and_cleanup_without_reopen(frame_context, tmp_path):
@@ -202,11 +231,9 @@ def test_repeat_frame_undo_redo_and_cleanup_without_reopen(frame_context, tmp_pa
     name = active.name
     project = str(tmp_path / "project.blend")
     bpy.ops.wm.save_as_mainfile(filepath=project)
-    frame_context.active_object = active
-    quad = ((0, 2), (2, 2), (2, 0), (0, 0))
     bpy.ops.ed.undo_push(message="Original")
     for sources in ((active,), (image_empty((0, 1, 0, 1), depth=-1), active)):
-        progress = operators.apply_frame(frame_context, sources, quad)
+        progress = frame_steps(frame_context, sources)
         assert list(progress)[-1][0] == 1
         bpy.ops.ed.undo_push(message="Frame")
 

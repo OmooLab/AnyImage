@@ -6,7 +6,6 @@ from dataclasses import dataclass
 import bpy
 import numpy as np
 
-from ...preferences import addon_preferences, configured_min_cutout_relative_edge_length
 from ...common.sampling import resample_grid
 from ...common.selection import ImageEditWarning, SelectionMask, rasterize_selection_path, visible_pixel_bounds
 from . import balloon
@@ -74,7 +73,7 @@ def world_plane_metric(matrix_world):
     return ((x.dot(x), x.dot(y)), (x.dot(y), y.dot(y))), z.length
 
 
-def effective_cutout_edge_length(context, bounds, edge_length, visible, metric):
+def effective_cutout_edge_length(bounds, edge_length, visible, metric, min_relative_edge_length):
     """Resolve target spacing in Blender world units from visible content bounds."""
     if not math.isfinite(edge_length) or edge_length <= 0:
         raise ValueError("Cutout edge length must be greater than zero")
@@ -85,10 +84,7 @@ def effective_cutout_edge_length(context, bounds, edge_length, visible, metric):
     width = (bounds[1] - bounds[0]) * (right - left) / visible.shape[1]
     height = (bounds[3] - bounds[2]) * (bottom - top) / visible.shape[0]
     longest = max(width * math.sqrt(metric[0][0]), height * math.sqrt(metric[1][1]))
-    return max(
-        float(edge_length),
-        longest * configured_min_cutout_relative_edge_length(context),
-    )
+    return max(float(edge_length), longest * min_relative_edge_length)
 
 
 def visible_cutout_pixels(values, threshold):
@@ -108,8 +104,7 @@ def build_reference_mask(content_values, image_size, alpha_threshold):
 
 
 def build_cutout_shape(
-    context,
-    source_object,
+    target,
     edge_length,
     content_values,
     bounds,
@@ -121,7 +116,7 @@ def build_cutout_shape(
     if values.ndim != 2 or not values.size or not np.isfinite(values).all():
         raise ValueError("The Cutout Alpha must be a finite two-dimensional array")
     visible = visible_cutout_pixels(values, alpha_threshold)
-    world_metric, world_z_scale = world_plane_metric(source_object.matrix_world)
+    world_metric, world_z_scale = world_plane_metric(target.matrix_world)
     if world_z_scale <= 1e-10:
         raise ValueError("The Image Empty has a degenerate world transform")
     transform = metric_transform(world_metric)
@@ -133,10 +128,10 @@ def build_cutout_shape(
     ) @ transform
 
     effective_length = effective_cutout_edge_length(
-        context, bounds, edge_length, visible, world_metric
+        bounds, edge_length, visible, world_metric, target.min_relative_edge_length
     )
     if report is not None and effective_length > edge_length * (1 + 1e-6):
-        units = context.scene.unit_settings
+        units = target.scene.unit_settings
         label = bpy.utils.units.to_string(
             units.system if units.system != "NONE" else "METRIC",
             "LENGTH",
@@ -149,8 +144,7 @@ def build_cutout_shape(
                 length=label
             ),
         )
-    preferences = addon_preferences(context)
-    balloon_algorithm = getattr(preferences, "balloon_profile_algorithm", "POISSON")
+    balloon_algorithm = target.balloon_algorithm
     mesh = build_mesh(
         visible,
         effective_length,

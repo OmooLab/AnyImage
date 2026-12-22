@@ -27,7 +27,7 @@ from ..common.viewport import (
     screen_path_to_image_pixels,
 )
 from ..common.selection import ImageEditWarning, selection_path_bounds, visible_pixel_bounds
-from ..common.conversion import conversion_source
+from ..common.image_gesture import gesture_source
 from ..common.animation import current_frame
 from ..common.image import (
     image_size,
@@ -196,8 +196,8 @@ def aspect_ratio_label(aspect_ratio, preset_label=None):
 
 def read_rectify_source(operator):
     """Read and check the source of an interactive perspective preview."""
-    source = conversion_source(operator._source_object, operator._source_image)
-    with current_frame(source) as frame:
+    source = gesture_source(operator)
+    with current_frame(source, operator.scene_frame) as frame:
         pixels = image_rgba(frame)
     if image_content_signature(source.data, pixels) != operator._source_signature:
         raise RuntimeError("The conversion source image has changed")
@@ -208,12 +208,12 @@ def _rectify_sampling_pixels(image, rgba):
     return premultiplied_rgba(image_rgba_to_linear(image, rgba))
 
 
-def _apply_rectify(source, quad, aspect_ratio, sampling_pixels=None, *, prepare_undo=False):
+def _apply_rectify(source, quad, aspect_ratio, scene_frame, sampling_pixels=None, *, prepare_undo=False):
     if sampling_pixels is None:
         validate_perspective_quad(quad)
         if not perspective_quad_overlaps_image(quad, image_size(source.data)):
             raise ImageEditWarning("Rectify quad does not overlap the source image")
-        with current_frame(source) as frame:
+        with current_frame(source, scene_frame) as frame:
             sampling_pixels = _rectify_sampling_pixels(frame, image_rgba(frame))
     rgba, placement_bounds = extract_perspective_pixels(sampling_pixels, quad, aspect_ratio)
     if prepare_undo:
@@ -230,13 +230,15 @@ def rectify(source, points, *, aspect_ratio=None):
     """
     if not is_image_empty(source):
         raise ValueError("Rectify requires an Image Empty")
-    explicit_image_owner(source)
+    scene = bpy.context.scene
+    scene_frame = scene.frame_current
+    explicit_image_owner(source, scene)
     quad = canonical_perspective_quad(points)
     if aspect_ratio is None:
         aspect_ratio = perspective_quad_aspect(quad)
     if not MIN_INTERACTIVE_ASPECT <= aspect_ratio <= MAX_INTERACTIVE_ASPECT:
         raise ValueError("Rectify aspect ratio must be between 0.05 and 20")
-    _apply_rectify(source, quad, aspect_ratio, prepare_undo=True)
+    _apply_rectify(source, quad, aspect_ratio, scene_frame, prepare_undo=True)
     push_edit_undo(Rectify.bl_label)
     return source
 
@@ -248,6 +250,7 @@ class Rectify(bpy.types.Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     source_object_name: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+    scene_frame: bpy.props.IntProperty(options={"HIDDEN", "SKIP_SAVE"})
     corners: bpy.props.FloatVectorProperty(size=8, options={"HIDDEN", "SKIP_SAVE"})
     aspect_ratio: bpy.props.FloatProperty(
         default=1.0,
@@ -341,8 +344,9 @@ class Rectify(bpy.types.Operator):
         source_object = clicked_image_source(context, event)
         if source_object is None:
             return {"PASS_THROUGH"}
+        self.scene_frame = context.scene.frame_current
         try:
-            with current_frame(source_object) as frame:
+            with current_frame(source_object, self.scene_frame) as frame:
                 self._source_signature = image_content_signature(source_object.data, image_rgba(frame))
         except ValueError as error:
             self.report({"WARNING"}, str(error))
@@ -454,14 +458,15 @@ class Rectify(bpy.types.Operator):
 
     def execute(self, context):
         try:
-            source_object = (
-                read_rectify_source(self)[0]
-                if self._source_object is not None
-                else require_image_empty(self.source_object_name)
-            )
+            if self._source_object is not None:
+                source_object = read_rectify_source(self)[0]
+            else:
+                source_object = require_image_empty(self.source_object_name)
+                if not self.properties.is_property_set("scene_frame"):
+                    self.scene_frame = context.scene.frame_current
             self.source_object_name = source_object.name
             quad = np.asarray(self.corners).reshape(4, 2)
-            _apply_rectify(source_object, quad, self.aspect_ratio, self._source_premultiplied)
+            _apply_rectify(source_object, quad, self.aspect_ratio, self.scene_frame, self._source_premultiplied)
         except (OverflowError, RuntimeError, TypeError, ValueError) as error:
             report_image_edit_exception(self, error)
             return {"CANCELLED"}

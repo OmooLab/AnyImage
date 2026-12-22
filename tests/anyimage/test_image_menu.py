@@ -19,7 +19,8 @@ class ImageMenuTest(BlenderTestCase):
                     operator=lambda identifier, **options: calls.append(identifier),
                     separator=lambda: None, menu=Mock(),
                 )
-                base_type.draw(SimpleNamespace(layout=layout), SimpleNamespace(object=SimpleNamespace(type="MESH", active_material=None, get={"o_image_object": True}.get)))
+                obj = SimpleNamespace(type="MESH", active_material=None, get={"o_image_object": True}.get)
+                base_type.draw(SimpleNamespace(layout=layout), SimpleNamespace(object=obj, scene=Mock()))
                 self.assertEqual(calls, expected)
                 self.assertEqual(layout.operator_context, "INVOKE_DEFAULT")
                 self.assertEqual(base_type.bl_label, "Any Image")
@@ -53,7 +54,7 @@ class ImageMenuTest(BlenderTestCase):
         calls.clear()
         self.anyimage.draw_image_object_context_menu(
             SimpleNamespace(layout=layout),
-            SimpleNamespace(object=ImageObject()),
+            SimpleNamespace(object=ImageObject(), scene=Mock()),
         )
         self.assertEqual(calls, [(self.anyimage.ObjectMenu.bl_idname, {"icon": "OUTLINER_OB_IMAGE"}), ("separator", {})])
 

@@ -117,23 +117,21 @@ def image_user_settings(source_object):
     )
 
 
-def playback_frame(timing, scene_frame=None):
+def playback_frame(timing, scene_frame):
     """Map the scene frame to the one-based media frame."""
     start, offset, duration, cyclic = timing
-    if scene_frame is None:
-        scene_frame = bpy.context.scene.frame_current
     position = scene_frame - start
     if duration > 0:
         position = position % duration if cyclic else min(max(position, 0), duration - 1)
     return offset + position + 1
 
 
-def set_playback(owner, timing, refresh=True):
+def set_playback(owner, timing, refresh=True, *, scene_frame=None):
     user = owner.image_user
     user.frame_start, user.frame_offset, user.frame_duration, user.use_cyclic = timing
     user.use_auto_refresh = refresh
-    if user.frame_duration > 0:
-        user.frame_current = playback_frame(timing)
+    if scene_frame is not None and user.frame_duration > 0:
+        user.frame_current = playback_frame(timing, scene_frame)
 
 
 def image_base_name(image):
@@ -383,12 +381,13 @@ def refresh_image_content(image):
         handler(image)
 
 
-def replace_image(owner, result_image, *, timing=None, placement_bounds=None, removed_objects=()):
+def replace_image(owner, result_image, *, timing=None, scene_frame=None, placement_bounds=None, removed_objects=()):
     """Commit an edit to an Empty or texture, preserving other users and undoing partial writes."""
     source = owner_image(owner)
     fake_user = source.use_fake_user
     playback = image_user_settings(owner)
     refresh = owner.image_user.use_auto_refresh
+    frame = owner.image_user.frame_current
     original = None
     alignment = None
     try:
@@ -405,7 +404,7 @@ def replace_image(owner, result_image, *, timing=None, placement_bounds=None, re
             final = source
         assign_owner_image(owner, final)
         if timing is not None:
-            set_playback(owner, timing)
+            set_playback(owner, timing, scene_frame=scene_frame)
         if alignment is not None:
             owner.empty_display_size, owner.empty_image_offset = alignment
         return final
@@ -416,6 +415,7 @@ def replace_image(owner, result_image, *, timing=None, placement_bounds=None, re
         if alignment is not None:
             owner.empty_display_size, owner.empty_image_offset = previous
         set_playback(owner, playback, refresh)
+        owner.image_user.frame_current = frame
         raise
     finally:
         source.use_fake_user = fake_user

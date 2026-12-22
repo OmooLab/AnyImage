@@ -10,6 +10,7 @@ import pytest
 from PIL import Image
 from mathutils import Matrix
 
+from anyimage.common import ai
 from anyimage.features import to_panorama as panorama_feature
 from anyimage.features.to_world import ToWorld
 from server.media import write_float_exr
@@ -70,7 +71,7 @@ def test_entry_crops_arbitrary_aspect_before_submitting_and_warns(source, monkey
         assert np.load(parameters["input"]).shape == (15, 30, 4)
         return iter(())
 
-    monkeypatch.setattr(panorama_feature, "geometry_job_parameters", lambda _: {})
+    monkeypatch.setattr(ai, "geometry_job_parameters", lambda _: {})
     monkeypatch.setattr(panorama_feature, "create_panorama", lambda *_: None)
     monkeypatch.setattr(panorama_feature, "invoke_ai_setup_if_needed", lambda _operator, _model: None)
     monkeypatch.setattr(runtime, "can_submit", lambda: True)
@@ -86,13 +87,17 @@ def test_entry_crops_arbitrary_aspect_before_submitting_and_warns(source, monkey
 @pytest.mark.parametrize("image_source,size", [("MOVIE", (1, 32)), ("SEQUENCE", (32, 16)), ("FILE", (1, 32))])
 def test_direct_execution_rejects_invalid_input(image_source, size, monkeypatch):
     setup = Mock()
-    monkeypatch.setattr(panorama_feature, "validate_conversion", lambda *_: None)
+    monkeypatch.setattr(ai, "validate_conversion", lambda *_: None)
+    monkeypatch.setattr(ai, "geometry_job_parameters", lambda _: {})
     monkeypatch.setattr(panorama_feature, "invoke_ai_setup_if_needed", setup)
-    obj = SimpleNamespace(data=SimpleNamespace(source=image_source, size=size))
+    obj = SimpleNamespace(type="EMPTY", empty_display_type="IMAGE", data=SimpleNamespace(source=image_source, size=size))
     shading = SimpleNamespace(type="SOLID", use_scene_world=False)
-    context = SimpleNamespace(object=obj, space_data=SimpleNamespace(type="VIEW_3D", shading=shading))
+    context = SimpleNamespace(object=obj, scene=bpy.context.scene, view_layer=bpy.context.view_layer,
+                              space_data=SimpleNamespace(type="VIEW_3D", shading=shading))
+    operator = image_job_state(panorama_feature.ToPanorama, report=Mock())
+    operator.bind(context)
     with pytest.raises(ValueError):
-        next(panorama_feature.ToPanorama.run(SimpleNamespace(report=Mock()), context))
+        next(operator.run())
     assert shading.type == "SOLID" and not shading.use_scene_world
     setup.assert_not_called()
 
@@ -106,12 +111,14 @@ def artifacts(tmp_path, source, monkeypatch):
     normal.paste((128, 128, 255, 255), (0, 0, 8, 16))
     normal.save(tmp_path / "object-normal.png")
     files = {"depth": "depth.exr", "object_normal": "object-normal.png"}
-    monkeypatch.setattr(panorama_feature, "geometry_job_parameters", lambda _: {})
+    monkeypatch.setattr(ai, "geometry_job_parameters", lambda _: {})
     return SimpleNamespace(directory=tmp_path, file=lambda key: tmp_path / files[key])
 
 
 def start_panorama():
-    steps = image_job_state(panorama_feature.ToPanorama, report=Mock()).run(bpy.context)
+    operator = image_job_state(panorama_feature.ToPanorama, report=Mock())
+    operator.bind(bpy.context)
+    steps = operator.run()
     assert next(steps).name == "generate_panorama_geometry"
     return steps
 
@@ -254,7 +261,7 @@ def test_panorama_preserves_hdr_pixels_color_space_and_alpha(source, artifacts, 
     np.testing.assert_allclose(restored.pixels[:], rgba.ravel(), atol=1e-6)
 
 
-@pytest.mark.parametrize("failure", ["modifier", "depth_ratio", "depth_size", "stale", "replaced_image", "world", "finalize"])
+@pytest.mark.parametrize("failure", ["modifier", "depth_ratio", "depth_size", "stale", "missing_image", "world", "finalize"])
 def test_failed_panorama_keeps_source_and_cleans_owned_data(source, artifacts, monkeypatch, failure):
     steps = start_panorama()
     previous_world = bpy.data.worlds.new("Existing World")
@@ -268,8 +275,8 @@ def test_failed_panorama_keeps_source_and_cleans_owned_data(source, artifacts, m
         monkeypatch.setattr(panorama, "load_node_group", Mock(side_effect=RuntimeError("Failed world")))
     elif failure == "stale":
         bpy.context.collection.objects.unlink(source)
-    elif failure == "replaced_image":
-        source.data = source.data.copy()
+    elif failure == "missing_image":
+        source.data = None
     else:
         width = 8 if failure == "depth_ratio" else 16
         write_float_exr(np.ones((8, width, 4), np.float32), artifacts.file("depth"))

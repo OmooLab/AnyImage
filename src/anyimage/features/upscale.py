@@ -12,6 +12,7 @@ from ..common.hdr_image import is_hdr_source, source_encoded_rgba
 from ..common.image import create_image_edit_result, image_size, image_rgba, is_animated_image
 from ..common.image_input import edit_inputs, prepare_ai_input, save_ai_input
 from ..common.image_target import ImageEditTarget, editable_image, push_edit_undo
+from ..common.jobs import submit_failed
 
 UPSCALE_FACTOR = 2
 
@@ -109,18 +110,19 @@ def prepare_still(image, rgba, path):
 
 def upscale(target, *, on_done=None):
     """Return a Job that doubles the resolution and returns the edited object or shader texture node."""
-    return runtime.submit(_upscale_job(target), on_done=on_done)
+    context = bpy.context
+    try:
+        parameters = _upscale_parameters(context)
+        binding = ImageEditTarget.from_source(target, context.scene)
+        max_input_size = configured_max_ai_input_size(context)
+    except Exception as error:
+        return submit_failed(error, on_done)
+    return runtime.submit(_upscale(binding, parameters, max_input_size), on_done=on_done)
 
 
 def _upscale_parameters(context):
     model = configured_model(Upscale.model_property, addon_preferences(context))
     return model_job_parameters(model)
-
-
-def _upscale_job(source):
-    parameters = _upscale_parameters(bpy.context)
-    yield from _upscale(ImageEditTarget.from_source(source), parameters, configured_max_ai_input_size(bpy.context))
-    return source
 
 
 def _upscale(target, parameters, max_input_size):
@@ -143,12 +145,12 @@ def _upscale(target, parameters, max_input_size):
             frames = upscaled_frames(target.image, sequence, result.file("upscale"), ranges)
             yield from save_frames(target, sequence, frames, "upscale")
         else:
-            target.validate_binding()
             output = load_upscale_result(
-                image, result.file("upscale"), directory, linear_range, output_size=upscale_output_size(size),
+                target.image, result.file("upscale"), directory, linear_range, output_size=upscale_output_size(size),
             )
             target.commit(output, prepare_undo=True)
     push_edit_undo(Upscale.bl_label)
+    return target.source
 
 
 class Upscale(ImageEditJob, bpy.types.Operator):
@@ -174,9 +176,13 @@ class Upscale(ImageEditJob, bpy.types.Operator):
             and runtime.can_submit()
         )
 
-    def run(self, context):
-        parameters = _upscale_parameters(context)
-        yield from _upscale(ImageEditTarget.bind(context), parameters, configured_max_ai_input_size(context))
+    def bind(self, context):
+        self._parameters = _upscale_parameters(context)
+        self._target = ImageEditTarget.bind(context)
+        self._max_input_size = configured_max_ai_input_size(context)
+
+    def run(self):
+        yield from _upscale(self._target, self._parameters, self._max_input_size)
         return "Image upscale complete"
 
 

@@ -55,7 +55,7 @@ def test_geometry_job_caps_hdr_before_submission_and_cleans_failed_input(module,
     monkeypatch.setattr(runtime, "call", reject)
     monkeypatch.setattr(ai, "require_environment", lambda: None)
     monkeypatch.setattr(ai, "require_model", lambda model: None)
-    monkeypatch.setattr(module, "configured_max_ai_input_size", lambda context: 3)
+    monkeypatch.setattr(ai, "configured_max_ai_input_size", lambda context: 3)
     monkeypatch.setattr(ai, "configured_model", lambda name, preferences: "MOGE3_VITL")
     monkeypatch.setattr(ai, "addon_preferences", lambda context: SimpleNamespace(geometry_resolution_level=2, geometry_refine_steps=3))
     monkeypatch.setattr(operator, "poll", classmethod(lambda cls, context: True))

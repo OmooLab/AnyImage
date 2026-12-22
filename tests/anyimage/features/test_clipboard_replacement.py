@@ -138,7 +138,7 @@ def node_context(node_type, image):
     node = tree.nodes.new(node_type)
     images.assign_owner_image(node, image)
     return node, SimpleNamespace(
-        area=SimpleNamespace(type="NODE_EDITOR"), mode="OBJECT",
+        area=SimpleNamespace(type="NODE_EDITOR"), mode="OBJECT", scene=bpy.context.scene,
         space_data=SimpleNamespace(tree_type=tree_type, edit_tree=tree),
     )
 
@@ -475,8 +475,8 @@ def test_existing_brush_replaces_content_without_changing_settings(mode, monkeyp
     original, _ = packed_clipboard_image(clipboard_bytes(), ".png")
     pixels = images.image_pixels(original)
     original_state = images.image_content_state(original)
-    from anyimage.common.color_image import create_material_color_image
-    reference = create_material_color_image(original)
+    from anyimage.common.color_image import color_compensation, create_material_color_image
+    reference = create_material_color_image(original, compensation=color_compensation(bpy.context.scene))
     expected = images.image_pixels(reference)
     bpy.data.images.remove(reference)
     before = {kind: set(getattr(bpy.data, kind)) for kind in ("images", "brushes", "textures")}
@@ -518,7 +518,7 @@ def test_brush_replacement_preserves_linear_hdr(monkeypatch):
     source.pack()
     monkeypatch.setattr(operators, "set_brush_preview", lambda *args: None)
     context = view_context(mode="PAINT_TEXTURE", brush=brush)
-    actions.replace_pasted_image(actions.replacement_for_context(context), source)
+    actions.replace_pasted_image(actions.replacement_for_context(context), source, context.scene)
     assert brush.texture == texture and texture.image == destination
     assert destination.is_float and destination.colorspace_settings.name == "Linear Rec.709"
     assert destination.alpha_mode == "PREMUL"

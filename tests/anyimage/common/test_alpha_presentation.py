@@ -156,7 +156,8 @@ def test_mask_pack_reopen_extend_and_repeat_frame_preserve_hidden_color(tmp_path
     from anyimage.common.selection import SelectionMask
     from anyimage.features.mask import apply_alpha_mask
     from anyimage.features.frame.projection import frame_source_projection
-    from anyimage.features.frame.compositing import composite_frame_pixels
+    from anyimage.features.frame.operators import _composite_pixels
+    from tests.support.image_texture import finish_steps
 
     source = bpy.data.images.new("Roundtrip source", width=2, height=2, alpha=True)
     rgba = np.tile(np.array([0.2, 0.4, 0.8, 1], dtype=np.float32), (2, 2, 1))
@@ -182,7 +183,7 @@ def test_mask_pack_reopen_extend_and_repeat_frame_preserve_hidden_color(tmp_path
             rgba_read = images.image_rgba(result)
             source.update(rgba=rgba_read, pixels=projective_image.premultiplied_rgba(rgba_read),
                           active=True, name=result.name)
-            pixels = composite_frame_pixels((source,), ((0, 2), (2, 2), (2, 0), (0, 0)), (2, 2))
+            pixels = finish_steps(_composite_pixels((source,), ((0, 2), (2, 2), (2, 0), (0, 0)), (2, 2)))
             next_result = images.create_image_edit_result(result, pixels)
             bpy.data.images.remove(result)
             result = next_result

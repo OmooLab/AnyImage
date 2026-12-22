@@ -12,7 +12,7 @@ from ...common.animation import (
     result_playback, sequence_output, sequence_pixels, sequence_source,
 )
 from ...common.color_image import save_color_png
-from ...common.conversion import require_single_scene
+from ...common.conversion import require_single_scene, require_view_layer
 from ...common.hdr_image import save_hdr_image
 from ...common.image import (
     create_linear_image_edit_result,
@@ -26,6 +26,7 @@ from ...common.image import (
     replace_image,
 )
 from ...common.image_target import explicit_image_owner, prepare_image_undo, push_edit_undo
+from ...common.jobs import submit_failed
 from ...common.projective_image import premultiplied_rgba
 from ...common.color_space import image_rgba_to_linear, linear_rgba_to_image
 from ...preferences import configured_max_frame_resolution
@@ -50,7 +51,7 @@ from .projection import (
     frame_source_projection,
     image_frame_geometry,
 )
-from .compositing import composite_frame_blocks, composite_frame_pixels
+from .compositing import composite_frame_blocks
 
 
 def _project_frame_object(source_object, view3d, region_size):
@@ -76,9 +77,9 @@ def selected_frame_sources(context):
 
 
 def _validate_frame_scene(scene, objects):
-    if scene != bpy.context.scene or any(scene.objects.get(obj.name) != obj for obj in objects):
-        raise ValueError("Frame requires Image Empties in the current scene")
     for obj in objects:
+        if not is_image_empty(obj) or scene.objects.get(obj.name) != obj:
+            raise ValueError("Frame requires Image Empties in the original scene")
         require_single_scene(obj)
 
 
@@ -89,18 +90,30 @@ def frame(source, bounds=None, *, layers=(), on_done=None):
     left, defaulting to the full image. Extra Image Empties in layers are
     projected onto the source plane and removed after a successful merge.
     """
-    return runtime.submit(_frame_job(source, bounds, layers), on_done=on_done)
+    context = bpy.context
+    try:
+        scene, view_layer = context.scene, context.view_layer
+        scene_frame = scene.frame_current
+        objects = (*layers, source)
+        if len(set(objects)) != len(objects):
+            raise ValueError("Frame requires distinct Image Empties")
+        if bounds is not None:
+            bounds = tuple(map(float, bounds))
+        max_resolution = configured_max_frame_resolution(context)
+    except Exception as error:
+        return submit_failed(error, on_done)
+    steps = _frame_job(scene, view_layer, scene_frame, objects, bounds, max_resolution)
+    return runtime.submit(steps, on_done=on_done)
 
 
-def _frame_job(source, bounds, layers):
-    objects = (*layers, source)
-    if not all(is_image_empty(obj) for obj in objects) or len(set(objects)) != len(objects):
-        raise ValueError("Frame requires distinct Image Empties")
-    _validate_frame_scene(bpy.context.scene, objects)
+def _frame_job(scene, view_layer, scene_frame, objects, bounds, max_resolution):
+    require_view_layer(scene, view_layer)
+    source = objects[-1]
+    _validate_frame_scene(scene, objects)
     for obj in objects:
-        explicit_image_owner(obj)
+        explicit_image_owner(obj, scene)
     size = image_size(source.data)
-    rect = (0, 0, *size) if bounds is None else tuple(map(float, bounds))
+    rect = (0, 0, *size) if bounds is None else bounds
     left, top, right, bottom = rect
     if not all(map(isfinite, rect)) or right <= left or bottom <= top:
         raise ValueError("Invalid Frame bounds")
@@ -110,77 +123,80 @@ def _frame_job(source, bounds, layers):
     quad = rectangle_screen_path((0, 0), region_size)
     if not quad:
         raise ValueError("Draw a larger frame")
-    bpy.context.view_layer.update()
+    view_layer.update()
     crop = crop_plane_bounds(image_empty_bounds(source, size), rect, size)
     projection, view, matrix, display_size = image_frame_geometry(source.matrix_world, crop)
-    sources = [
+    projections = [
         frame_source_projection(
             projection, view, obj.matrix_world, image_empty_bounds(obj), region_size, perspective=False,
         )
         for obj in objects
     ]
-    output_size = frame_output_size(quad, region_size, configured_max_frame_resolution(bpy.context))
+    output_size = frame_output_size(quad, region_size, max_resolution)
     prepare_image_undo(*(obj.data for obj in objects))
-    yield from _composite_frame(source, objects, sources, quad, output_size, matrix, display_size)
+    yield from _composite_frame(
+        scene, scene_frame, objects, projections=projections, frame_quad=quad,
+        output_size=output_size, matrix=matrix, display_size=display_size,
+    )
     push_edit_undo(FrameGesture.bl_label)
     return source
 
 
-def apply_frame(context, source_objects, frame_quad):
-    """Bake selected projections into the active Image Empty."""
-    active = context.active_object
-    if active not in source_objects:
-        raise ValueError("The active Image Empty is not a Frame source")
-    _validate_frame_scene(bpy.context.scene, source_objects)
+def bind_frame_projection(context, objects, frame_quad):
+    """Freeze the dragged frame and normalized layer projections before queueing."""
     view3d = context.region_data
     region_size = (context.region.width, context.region.height)
-    active_source = _project_frame_object(active, view3d, region_size)
-    active_overlap = frame_source_overlap(active_source, frame_quad)
+    projections = [_project_frame_object(obj, view3d, region_size) for obj in objects]
+    active_overlap = frame_source_overlap(projections[-1], frame_quad)
     if not active_overlap:
         raise ImageEditWarning("Frame does not overlap the active Image Empty")
-    output_size = frame_output_size(
-        frame_quad,
-        region_size,
-        configured_max_frame_resolution(context),
+    output_size = frame_output_size(frame_quad, region_size, configured_max_frame_resolution(context))
+    depth_location = frame_depth_location(projections[-1], active_overlap, objects[-1].matrix_world.translation)
+    matrix, display_size = frame_result_transform(frame_quad, depth_location, context.region, view3d, output_size)
+    return dict(
+        projections=projections, frame_quad=frame_quad, output_size=output_size,
+        matrix=matrix, display_size=display_size,
     )
-    depth_location = frame_depth_location(active_source, active_overlap, active.matrix_world.translation)
-    matrix, display_size = frame_result_transform(
-        frame_quad,
-        depth_location,
-        context.region,
-        view3d,
-        output_size,
-    )
-    sources = [
-        active_source if obj == active else _project_frame_object(obj, view3d, region_size)
-        for obj in source_objects
-    ]
-    return _composite_frame(active, source_objects, sources, frame_quad, output_size, matrix, display_size)
 
 
-def _composite_frame(active, source_objects, sources, frame_quad, output_size, matrix, display_size):
+def _composite_frame(scene, scene_frame, objects, *, projections, frame_quad, output_size, matrix, display_size):
+    active = objects[-1]
+    sources = []
     animations = {}
     buffers = {}
     animated = is_animated_image(active.data)
-    for obj, source in zip(source_objects, sources):
-        source.update(active=obj == active, name=obj.name)
+    for obj, projection in zip(objects, projections):
+        source = dict(projection, active=obj == active, name=obj.name)
+        sources.append(source)
         if animated and is_animated_image(obj.data):
             animations[obj] = sequence_source(obj.data, obj)
             continue
         key = obj if is_animated_image(obj.data) else obj.data
         if key not in buffers:
-            with current_frame(obj) as image:
-                buffers[key] = _frame_pixels(image, image_rgba(image), len(source_objects))
+            with current_frame(obj, scene_frame) as image:
+                buffers[key] = _frame_pixels(image, image_rgba(image), len(objects))
         source.update(buffers[key])
 
     if animated:
         yield from _composite_sequence(
-            active, source_objects, sources, animations, frame_quad, output_size, matrix, display_size,
+            scene, objects, sources, animations, frame_quad, output_size, matrix, display_size,
         )
     else:
-        rgba = composite_frame_pixels(sources, frame_quad, output_size)
+        rgba = yield from _composite_pixels(sources, frame_quad, output_size)
+        _validate_frame_scene(scene, objects)
         result_image = create_linear_image_edit_result(active.data, rgba)
-        _commit_frame(active, source_objects, result_image, matrix, display_size)
+        _commit_frame(scene, objects, result_image, matrix, display_size)
+
+
+def _composite_pixels(sources, quad, size, index=0, count=1):
+    """Give Blender time between strips while a frame is still in progress."""
+    height = size[1]
+    deadline = perf_counter() + 0.03
+    for rows, rgba in composite_frame_blocks(sources, quad, size):
+        if rows < height and perf_counter() >= deadline:
+            yield (index + rows / height) / count, bpy.app.translations.pgettext_iface("Frame Images")
+            deadline = perf_counter() + 0.03
+    return rgba
 
 
 def _frame_pixels(image, pixels, layer_count):
@@ -198,15 +214,14 @@ def _frame_indices(media, scene_frames):
         yield playback_frame(timing, frame) - 1
 
 
-def _composite_sequence(active, objects, sources, animations, quad, size, matrix, display_size):
-    scene = bpy.context.scene
+def _composite_sequence(scene, objects, sources, animations, quad, size, matrix, display_size):
+    active = objects[-1]
     media = animations[active]
     start = media["playback"][0]
     count = media["count"]
     label = bpy.app.translations.pgettext_iface("Frame Images")
     scene_frames = range(start, start + count)
     extension = "exr" if media["format"].is_float else "png"
-    originals = [obj.data for obj in objects]
     with sequence_output(media, "frame", extension=extension) as paths:
         with ExitStack() as stack:
             layers = []
@@ -216,13 +231,9 @@ def _composite_sequence(active, objects, sources, animations, quad, size, matrix
                     frames = sequence_pixels(clip, _frame_indices(clip, scene_frames))
                     layers.append((source, clip["format"], stack.enter_context(closing(frames))))
             for index, path in enumerate(paths):
-                deadline = perf_counter() + 0.03
                 for source, fmt, frames in layers:
                     source.update(_frame_pixels(fmt, next(frames), len(objects)))
-                for rgba in composite_frame_blocks(sources, quad, size):
-                    if perf_counter() >= deadline:
-                        yield index / count, f"{label} {index}/{count}"
-                        deadline = perf_counter() + 0.03
+                rgba = yield from _composite_pixels(sources, quad, size, index, count)
                 if extension == "exr":
                     save_hdr_image(rgba, path)
                 else:
@@ -230,17 +241,13 @@ def _composite_sequence(active, objects, sources, animations, quad, size, matrix
                 yield (index + 1) / count, f"{label} {index + 1}/{count}"
 
         _validate_frame_scene(scene, objects)
-        if any(obj.data != original for obj, original in zip(objects, originals)):
-            raise ValueError("The selected Image Empties changed during Frame")
-        for obj, clip in animations.items():
-            if obj != active:
-                result_playback(obj, clip)
         timing = result_playback(active, media)
         image = load_sequence(paths[0], active.data)
-        _commit_frame(active, objects, image, matrix, display_size, timing)
+        _commit_frame(scene, objects, image, matrix, display_size, timing)
 
 
-def _commit_frame(active, source_objects, result_image, matrix, display_size, timing=None):
+def _commit_frame(scene, objects, result_image, matrix, display_size, timing=None):
+    layers, active = objects[:-1], objects[-1]
     old_matrix = active.matrix_world.copy()
     old_display_size = active.empty_display_size
     old_offset = tuple(active.empty_image_offset)
@@ -249,17 +256,16 @@ def _commit_frame(active, source_objects, result_image, matrix, display_size, ti
         active.empty_display_size = display_size
         active.empty_image_offset = (-0.5, -0.5)
         replace_image(
-            active, result_image, timing=timing,
-            removed_objects=tuple(source for source in source_objects if source != active),
+            active, result_image, timing=timing, scene_frame=scene.frame_current,
+            removed_objects=layers,
         )
     except Exception:
         active.matrix_world = old_matrix
         active.empty_display_size = old_display_size
         active.empty_image_offset = old_offset
         raise
-    for source in source_objects:
-        if source != active:
-            bpy.data.objects.remove(source, do_unlink=True)
+    for layer in layers:
+        bpy.data.objects.remove(layer, do_unlink=True)
 
 
 class Frame(JobOperator, bpy.types.Operator):
@@ -269,11 +275,18 @@ class Frame(JobOperator, bpy.types.Operator):
 
     bounds: bpy.props.FloatVectorProperty(size=4, options={"HIDDEN", "SKIP_SAVE"})
 
-    def run(self, context):
+    def bind(self, context):
+        self._scene = context.scene
+        self._scene_frame = context.scene.frame_current
+        self._objects = selected_frame_sources(context)
         frame = rectangle_screen_path(self.bounds[:2], self.bounds[2:])
         if not frame:
             raise ValueError("Draw a larger frame")
-        yield from apply_frame(context, selected_frame_sources(context), frame)
+        self._projection = bind_frame_projection(context, self._objects, frame)
+
+    def run(self):
+        _validate_frame_scene(self._scene, self._objects)
+        yield from _composite_frame(self._scene, self._scene_frame, self._objects, **self._projection)
 
 
 class FrameGesture(bpy.types.Operator):

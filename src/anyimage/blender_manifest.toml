@@ -10,7 +10,7 @@ website = "https://docs.omoolab.xyz/anyimage/latest/"
 
 blender_version_min = "4.5.0"
 platforms = ["windows-x64"]
-wheels = ["./wheels/blendjob-0.3.2-py3-none-any.whl"]
+wheels = ["./wheels/blendjob-0.4.0-py3-none-any.whl"]
 license = ["SPDX:GPL-3.0-or-later"]
 
 [permissions]

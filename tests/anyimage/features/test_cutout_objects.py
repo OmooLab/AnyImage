@@ -10,7 +10,7 @@ import pytest
 from mathutils import Vector
 
 
-from anyimage.common.color_image import create_material_color_image
+from anyimage.common.color_image import color_compensation, create_material_color_image
 from anyimage.common import image as image_data
 from anyimage.common import material as material_data
 from anyimage.common import node
@@ -309,7 +309,7 @@ def test_boundary_padding_preserves_independent_blender_image_interpretation(flo
     original = image_data.image_rgba(source)
     rgba = image_data.image_rgba(source)
     pad_cutout_images(rgba, None, None, rgba[..., 3] >= 0.5, 2.0)
-    padded = create_material_color_image(source, rgba=rgba)
+    padded = create_material_color_image(source, rgba=rgba, compensation=color_compensation(bpy.context.scene))
     try:
         library = str(tmp_path / "cutout.blend")
         bpy.data.libraries.write(library, {padded})
@@ -342,7 +342,7 @@ def test_local_cutout_selection_matches_uint8_tenth_alpha_boundary():
         cutout_geometry.cutout_selection_mask(top_down, path)
 
 
-def test_local_cutout_builds_from_blender_image_pixels_without_a_job():
+def test_local_cutout_builds_from_blender_image_pixels_without_a_job(monkeypatch):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     image = bpy.data.images.new("Local Cutout", width=64, height=48, alpha=True)
     source_rgba = np.ones((48, 64, 4), dtype=np.float32)
@@ -359,6 +359,7 @@ def test_local_cutout_builds_from_blender_image_pixels_without_a_job():
     )
     source_bounds = image_data.image_empty_bounds(source)
 
+    monkeypatch.setattr(cutout_main, "configured_cutout_boundary_padding", lambda _: 0.0)
     with patch.object(
         image_data,
         "image_rgba",
@@ -366,14 +367,14 @@ def test_local_cutout_builds_from_blender_image_pixels_without_a_job():
     ) as read_rgba:
         rgba = image_data.image_rgba(image)
         selection_mask = cutout_geometry.cutout_selection_mask(rgba, selection_path, alpha_threshold=0.5)
+        target = cutout_main.CutoutTarget.bind(bpy.context, source)
         cutout_main.create_cutout_shape(
-            bpy.context,
-            cutout_main.CutoutSource.capture(bpy.context, source, selection_mask.bounds, rgba),
+            target,
+            cutout_main.CutoutSource.capture(source, selection_mask.bounds, rgba, target.compensation),
             "FLAT",
             0.1,
             selection_mask,
             alpha_threshold=0.5,
-            boundary_padding=0.0,
         )
 
     read_rgba.assert_called_once_with(image)
@@ -464,6 +465,62 @@ def test_cutout_uses_pending_empty_transform(api_source):
     obj = anyimage.cutout(api_source).wait()
     np.testing.assert_allclose(obj.location, (4, 5, 6), atol=1e-5)
     assert bpy.context.object == first and first.select_get() and not obj.select_get()
+
+
+@pytest.mark.parametrize("edition", ["full", "lite"])
+def test_queued_cutout_uses_original_placement_and_settings_but_latest_image(api_source, edition):
+    from anyimage.features.cutout import operators
+
+    scene = bpy.context.scene
+    scene.frame_set(17)
+    scene.anyimage_settings.cutout_alpha_threshold = .3
+    collection = bpy.data.collections.new("Destination")
+    scene.collection.children.link(collection)
+    bpy.context.view_layer.active_layer_collection = bpy.context.view_layer.layer_collection.children[collection.name]
+    api_source.location = (1, 2, 3)
+    replacement = bpy.data.images.new("Edited", 64, 64, alpha=True)
+    replacement.pixels.foreach_set(np.full(64 * 64 * 4, .5, dtype=np.float32))
+
+    def edit():
+        yield
+        api_source.data = replacement
+
+    anyimage.runtime.submit(edit())
+    cutout = anyimage.cutout if edition == "full" else operators.cutout
+    job = cutout(api_source)
+    assert job.state == "queued"
+    scene.frame_set(2)
+    scene.anyimage_settings.cutout_alpha_threshold = .9
+    api_source.location = (10, 20, 30)
+    other = bpy.data.scenes.new("Other")
+    bpy.context.window.scene = other
+    with patch.object(operators, "current_frame", wraps=operators.current_frame) as read:
+        obj = job.wait()
+    read.assert_called_once_with(api_source, 17)
+    assert obj.users_collection == (collection,)
+    assert obj.active_material.name == replacement.name
+    np.testing.assert_allclose(obj.location, (1, 2, 3), atol=1e-5)
+    assert bpy.context.scene == other and bpy.context.object is None
+
+
+def test_queued_cutout_rejects_collection_moved_to_another_scene(api_source):
+    scene = bpy.context.scene
+    collection = bpy.data.collections.new("Destination")
+    scene.collection.children.link(collection)
+    bpy.context.view_layer.active_layer_collection = bpy.context.view_layer.layer_collection.children[collection.name]
+    other = bpy.data.scenes.new("Other")
+
+    def move_collection():
+        yield
+        scene.collection.children.unlink(collection)
+        other.collection.children.link(collection)
+
+    anyimage.runtime.submit(move_collection())
+    job = anyimage.cutout(api_source)
+    bpy.context.window.scene = other
+    with pytest.raises(RuntimeError, match="cutout collection is no longer available"):
+        job.wait()
+    assert not collection.objects
 
 
 @pytest.mark.parametrize("gesture,mode", [("LASSO", "BALLOON"), ("POLYLINE", "SHELL")])
@@ -615,8 +672,8 @@ def test_cutout_api_rejects_invalid_input_before_ai_or_scene_changes(api_source)
     assert list(bpy.context.scene.objects) == [api_source]
 
 
-@pytest.mark.parametrize("switch_selection", [False, True])
-def test_job_creates_cutout_after_source_is_deleted(tmp_path, monkeypatch, switch_selection):
+@pytest.mark.parametrize("switch", ["none", "selection", "scene"])
+def test_job_creates_cutout_after_source_is_deleted(tmp_path, monkeypatch, switch):
     from types import SimpleNamespace
     from anyimage.common.image_target import object_image_texture
     from anyimage.features.cutout import ai_operators
@@ -629,19 +686,20 @@ def test_job_creates_cutout_after_source_is_deleted(tmp_path, monkeypatch, switc
     bpy.context.scene.view_settings.view_transform = "AgX"
     prefs = SimpleNamespace(color_compensation=.6)
     monkeypatch.setattr("anyimage.preferences.addon_preferences", lambda context=None: prefs)
-    expected = image_data.image_rgba(create_material_color_image(image))[0, 0]
+    compensation = color_compensation(bpy.context.scene)
+    expected = image_data.image_rgba(create_material_color_image(image, compensation=compensation))[0, 0]
     owner = bpy.data.objects.new("Cutout placement", None)
     owner.empty_display_type = "IMAGE"
     owner.data = image
     owner.location = (2, 3, 4)
     bpy.context.collection.objects.link(owner)
+    destination = bpy.context.collection
     bpy.context.view_layer.update()
-    rgba = image_data.image_rgba(image)
-    selection = cutout_geometry.cutout_selection_mask(rgba, SelectionPath(((4, 4), (28, 4), (28, 28), (4, 28))))
+    path = SelectionPath(((4, 4), (28, 4), (28, 28), (4, 28)))
     op = image_job_state(ai_operators.CutoutAI,
+                         source_object_name=owner.name, selection_path_json=path.to_json(),
                          shape="FLAT", model="MOGE2_VITS_NORMAL", edge_length=.1, alpha_threshold=.25, fine_outline=False,
                          boundary_padding=0, gesture="LASSO", report=lambda *_: None)
-    monkeypatch.setattr(ai_operators, "read_cutout_selection", lambda *_: (owner, rgba, selection))
     monkeypatch.setattr(ai_operators, "geometry_job_parameters", lambda *args: {})
     monkeypatch.setattr(image_data, "pixel_digest", lambda _: pytest.fail("Cutout scanned the image for validation"))
     origin = next(area for area in bpy.context.screen.areas if area.type == "VIEW_3D")
@@ -649,15 +707,24 @@ def test_job_creates_cutout_after_source_is_deleted(tmp_path, monkeypatch, switc
     other.type = "VIEW_3D"
     with bpy.context.temp_override(area=origin):
         op._window, op._area, op._region = bpy.context.window, origin, bpy.context.region
-        steps = op.run(bpy.context)
+        queued_image = bpy.data.images.new("Transparent while queued", 32, 32, alpha=True)
+        owner.data = queued_image
+        op.bind(bpy.context)
+        prefs.color_compensation = 0
+        bpy.context.scene.view_settings.view_transform = "Standard"
+        owner.data = image
+        bpy.data.images.remove(queued_image)
+        owner.location = (20, 30, 40)
+        bpy.context.view_layer.update()
+        steps = op.run()
         assert next(steps).name == "generate_cutout_artifacts"
     assert origin.spaces.active.shading.type == "SOLID"
     try:
-        prefs.color_compensation = 0
-        bpy.context.scene.view_settings.view_transform = "Standard"
         bpy.data.objects.remove(owner, do_unlink=True)
         bpy.data.images.remove(image)
-        if switch_selection:
+        if switch == "scene":
+            bpy.context.window.scene = bpy.data.scenes.new("Other")
+        if switch != "none":
             selected = bpy.data.objects.new("Other", None)
             bpy.context.collection.objects.link(selected)
             bpy.context.view_layer.objects.active = selected
@@ -666,12 +733,13 @@ def test_job_creates_cutout_after_source_is_deleted(tmp_path, monkeypatch, switc
         Image.new("RGB", (24, 24), (128, 128, 255)).save(normal)
         bpy.ops.ed.undo_push(message="Source deleted")
         with bpy.context.temp_override(area=other):
-            with op._step_context(bpy.context):
+            with op._step_context():
                 list(resume_job(steps, SimpleNamespace(file=lambda _: normal)))
             assert other.spaces.active.shading.type == "SOLID"
-            assert origin.spaces.active.shading.type == "MATERIAL"
+            assert origin.spaces.active.shading.type == ("SOLID" if switch == "scene" else "MATERIAL")
         obj = bpy.data.objects["Cutout placement"]
-        if switch_selection:
+        assert obj.users_collection == (destination,)
+        if switch != "none":
             assert bpy.context.object == selected and selected.select_get() and not obj.select_get()
         else:
             assert bpy.context.object == obj

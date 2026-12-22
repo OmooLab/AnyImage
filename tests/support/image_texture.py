@@ -54,14 +54,15 @@ def texture_context(node, **space_options):
             edit_tree=node.id_data, id=bpy.data.materials["Texture material"], **space_options,
         ),
         object=None,
-        scene=SimpleNamespace(anyimage_settings=SimpleNamespace()),
+        scene=SimpleNamespace(anyimage_settings=SimpleNamespace(), frame_current=bpy.context.scene.frame_current),
+        view_layer=bpy.context.view_layer,
     )
 
 
 def capture_frame(context):
     """Bind the edit target and read its displayed frame."""
     target = ImageEditTarget.bind(context)
-    with current_frame(target.owner) as image:
+    with current_frame(target.owner, context.scene.frame_current) as image:
         return target, image_rgba(image)
 
 

@@ -17,16 +17,18 @@ SEQUENCE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".exr"}
 
 
 @contextmanager
-def current_frame(owner):
+def current_frame(owner, scene_frame):
     """Read the displayed frame without changing the owner's image or playback."""
     image = owner_image(owner)
+    if image is None:
+        raise ValueError("The source image is no longer available")
     if not is_animated_image(image):
         yield image
         return
 
     path = media_path(image)
     user = owner.image_user
-    number = playback_frame(image_user_settings(owner))
+    number = playback_frame(image_user_settings(owner), scene_frame)
     if not user.use_auto_refresh and user.frame_current > 0:
         number = user.frame_current
     if image.source == "SEQUENCE":
@@ -236,7 +238,6 @@ def load_sequence(first, source_image):
 def save_frames(target, source, frames, operation=None, *, show_alpha=False, progress_label="Saving frames"):
     """Save byte RGBA or linear float frames and commit the completed sequence."""
     count = source["count"]
-    target.validate_binding()
     result_playback(target.owner, source)
     label = bpy.app.translations.pgettext_iface(progress_label)
     linear = source["format"].is_float
@@ -248,7 +249,6 @@ def save_frames(target, source, frames, operation=None, *, show_alpha=False, pro
             else:
                 save_color_png(pixels, path)
             yield (index + 1) / count, f"{label} {index + 1}/{count}"
-        target.validate_binding()
         timing = result_playback(target.owner, source)
         target.commit(load_sequence(paths[0], target.image), timing=timing, show_alpha=show_alpha)
 

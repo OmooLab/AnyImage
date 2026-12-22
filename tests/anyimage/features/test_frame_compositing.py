@@ -9,6 +9,12 @@ from anyimage.features.frame import compositing
 from anyimage.features.frame.projection import frame_source_projection
 
 
+def render_pixels(sources, quad, size):
+    for _, pixels in compositing.composite_frame_blocks(sources, quad, size):
+        pass
+    return pixels
+
+
 def frame_pixel_source(rgba, *, bounds=(-1, 1, -1, 1), depth=1, slope=0,
                       active=True, name="Active", region_size=None):
     rgba = np.asarray(rgba, dtype=np.float32)
@@ -32,13 +38,13 @@ class FrameCompositingTest(unittest.TestCase):
         top = frame_pixel_source(np.tile((0, 0, 1, .5), (2, 2, 1)), depth=1)
         for depth in (1, 2):
             bottom = frame_pixel_source(np.tile((1, 0, 0, 1), (2, 2, 1)), depth=depth, active=False)
-            result = compositing.composite_frame_pixels((top, bottom), frame, (2, 2))
+            result = render_pixels((top, bottom), frame, (2, 2))
             np.testing.assert_allclose(result, np.tile((.5, 0, .5, 1), (2, 2, 1)))
 
     def test_frame_composites_orthographic_samples_at_negative_depth(self):
         pixels = np.tile((.25, .5, .75, 1), (2, 2, 1)).astype(np.float32)
         source = frame_pixel_source(pixels, depth=-1)
-        result = compositing.composite_frame_pixels((source,), ((0, 2), (2, 2), (2, 0), (0, 0)), (2, 2))
+        result = render_pixels((source,), ((0, 2), (2, 2), (2, 0), (0, 0)), (2, 2))
         np.testing.assert_array_equal(result, pixels)
 
     def test_frame_hidden_rgb_uses_bottom_valid_depth_and_stable_ties(self):
@@ -49,29 +55,29 @@ class FrameCompositingTest(unittest.TestCase):
             with self.subTest(depth=depth):
                 bottom = frame_pixel_source(blue, depth=depth, name="A", active=False)
                 top = frame_pixel_source(red, depth=min(depth, 1.0))
-                result = compositing.composite_frame_pixels((top, bottom), frame, (2, 2))
+                result = render_pixels((top, bottom), frame, (2, 2))
                 np.testing.assert_allclose(result, blue)
         middle = frame_pixel_source(red, name="B", active=False)
         bottom = frame_pixel_source(blue, name="A", active=False)
         top = frame_pixel_source(red)
-        result = compositing.composite_frame_pixels((middle, top, bottom), frame, (2, 2))
+        result = render_pixels((middle, top, bottom), frame, (2, 2))
         np.testing.assert_allclose(result, blue)
         bottom["screen_to_source"][0, 2] += 0.5
-        result = compositing.composite_frame_pixels(
+        result = render_pixels(
             (top, bottom), frame, (2, 2)
         )
         np.testing.assert_allclose(result[:, 0], blue[:, 0])
         np.testing.assert_allclose(result[:, 1], red[:, 1])
         bottom["perspective"] = True
         bottom["depth_plane"][2] = -1.0
-        result = compositing.composite_frame_pixels((top, bottom), frame, (2, 2))
+        result = render_pixels((top, bottom), frame, (2, 2))
         np.testing.assert_allclose(result, red)
 
     def test_frame_hidden_rgb_tracks_crossing_planes(self):
         bottom = frame_pixel_source(np.tile((0, 0, 1, 0), (2, 2, 1)), active=False)
         top = frame_pixel_source(np.tile((1, 0, 0, 0), (2, 2, 1)))
         bottom["depth_plane"][:] = (-2, 0, 2)
-        result = compositing.composite_frame_pixels(
+        result = render_pixels(
             (top, bottom), ((0, 2), (2, 2), (2, 0), (0, 0)), (2, 2)
         )
         np.testing.assert_allclose(result[:, 0], np.tile((0, 0, 1, 0), (2, 1)))
@@ -84,7 +90,7 @@ class FrameCompositingTest(unittest.TestCase):
             red[..., 3] = (0, 0.25, 0.5, 0.75, 1)
             sources = (frame_pixel_source(blue, depth=2, active=False),
                        frame_pixel_source(red))
-            result = compositing.composite_frame_pixels(
+            result = render_pixels(
                 sources, ((0, 2), (5, 2), (5, 0), (0, 0)), (5, 2)
             )
             alpha = red[..., 3] + bottom_alpha * (1 - red[..., 3])
@@ -104,7 +110,7 @@ class FrameCompositingTest(unittest.TestCase):
             frame_pixel_source(red, depth=2, active=False),
             frame_pixel_source(blue),
         )
-        result = compositing.composite_frame_pixels(
+        result = render_pixels(
             sources, ((0, 2), (6, 2), (6, 0), (0, 0)), (6, 2)
         )
         red_alpha = red[..., 3:4]
@@ -120,7 +126,7 @@ class FrameCompositingTest(unittest.TestCase):
         foreground = frame_pixel_source(
             np.asarray([[(1, 0, 0, 1), (0, 0, 0, 0)]])
         )
-        result = compositing.composite_frame_pixels(
+        result = render_pixels(
             (foreground, white), ((0, 1), (2, 1), (2, 0), (0, 0)), (1, 1)
         )
         np.testing.assert_allclose(result[0, 0], (1, 0.5, 0.5, 0.5))
@@ -133,7 +139,7 @@ class FrameCompositingTest(unittest.TestCase):
         results = []
         for rows in (1, 2, 256):
             with patch.object(projective_image, "PROJECTIVE_CHUNK_ROWS", rows):
-                results.append(compositing.composite_frame_pixels(
+                results.append(render_pixels(
                     (source,), frame, (10, 10)
                 ))
         for result in results:
@@ -143,7 +149,7 @@ class FrameCompositingTest(unittest.TestCase):
             np.testing.assert_array_equal(result[0], 0)
         transparent = np.asarray([[(1, 0, 0, 0), (0, 0, 1, 0)]], dtype=np.float32)
         source = frame_pixel_source(transparent)
-        framed = compositing.composite_frame_pixels(
+        framed = render_pixels(
             (source,), ((0, 1), (2, 1), (2, 0), (0, 0)), (1, 1)
         )
         np.testing.assert_allclose(framed[0, 0], (0.5, 0, 0.5, 0))
@@ -153,14 +159,14 @@ class FrameCompositingTest(unittest.TestCase):
         np.testing.assert_allclose(sampled, ((0.5, 0, 0.5, 0), (0, 0, 0, 0)))
         transparent[0, 0, 3] = 1
         source = frame_pixel_source(transparent)
-        framed = compositing.composite_frame_pixels(
+        framed = render_pixels(
             (source,), ((0, 1), (2, 1), (2, 0), (0, 0)), (1, 1)
         )
         np.testing.assert_allclose(framed[0, 0], (0.5, 0, 0.5, 0.5))
 
 
 def render(sources, size=(1, 1)):
-    return compositing.composite_frame_pixels(
+    return render_pixels(
         sources, ((0, 1), (1, 1), (1, 0), (0, 0)), size
     )
 

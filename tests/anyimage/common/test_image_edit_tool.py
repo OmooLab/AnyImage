@@ -54,7 +54,7 @@ class ImageEditToolTest(BlenderTestCase):
         outside = SimpleNamespace(value="PRESS", mouse_region_x=100, mouse_region_y=130)
         self.assertIs(self.image_interaction.clicked_image_source(context, center), source)
         self.assertIsNone(self.image_interaction.clicked_image_source(context, outside))
-        context.scene = SimpleNamespace(anyimage_settings=SimpleNamespace(
+        context.scene = SimpleNamespace(frame_current=1, anyimage_settings=SimpleNamespace(
             cutout_gesture="POLYLINE", mask_gesture="POLYLINE", mask_mode="SUBTRACT", mask_radius=25,
         ))
         with patch.object(self.fake_bpy.types, "SpaceView3D", Mock(), create=True), \

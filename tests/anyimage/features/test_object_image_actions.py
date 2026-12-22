@@ -59,11 +59,47 @@ def test_pending_edits_follow_shared_material_replacement(tmp_path):
     first = ImageEditTarget.bind(_context(first_owner))
     second = ImageEditTarget.bind(_context(first_owner))
     commit_upscale(first, tmp_path)
+    object_image_texture(second_owner).name = "Other object's texture"
     commit_upscale(second, tmp_path)
     assert first_owner.active_material != material
     assert second_owner.active_material == material
     assert object_image_texture(second_owner).image == image
     assert tuple(object_image_texture(first_owner).image.size) == (8, 6)
+
+
+def test_pending_edits_follow_duplicated_texture_after_material_copy():
+    material, image = _material()
+    _image_object(material, "Other")
+    obj = _image_object(material)
+    tree = material.node_tree
+    pending = ImageEditTarget.bind(_context(obj))
+    original = pending.owner
+    for node in tree.nodes:
+        node.select = node == original
+    tree.nodes.active = original
+    area = next(area for area in bpy.context.screen.areas if area.type == "VIEW_3D")
+    area.ui_type = "ShaderNodeTree"
+    with bpy.context.temp_override(area=area):
+        assert bpy.ops.node.duplicate() == {"FINISHED"}
+    duplicate = tree.nodes.active
+    assert duplicate != original
+    assert ImageEditTarget.bind(_context(obj)).owner == pending.owner == original
+    for link in list(tree.links):
+        if link.from_node == original:
+            tree.links.new(duplicate.outputs[link.from_socket.name], link.to_socket)
+
+    first = ImageEditTarget.bind(_context(obj))
+    second = ImageEditTarget.from_source(obj, bpy.context.scene)
+    assert first.owner == second.owner == duplicate
+    first_result = first.commit(bpy.data.images.new("First", width=8, height=6))
+    assert second.image == first_result
+    second.commit(bpy.data.images.new("Second", width=16, height=12))
+    assert tuple(object_image_texture(obj).image.size) == (16, 12)
+    assert obj.active_material.node_tree.nodes[original.name].image == image
+    copied_tree = obj.active_material.node_tree
+    copied_tree.nodes.remove(copied_tree.nodes[duplicate.name])
+    with pytest.raises(RuntimeError, match="no longer available"):
+        _ = second.image
 
 
 @pytest.mark.parametrize("kind", ["PLAIN", "PANORAMA", "SHADELESS"])
@@ -78,7 +114,7 @@ def test_marked_object_resolves_material_color(kind):
     assert target.object_owner == obj
     assert target.material == material
     assert target.material_slot == 0
-    target.validate_binding()
+    assert target.image == color
 
 
 def test_ordinary_object_uses_first_texture_of_current_material():
@@ -102,7 +138,7 @@ def test_ordinary_object_uses_first_texture_of_current_material():
     assert image_edit_owner(context) == texture
     assert not material.texture_paint_images
     target = ImageEditTarget.bind(context)
-    target.validate_binding()
+    assert target.owner == texture
     bpy.context.tool_settings.image_paint.mode = "MATERIAL"
     material.paint_active_slot = 1
     tree.nodes.active = other
@@ -133,13 +169,7 @@ def test_object_color_target_survives_shader_edits(edit):
         tree.links.clear()
     else:
         tree.nodes.remove(shader)
-    if edit == "reroute":
-        assert object_image_texture(obj).image == color
-        target.validate_binding()
-    else:
-        assert object_image_texture(obj) is None
-        with pytest.raises(RuntimeError):
-            target.validate_binding()
+    assert target.image == color
 
 
 def test_object_target_rejects_changed_material_slot():
@@ -150,7 +180,7 @@ def test_object_target_rejects_changed_material_slot():
     obj.material_slots[0].material = replacement
 
     with pytest.raises(RuntimeError, match="no longer available"):
-        target.validate_binding()
+        _ = target.image
 
 
 @pytest.mark.parametrize("sharing", ["material", "image"])

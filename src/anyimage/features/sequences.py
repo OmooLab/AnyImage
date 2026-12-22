@@ -9,24 +9,27 @@ from ..runtime import JobOperator, runtime
 from ..common.animation import animation_source, movie_frames, save_frames, sequence_input_ready
 from ..common.image import is_image_empty, owner_image
 from ..common.image_target import ImageEditTarget, image_edit_owner, push_edit_undo
+from ..common.jobs import submit_failed
 
 
 def extract_frames(target, *, on_done=None):
     """Return a Job replacing a movie with a PNG sequence on the submitted object or node."""
-    return runtime.submit(_extract_frames_job(target), on_done=on_done)
+    try:
+        binding = ImageEditTarget.from_source(target, bpy.context.scene)
+    except Exception as error:
+        return submit_failed(error, on_done)
+    return runtime.submit(_extract_frames(binding, prepare_undo=True), on_done=on_done)
 
 
-def _extract_frames_job(source):
-    yield from _extract_frames(ImageEditTarget.from_source(source))
-    push_edit_undo(ExtractFrames.bl_label)
-    return source
-
-
-def _extract_frames(target):
-    if target.image.source != "MOVIE":
+def _extract_frames(target, *, prepare_undo=False):
+    image = target.image
+    if image.source != "MOVIE":
         raise ValueError("Expected a video")
-    clip = animation_source(target.image, target.owner)
+    clip = animation_source(image, target.owner)
     yield from save_frames(target, clip, movie_frames(clip), progress_label="Extracting Frames")
+    if prepare_undo:
+        push_edit_undo(ExtractFrames.bl_label)
+    return target.source
 
 
 class ExtractFrames(JobOperator, bpy.types.Operator):
@@ -48,8 +51,11 @@ class ExtractFrames(JobOperator, bpy.types.Operator):
             return {"CANCELLED"}
         return self.execute(context)
 
-    def run(self, context):
-        yield from _extract_frames(ImageEditTarget.bind(context))
+    def bind(self, context):
+        self._target = ImageEditTarget.bind(context)
+
+    def run(self):
+        yield from _extract_frames(self._target)
         return "Video frames extracted"
 
 

@@ -7,7 +7,6 @@ from typing import Literal
 import bpy
 
 from ...ai_preferences import configured_max_ai_input_size, cutout_model
-from ...preferences import configured_cutout_boundary_padding
 from ...properties import (
     cutout_alpha_threshold_property,
     cutout_fine_outline_property,
@@ -16,12 +15,14 @@ from ...properties import (
 from ...runtime import JobOperator, runtime
 from ...common.viewport import report_image_edit_exception
 from ...common.image_input import prepare_ai_input
+from ...common.jobs import submit_failed
 from ...common.ai import model_ready, invoke_ai_setup_if_needed, geometry_job_parameters
 from ...common.depth_geometry import load_geometry_image
-from .object import CutoutSource, create_cutout_shape
+from .object import CutoutSource, CutoutTarget, create_cutout_shape
 from .operators import (
     Cutout, CutoutGesture as SharedCutoutGesture,
-    create_local_cutout, cutout_mode, flat_and_solid_buttons, open_shape_pie, prepare_cutout, read_cutout_selection,
+    bind_cutout, cutout_mode, cutout_selection_path, flat_and_solid_buttons, local_cutout_job,
+    open_shape_pie, read_image_selection,
 )
 from .shape import CUTOUT_NODE_GROUP_NAMES, DEPTH_CUTOUT_SHAPES
 
@@ -39,42 +40,43 @@ def cutout(source, points=None, *, shape: Literal["FLAT", "SOLID", "DEPTH_SOLID"
     generate_normal defaults to the scene setting when AI is ready. Pass an
     installed MoGe model key from ai_status() to override the tool for this job.
     """
-    def _cutout_job():
+    context = bpy.context
+    try:
         if generate_normal is not None and not isinstance(generate_normal, bool):
             raise TypeError("generate_normal must be a boolean")
-        context = bpy.context
+        inputs = bind_cutout(
+            context, source, points, CUTOUT_NODE_GROUP_NAMES, shape=shape, mode=mode, edge_length=edge_length,
+            alpha_threshold=alpha_threshold, fine_outline=fine_outline,
+        )
         settings = context.scene.anyimage_settings
         depth = shape in DEPTH_CUTOUT_SHAPES
         normal = settings.cutout_generate_normal if generate_normal is None else generate_normal
         selected = cutout_model(context, model) if depth or normal or model is not None else None
-        inputs, options = prepare_cutout(
-            source, points, CUTOUT_NODE_GROUP_NAMES, shape=shape, mode=mode, edge_length=edge_length,
-            alpha_threshold=alpha_threshold, fine_outline=fine_outline,
-        )
-        if not depth:
-            if normal and generate_normal is None and model is None:
-                normal = model_ready(selected)
-            if not normal:
-                return create_local_cutout(context, *inputs, **options)
-
-        task = create_ai_cutout(context, *inputs, model=selected, **options)
-        del inputs
-        return (yield from task)
-
-    return runtime.submit(_cutout_job(), on_done=on_done)
+        if not depth and normal and generate_normal is None and model is None:
+            normal = model_ready(selected)
+        if depth or normal:
+            steps = create_ai_cutout(
+                **inputs, parameters=geometry_job_parameters(context, selected),
+                max_input_size=configured_max_ai_input_size(context),
+            )
+        else:
+            steps = local_cutout_job(**inputs)
+    except Exception as error:
+        return submit_failed(error, on_done)
+    return runtime.submit(steps, on_done=on_done)
 
 
-def create_ai_cutout(context, source, rgba, selection, *, shape, mode, model, edge_length,
-                     alpha_threshold, fine_outline, report=None):
+def create_ai_cutout(*, target, source, path, shape, mode, edge_length, alpha_threshold, fine_outline,
+                     parameters, max_input_size, report=None, prepared=None):
     """Generate geometry textures and return the finished Blender object."""
-    boundary_padding = configured_cutout_boundary_padding(context)
-    parameters = geometry_job_parameters(context, model)
-    cutout = CutoutSource.capture(context, source, selection.bounds, rgba)
+    rgba, selection = prepared or read_image_selection(source, path, alpha_threshold, target.scene_frame)
+    del prepared
+    cutout = CutoutSource.capture(source, selection.bounds, rgba, target.compensation)
     left, top, right, bottom = selection.bounds
     with TemporaryDirectory(prefix="anyimage-input-", ignore_cleanup_errors=True) as folder:
         input_path = prepare_ai_input(
             source.data, rgba, bounds=selection.bounds,
-            path=Path(folder) / "input.npy", max_input_size=configured_max_ai_input_size(context),
+            path=Path(folder) / "input.npy", max_input_size=max_input_size,
         )
         del rgba, source
         parameters = {
@@ -86,8 +88,6 @@ def create_ai_cutout(context, source, rgba, selection, *, shape, mode, model, ed
 
         result = yield from runtime.call("generate_cutout_artifacts", parameters)
 
-    if cutout.collection != context.scene.collection and cutout.collection not in context.scene.collection.children_recursive:
-        raise RuntimeError("The cutout collection is no longer available")
     normal_image = None
     depth_image = None
     try:
@@ -102,11 +102,10 @@ def create_ai_cutout(context, source, rgba, selection, *, shape, mode, model, ed
                 result.file("depth"), f"{cutout.image_name}_depth.exr", packed_alpha=True, pack=False,
             )
         obj = create_cutout_shape(
-            context, cutout, shape, edge_length, selection,
+            target, cutout, shape, edge_length, selection,
             depth_image=depth_image, intrinsics=intrinsics,
             normal_image=normal_image, alpha_threshold=alpha_threshold,
-            fine_outline=fine_outline, boundary_padding=boundary_padding,
-            mode=mode, report=report,
+            fine_outline=fine_outline, mode=mode, report=report,
         )
         if normal_image is None and report is not None:
             report({"WARNING"}, "The normal texture is missing; the shape was created without it")
@@ -134,35 +133,41 @@ class CutoutAI(JobOperator, bpy.types.Operator):
     alpha_threshold: cutout_alpha_threshold_property()
     fine_outline: cutout_fine_outline_property()
 
-    _input = None
-
-    def _read_input(self, context):
-        selection = read_cutout_selection(self, CUTOUT_NODE_GROUP_NAMES)
-        return selection, cutout_model(context, self.model or None)
+    _selection = None
 
     def invoke(self, context, event):
         try:
-            selection, model = self._read_input(context)
+            model = cutout_model(context, self.model or None)
+            # An immediately runnable selection can warn before opening AI setup.
+            if not runtime.jobs:
+                self._source, self._path = cutout_selection_path(self, CUTOUT_NODE_GROUP_NAMES)
+                self._selection = read_image_selection(
+                    self._source, self._path, self.alpha_threshold, context.scene.frame_current,
+                )
         except (OSError, RuntimeError, TypeError, ValueError) as error:
             report_image_edit_exception(self, error)
             return {"CANCELLED"}
         setup = invoke_ai_setup_if_needed(self, model)
         if setup is not None:
             return setup
-        self._input = selection, model
         return self.execute(context)
 
-    def run(self, context):
-        selection, model = self._input or self._read_input(context)
-        self._input = None
-        task = create_ai_cutout(
-            context, *selection, model=model,
+    def bind(self, context):
+        model = cutout_model(context, self.model or None)
+        if self._selection is None:
+            self._source, self._path = cutout_selection_path(self, CUTOUT_NODE_GROUP_NAMES)
+        self._inputs = dict(
+            target=CutoutTarget.bind(context, self._source), source=self._source, path=self._path,
+            parameters=geometry_job_parameters(context, model), max_input_size=configured_max_ai_input_size(context),
             shape=self.shape, mode=cutout_mode(self.gesture), edge_length=self.edge_length,
-            alpha_threshold=self.alpha_threshold, fine_outline=self.fine_outline, report=self.report,
+            alpha_threshold=self.alpha_threshold, fine_outline=self.fine_outline,
         )
-        del selection
+
+    def run(self):
+        task = create_ai_cutout(**self._inputs, prepared=self._selection, report=self.report)
+        self._selection = None
         yield from task
-        return f"{self.shape.replace('_', ' ').title()} is ready"
+        return f"{self._inputs['shape'].replace('_', ' ').title()} is ready"
 
 
 class CutoutGesture(SharedCutoutGesture):

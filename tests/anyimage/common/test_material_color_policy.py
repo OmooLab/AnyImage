@@ -38,7 +38,7 @@ def test_color_compensation(color_data, monkeypatch, factor):
     source = bpy.data.images.new("Source", width=2, height=1, alpha=True)
     source.pixels.foreach_set([1, .4, .8, .5, .6, .3, .1, 0])
     rgba = images.image_rgba(source)
-    result = color_images.create_material_color_image(source)
+    result = color_images.create_material_color_image(source, compensation=color_images.color_compensation(bpy.context.scene))
     np.testing.assert_array_equal(images.image_rgba(source), rgba)
     assert result.packed_file
     if not factor:
@@ -83,7 +83,7 @@ def test_material_pixels_survive_pack_and_library_reload(color_data, tmp_path, k
     owner = bpy.data.objects.new("Color source owner", None)
     owner.empty_display_type = "IMAGE"
     owner.data = source
-    result = color_images.create_material_color_image(source)
+    result = color_images.create_material_color_image(source, compensation=color_images.color_compensation(bpy.context.scene))
     np.testing.assert_array_equal(images.image_pixels(source), before)
     expected = images.image_pixels(result)
     selected = (result.colorspace_settings.name, result.alpha_mode)
@@ -118,7 +118,9 @@ def test_material_configures_the_image_selected_by_its_caller(color_data, with_n
         key: (image.colorspace_settings.name, image.alpha_mode, images.image_pixels(image))
         for key, image in data_textures.items()
     }
-    color = color_images.create_material_color_image(source, (0, 0, 2, 2), images.image_rgba(source))
+    color = color_images.create_material_color_image(
+        source, (0, 0, 2, 2), images.image_rgba(source), compensation=color_images.color_compensation(bpy.context.scene),
+    )
     first = material.create_image_material(color, **data_textures)
     original_color = color_texture(first)
     assert original_color.colorspace_settings.name == "Linear Rec.709"

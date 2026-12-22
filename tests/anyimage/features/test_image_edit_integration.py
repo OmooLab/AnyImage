@@ -15,15 +15,23 @@ from anyimage.features.frame import operators as edit_frame
 
 
 def test_frame_job_receives_drag_bounds_through_blender(monkeypatch):
-    active = SimpleNamespace(data=SimpleNamespace(source="FILE"))
-    monkeypatch.setattr(edit_frame, "selected_frame_sources", lambda context: (active,))
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    active = bpy.data.objects.new("Active", None)
+    active.empty_display_type = "IMAGE"
+    active.data = bpy.data.images.new("Frame", width=2, height=2)
+    bpy.context.collection.objects.link(active)
+    active.select_set(True)
+    bpy.context.view_layer.objects.active = active
+    projection = Mock(return_value={})
+    monkeypatch.setattr(edit_frame, "bind_frame_projection", projection)
     frames = ((i / 2, "Frame Images") for i in (1, 2))
     composite = Mock(return_value=frames)
-    monkeypatch.setattr(edit_frame, "apply_frame", composite)
+    monkeypatch.setattr(edit_frame, "_composite_frame", composite)
     bpy.utils.register_class(edit_frame.Frame)
     try:
         assert bpy.ops.anyimage.frame("EXEC_DEFAULT", True, bounds=(25, 4, 2, 16)) == {"FINISHED"}
-        assert composite.call_args.args[2] == ((2, 16), (25, 16), (25, 4), (2, 4))
+        assert projection.call_args.args[2] == ((2, 16), (25, 16), (25, 4), (2, 4))
+        assert composite.call_args.args[2] == (active,)
         assert list(frames) == []
     finally:
         bpy.utils.unregister_class(edit_frame.Frame)
@@ -76,7 +84,6 @@ def test_frame_drag_requires_the_same_selected_sources(monkeypatch, change):
 def apply_frame(monkeypatch, objects, frame, size):
     """Use the actual color and image transaction with deterministic viewport geometry."""
     context = SimpleNamespace(
-        active_object=objects[-1],
         region=SimpleNamespace(width=size[0], height=size[1]),
         region_data=SimpleNamespace(
             perspective_matrix=Matrix.Identity(4), view_matrix=Matrix.Identity(4),
@@ -86,8 +93,11 @@ def apply_frame(monkeypatch, objects, frame, size):
     monkeypatch.setattr(edit_frame, "configured_max_frame_resolution", lambda _: max(size))
     monkeypatch.setattr(edit_frame, "frame_output_size", lambda *_: size)
     monkeypatch.setattr(edit_frame, "frame_result_transform", lambda *_: (Matrix.Identity(4), 2.0))
-    assert list(edit_frame.apply_frame(context, objects, frame)) == []
-    return context.active_object.data
+    scene = bpy.context.scene
+    projection = edit_frame.bind_frame_projection(context, objects, frame)
+    steps = edit_frame._composite_frame(scene, scene.frame_current, objects, **projection)
+    assert list(steps) == []
+    return objects[-1].data
 
 
 @pytest.mark.parametrize("shared", [False, True])
@@ -139,7 +149,7 @@ def test_mask_frame_mask_extend_preserves_packed_hidden_rgb(monkeypatch):
     selection = SelectionMask(np.ones((4, 4), dtype=np.float32), (0, 0, 4, 4))
     operator = SimpleNamespace(mode="SUBTRACT", report=lambda *_args: None)
     assert edit_mask.Mask._apply_mask(
-        operator, SimpleNamespace(), source, selection
+        operator, bpy.context, source, selection
     ) == {"FINISHED"}
     result = apply_frame(
         monkeypatch, (source,), ((0, 4), (4, 4), (4, 0), (0, 0)), (4, 4),
@@ -155,7 +165,7 @@ def test_mask_frame_mask_extend_preserves_packed_hidden_rgb(monkeypatch):
     assert result.alpha_mode == "STRAIGHT"
     operator.mode = "EXTEND"
     assert edit_mask.Mask._apply_mask(
-        operator, SimpleNamespace(), source, selection
+        operator, bpy.context, source, selection
     ) == {"FINISHED"}
     restored = image_data.image_rgba(source.data)
     np.testing.assert_allclose(restored[..., :3], expected[..., :3], atol=1 / 255)
@@ -204,7 +214,7 @@ def test_frame_restored_alpha_keeps_foreground_blended_into_white(monkeypatch):
     selection = SelectionMask(np.ones((2, 6), dtype=np.float32), (0, 0, 6, 2))
     operator = SimpleNamespace(mode="EXTEND", report=lambda *_args: None)
     assert edit_mask.Mask._apply_mask(
-        operator, SimpleNamespace(), front, selection
+        operator, bpy.context, front, selection
     ) == {"FINISHED"}
     restored = image_data.image_rgba(front.data)
     np.testing.assert_allclose(restored[..., :3], expected, atol=1 / 255)
@@ -240,7 +250,7 @@ def test_brush_release_commits_one_packed_image_without_touching_shared_source()
     operator = SimpleNamespace(mode="SUBTRACT", report=lambda *_args: None)
     status = edit_mask.Mask._apply_mask(
         operator,
-        SimpleNamespace(),
+        bpy.context,
         source,
         selection_mask,
     )

@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 
 import bpy
 
-from ...common.color_image import create_material_color_image
+from ...common.color_image import color_compensation, create_material_color_image
 from ...common.image import display_dimensions
 
 CLIPBOARD_TEXTURE_PROPERTY = "anyimage_clipboard_texture"
@@ -32,7 +32,7 @@ def set_tool_texture(context, image):
     texture, is_new = None, False
     try:
         if not image.is_float:
-            brush_image = create_material_color_image(image)
+            brush_image = create_material_color_image(image, compensation=color_compensation(context.scene))
             image = brush_image
         if not image.packed_file:
             image.pack()

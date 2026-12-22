@@ -11,7 +11,7 @@ from tests.support.image_texture import capture_frame, image_job_state, next_cal
 
 
 @pytest.mark.parametrize("change", ["pixels", "colorspace", "alpha_mode"])
-def test_in_place_edits_share_the_same_job_target(texture, tmp_path, change):
+def test_target_accepts_in_place_edits(texture, tmp_path, change):
     old = targets.ImageEditTarget.bind(texture_context(texture))
     if change == "pixels":
         texture.image.pixels[0] = 0.9
@@ -20,11 +20,9 @@ def test_in_place_edits_share_the_same_job_target(texture, tmp_path, change):
         texture.image.colorspace_settings.name = "Non-Color"
     else:
         texture.image.alpha_mode = "CHANNEL_PACKED"
-    current = targets.ImageEditTarget.bind(texture_context(texture))
-    assert current is old
     old.commit(load_upscale_result(old.image, write_result(tmp_path), tmp_path, output_size=(8, 6)), prepare_undo=True)
     assert tuple(texture.image.size) == (8, 6)
-    current.validate_binding()
+    assert old.image == texture.image
 
 
 def test_target_uses_edit_tree_and_survives_renaming(texture, tmp_path):
@@ -92,12 +90,13 @@ def test_invalid_node_context_does_not_fall_back_to_empty(texture, invalid):
         targets.ImageEditTarget.bind(context)
 
 
-@pytest.mark.parametrize("change", ["delete", "recreate", "rebind", "delete_material", "delete_image", "identity"])
-def test_target_rejects_changed_identity_before_loading_result(texture, change):
+@pytest.mark.parametrize("change", ["delete", "recreate", "delete_material", "delete_image", "identity"])
+def test_target_rejects_missing_container_or_image_before_loading_result(texture, change):
     job = image_job_state(Upscale)
-    steps = job.run(texture_context(texture))
     with patch("anyimage.features.upscale.model_job_parameters", return_value={}):
-        next_call(steps)
+        job.bind(texture_context(texture))
+    steps = job.run()
+    next_call(steps)
     original = texture.image
     tree = texture.id_data
     if change in {"delete", "recreate"}:
@@ -107,8 +106,6 @@ def test_target_rejects_changed_identity_before_loading_result(texture, change):
             replacement = tree.nodes.new("ShaderNodeTexImage")
             replacement.name = name
             replacement.image = original
-    elif change == "rebind":
-        texture.image = bpy.data.images.new("Replacement", width=2, height=2)
     elif change == "delete_material":
         bpy.data.materials.remove(bpy.data.materials["Texture material"])
     elif change == "identity":

@@ -116,6 +116,29 @@ def test_frame_projects_only_explicit_layers_and_supports_undo(source):
         np.testing.assert_array_equal(image_rgba(bpy.data.objects[name].data), original)
 
 
+@pytest.mark.parametrize("move_layer", [False, True])
+def test_still_frame_resumes_only_with_original_layers(source, monkeypatch, move_layer):
+    from anyimage.common import projective_image
+    from anyimage.features.frame import operators
+
+    monkeypatch.setattr(projective_image, "PROJECTIVE_CHUNK_ROWS", 4)
+    monkeypatch.setattr(operators, "perf_counter", iter((0.0, 0.04, 0.05)).__next__)
+    layer = image_empty("Layer")
+    original = source.data
+    pixels = image_rgba(original)
+    job = frame(source, layers=[layer])
+    assert job.state == "running" and job.progress == 0.5
+    assert source.data == original and "Layer" in bpy.data.objects
+    if move_layer:
+        bpy.context.collection.objects.unlink(layer)
+        with pytest.raises(RuntimeError, match="original scene"):
+            job.wait()
+        assert source.data == original and "Layer" in bpy.data.objects
+    else:
+        assert job.wait() == source and "Layer" not in bpy.data.objects
+        np.testing.assert_allclose(image_rgba(source.data), pixels, atol=1/255)
+
+
 def test_frame_failed_undo_snapshot_restores_dirty_sources(source):
     from unittest.mock import patch
     from anyimage.common import image_target
@@ -153,18 +176,47 @@ def test_frame_returns_sequence_owner_after_writing_all_frames(sequence, tmp_pat
         assert second.size == (8, 4) and second.getpixel((4, 2)) == (0, 0, 255, 255)
 
 
+@pytest.mark.parametrize("queued", [False, True])
+def test_frame_keeps_original_scene_and_bounds_across_scene_switch(sequence, queued):
+    from anyimage.common.image import image_size
+
+    def hold():
+        yield
+
+    scene = bpy.context.scene
+    scene.frame_set(2)
+    bounds = [0, 0, 8, 4]
+    layer = image_empty("Layer")
+    if queued:
+        anyimage.runtime.submit(hold())
+    job = frame(sequence, bounds, layers=[layer])
+    assert job.state == ("queued" if queued else "running")
+    bounds[2] = 12
+    bpy.context.window.scene = bpy.data.scenes.new("Other")
+    try:
+        other = image_empty("Other")
+        bpy.context.view_layer.objects.active = other
+        assert job.wait() == sequence
+        assert image_size(sequence.data) == (8, 4)
+        assert sequence.image_user.frame_current == 2
+        assert "Layer" not in scene.objects
+        assert bpy.context.object == other
+    finally:
+        bpy.context.window.scene = scene
+
+
 @pytest.mark.parametrize("edit", [mask, rectify])
 def test_edit_rejects_invalid_source(edit):
     with pytest.raises(ValueError, match="Image Empty"):
         edit(None, [(0, 0), (6, 0), (6, 4), (0, 4)])
 
 
-def test_frame_rejects_rebound_sequence(sequence):
+def test_frame_rejects_missing_image(sequence):
     job = frame(sequence)
-    sequence.data = bpy.data.images.new("Replacement", width=5, height=6)
-    with pytest.raises(RuntimeError, match="changed during Frame"):
+    sequence.data = None
+    with pytest.raises(RuntimeError, match="Image Empties"):
         job.wait()
-    assert sequence.data.name == "Replacement"
+    assert sequence.data is None
 
 
 def test_invalid_frame_preserves_layers(source):
@@ -177,6 +229,19 @@ def test_invalid_frame_preserves_layers(source):
     with pytest.raises(RuntimeError, match="distinct"):
         frame(source, layers=[source]).wait()
     assert source.data == original and "Layer" in bpy.data.objects
+
+
+def test_frame_binding_error_keeps_queue_order_and_callback(source):
+    def hold():
+        yield
+
+    done = []
+    first = anyimage.runtime.submit(hold(), on_done=done.append)
+    job = frame(source, (0, 0, 10**400, 10), on_done=done.append)
+    assert job.state == "queued" and not done
+    with pytest.raises(RuntimeError, match="too large"):
+        job.wait()
+    assert job.state == "failed" and done == [first, job]
 
 
 def test_cancelled_frame_preserves_sequence_and_layers(sequence):
@@ -211,12 +276,16 @@ def test_frame_preserves_objects_shared_between_scenes(source, shared):
     assert source.data == original and bpy.context.scene.objects.get("Layer") == layer
 
 
-def test_frame_rechecks_shared_layer_before_removal(sequence, tmp_path):
+@pytest.mark.parametrize("move", [False, True])
+def test_frame_rechecks_layer_scene_before_removal(sequence, tmp_path, move):
     layer = image_empty("Layer")
     original = sequence.data
     job = frame(sequence, layers=[layer])
-    bpy.data.scenes.new("Other").collection.objects.link(layer)
-    with pytest.raises(RuntimeError, match="Make a copy"):
+    other = bpy.data.scenes.new("Other")
+    other.collection.objects.link(layer)
+    if move:
+        bpy.context.collection.objects.unlink(layer)
+    with pytest.raises(RuntimeError, match="original scene" if move else "Make a copy"):
         job.wait()
-    assert sequence.data == original and len(layer.users_scene) == 2
+    assert sequence.data == original and other.objects.get("Layer") == layer
     assert not (tmp_path / "AnyImage/clip_frame").exists()

@@ -23,7 +23,7 @@ def test_rectify_preview_keeps_its_source_and_rejects_external_changes(change):
     bpy.context.collection.objects.link(source)
     rgba = image_rgba(image)
     operator = SimpleNamespace(
-        _source_object=source, _source_image=image,
+        _source_object=source, _source_image=image, scene_frame=1,
         _source_premultiplied=operators._rectify_sampling_pixels(image, rgba),
         _source_signature=image_content_signature(image, rgba),
         source_object_name=source.name, corners=(0, 0, 2, 0, 2, 2, 0, 2),
@@ -42,7 +42,7 @@ def test_rectify_preview_keeps_its_source_and_rejects_external_changes(change):
         image.alpha_mode = "CHANNEL_PACKED"
     current = source.data
     before = image_rgba(current)
-    result = operators.Rectify.execute(operator, SimpleNamespace())
+    result = operators.Rectify.execute(operator, bpy.context)
     if change == "rename":
         assert result == {"FINISHED"}
         assert operator.source_object_name == "Renamed during preview"
@@ -51,6 +51,42 @@ def test_rectify_preview_keeps_its_source_and_rejects_external_changes(change):
         assert result == {"CANCELLED"}
         assert source.data == current
         np.testing.assert_array_equal(image_rgba(current), before)
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+
+
+def test_rectify_uses_first_corner_frame_for_preview_and_confirmation(tmp_path, monkeypatch):
+    from PIL import Image
+    from anyimage.common.image import image_rgba, set_playback
+    from anyimage.features import rectify as operators
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    for index, color in enumerate(("red", "blue"), 1):
+        Image.new("RGBA", (8, 8), color).save(tmp_path / f"clip{index}.png")
+    source = bpy.data.objects.new("Sequence", None)
+    source.empty_display_type = "IMAGE"
+    source.data = bpy.data.images.load(str(tmp_path / "clip1.png"))
+    source.data.source = "SEQUENCE"
+    bpy.context.collection.objects.link(source)
+    set_playback(source, (1, 0, 2, False))
+    context = SimpleNamespace(scene=bpy.context.scene, window_manager=Mock(), window=Mock(),
+                              area=Mock(), region=SimpleNamespace(width=100, height=100), region_data=None)
+    event = SimpleNamespace(mouse_x=0, mouse_y=0, mouse_region_x=0, mouse_region_y=0)
+    operator = SimpleNamespace(_set_point_status=Mock(), _set_aspect_status=Mock(), report=Mock())
+    monkeypatch.setattr(operators, "clicked_image_source", lambda *_: source)
+    monkeypatch.setattr(operators, "start_tool_overlay", lambda *_: {"RUNNING_MODAL"})
+    monkeypatch.setattr(operators, "screen_path_to_image_pixels", lambda points, *_: points)
+    monkeypatch.setattr(operators, "create_preview_texture", lambda pixels: pixels)
+    monkeypatch.setattr(operators, "PREVIEW_TEXTURE_SIZE", 8)
+
+    context.scene.frame_set(2)
+    assert operators.Rectify.invoke(operator, context, event) == {"RUNNING_MODAL"}
+    context.scene.frame_set(1)
+    operator._points.extend([(8, 0), (8, 8), (0, 8)])
+    operators.Rectify._begin_aspect_preview(operator, context, event)
+    np.testing.assert_allclose(operator._preview_texture[4, 4], (0, 0, 1, 1), atol=1e-6)
+    assert operators.Rectify.execute(operator, context) == {"FINISHED"}
+    np.testing.assert_allclose(image_rgba(source.data)[4, 4], (0, 0, 1, 1), atol=1/255)
+    assert context.scene.frame_current == 1
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
@@ -86,12 +122,12 @@ def test_rectify_preview_and_confirm_use_the_same_linear_image(monkeypatch, floa
 
     operator = PreviewOperator(
         _source_object=source, _source_image=image, _source_signature=image_content_signature(image),
-        _source_matrix=source.matrix_world.copy(), _points=list(quad[:3]), _phase="POINTS",
+        _source_matrix=source.matrix_world.copy(), _points=list(quad[:3]), _phase="POINTS", scene_frame=1,
         _area_pointer=0, _region_pointer=0, _set_aspect_status=Mock(), _finish=Mock(),
         report=Mock(),
     )
     context = SimpleNamespace(region=SimpleNamespace(width=100, height=100), region_data=None,
-                              window=Mock(), area=Mock())
+                              window=Mock(), area=Mock(), scene=bpy.context.scene)
     event = SimpleNamespace(type="LEFTMOUSE", value="PRESS", mouse_x=0, mouse_y=4, mouse_region_x=0, mouse_region_y=4)
     monkeypatch.setattr(operators, "drawing_in_region", lambda *_: True)
     monkeypatch.setattr(operators, "screen_path_to_image_pixels", lambda *_: image_quad)

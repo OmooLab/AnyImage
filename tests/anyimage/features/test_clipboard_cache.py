@@ -112,7 +112,7 @@ def test_replacement_invalidates_cache_without_exchanging_target(clipboard, same
         incoming.pack()
     expected = images.image_pixels(incoming)
     target = actions.ClipboardImageTarget(original, owner)
-    actions.replace_pasted_image(target, incoming)
+    actions.replace_pasted_image(target, incoming, bpy.context.scene)
     assert owner.data == original and original.packed_file
     assert actions.CLIPBOARD_HASH_PROPERTY not in original
     assert actions.CLIPBOARD_CONTENT_PROPERTY not in original
@@ -134,7 +134,7 @@ def test_shared_cached_target_keeps_original_cache_and_creates_independent_resul
     pixels = images.image_pixels(original)
     baseline = original[actions.CLIPBOARD_CONTENT_PROPERTY]
     target = actions.ClipboardImageTarget(original, owner)
-    result = actions.replace_pasted_image(target, original)
+    result = actions.replace_pasted_image(target, original, bpy.context.scene)
     assert result == owner.data and result != original
     assert other.data == original and original[actions.CLIPBOARD_CONTENT_PROPERTY] == baseline
     assert packed_clipboard_image(clipboard, ".png") == (original, True)

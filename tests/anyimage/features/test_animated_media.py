@@ -11,7 +11,7 @@ import pytest
 import anyimage
 from anyimage.common import animation
 from anyimage.common.animation import animation_source, frame_range, sequence_frame
-from anyimage.common.color_image import linear_color_rgba, create_material_color_image
+from anyimage.common.color_image import color_compensation, linear_color_rgba, create_material_color_image
 from anyimage.common.color_space import srgb_to_linear_rgb
 from anyimage.common.image import image_rgba, image_size, image_user_settings, set_playback
 from anyimage.common.image_target import object_image_texture
@@ -103,7 +103,8 @@ def empty(tmp_path):
 def sequence_job(operator=RemoveBg, context=None):
     job = image_job_state(operator)
     with patch(f"{operator.__module__}.model_job_parameters", side_effect=lambda model: {"model": model}):
-        job.steps = job.run(context or bpy.context)
+        job.bind(context or bpy.context)
+        job.steps = job.run()
         job.parameters = next_call(job.steps).parameters
     return job
 
@@ -313,16 +314,19 @@ def test_animated_input_limit(request, fixture, width, monkeypatch):
     limit = "anyimage.features.upscale.configured_max_ai_input_size"
     monkeypatch.setattr(limit, lambda _: width)
     job = image_job_state(Upscale)
+    job.bind(context)
     with pytest.raises(ValueError, match="Maximum AI Input Size"):
-        next_call(job.run(context)).parameters
+        next_call(job.run())
     if fixture == "movie_texture":
         assert image_job_state(ExtractFrames, report=Mock()).execute(context) == {"FINISHED"}
     background = image_job_state(RemoveBg)
-    parameters = next_call(background.run(context)).parameters
+    background.bind(context)
+    parameters = next_call(background.run()).parameters
     assert "max_input_size" not in parameters
     assert "media" not in parameters and "alpha_mode" not in parameters
     monkeypatch.setattr(limit, lambda _: width + 1)
-    parameters = next_call(job.run(context)).parameters
+    job.bind(context)
+    parameters = next_call(job.run()).parameters
     assert "max_input_size" not in parameters
     assert len(parameters["inputs"]) == 3
 
@@ -360,7 +364,7 @@ def test_movie_texture_and_mesh_menus_offer_extraction(movie_texture):
     with patch("anyimage.ai_ui.runtime.is_ready", return_value=True):
         for context, menus in (
             (node_context, (TextureNodeMenu, TextureNodeMenuLite)),
-            (SimpleNamespace(object=mesh), (ObjectMenu, ObjectMenuLite)),
+            (SimpleNamespace(object=mesh, scene=bpy.context.scene), (ObjectMenu, ObjectMenuLite)),
         ):
             for menu in menus:
                 layout = Mock()
@@ -419,16 +423,16 @@ def test_extract_frames_keeps_original_empty_when_selection_changes(movie_textur
     clip = active_reference("Clip", original)
     clip.select_set(True)
     set_playback(clip, (7, 5, 3, False))
-    context = SimpleNamespace(object=clip, window=None, window_manager=Mock())
+    context = SimpleNamespace(object=clip, scene=bpy.context.scene, window=None, window_manager=Mock())
     operator = image_job_state(ExtractFrames, report=Mock())
-    steps = operator.run(context)
-    assert next(steps)[0] == 1 / 3
+    operator.bind(context)
+    steps = operator.run()
     clip.select_set(False)
     other.select_set(True)
     bpy.context.view_layer.objects.active = other
     bpy.context.view_layer.update()
     context.object = bpy.context.object
-    assert [progress for progress, _ in steps] == [2 / 3, 1]
+    assert [progress for progress, _ in steps] == [1 / 3, 2 / 3, 1]
     operator.report.assert_not_called()
     assert clip.data.source == "SEQUENCE"
     assert image_user_settings(clip) == (7, 5, 3, True)
@@ -447,7 +451,9 @@ def test_interrupted_extraction(movie_texture, tmp_path, existing):
         old.parent.mkdir(parents=True)
         old.write_bytes(b"old")
     for cancel in (True, False):
-        frames = image_job_state(ExtractFrames).run(bpy.context)
+        operator = image_job_state(ExtractFrames)
+        operator.bind(bpy.context)
+        frames = operator.run()
         next(frames)
         if cancel:
             frames.close()
@@ -713,10 +719,12 @@ def test_playback_keyframes_are_rejected(empty):
 def test_plane_colors_match_still(empty, tmp_path, view):
     bpy.context.scene.view_settings.view_transform = view
     still = bpy.data.images.load(str(tmp_path / "clip1003.png"), check_existing=False)
-    color = create_material_color_image(still, linear=True)
+    color = create_material_color_image(still, compensation=color_compensation(bpy.context.scene), linear=True)
     assert color.packed_file and color.colorspace_settings.name == "Linear Rec.709"
     expected = image_rgba(color)
-    steps = image_job_state(ToPlane, report=Mock()).run(bpy.context)
+    operator = image_job_state(ToPlane, report=Mock())
+    operator.bind(bpy.context)
+    steps = operator.run()
     next(steps)
     bpy.context.scene.view_settings.view_transform = "Standard" if view == "AgX" else "AgX"
     list(steps)
@@ -739,8 +747,8 @@ def test_to_plane_keeps_new_selection(request, media):
     context = SimpleNamespace(object=item, window=None, window_manager=Mock(), scene=bpy.context.scene,
                               collection=bpy.context.collection, view_layer=bpy.context.view_layer)
     operator = image_job_state(ToPlane, report=Mock())
-    steps = operator.run(context)
-    assert next(steps)[0] == 1 / 3
+    operator.bind(context)
+    steps = operator.run()
     item.select_set(False)
     image = bpy.data.images.new("Still", 4, 4)
     other = active_reference("Other", image)
@@ -749,7 +757,7 @@ def test_to_plane_keeps_new_selection(request, media):
     assert other.select_get()
     context.object = other
     context.selected_objects = [other]
-    assert [progress for progress, _ in steps] == [2 / 3, 1]
+    assert [progress for progress, _ in steps] == [1 / 3, 2 / 3, 1]
     plane = bpy.data.objects[name]
     assert object_image_texture(plane).image.source == "SEQUENCE"
     assert bpy.context.object == other and other.data == image
@@ -767,7 +775,8 @@ def test_plane_progress(empty, tmp_path, outcome):
     operator = image_job_state(ToPlane, report=Mock())
     source = empty.data
     before = set(bpy.data.images)
-    steps = operator.run(context)
+    operator.bind(context)
+    steps = operator.run()
     assert next(steps) == (1 / 3, "Converting to Plane 1/3")
     directory, = (tmp_path / "AnyImage").iterdir()
     assert len(list(directory.glob("*.exr"))) == 1 and empty.data == source
@@ -781,26 +790,24 @@ def test_plane_progress(empty, tmp_path, outcome):
         for count in (2, 3):
             assert next(steps)[0] == count / 3
             assert len(list(directory.glob("*.exr"))) == count and empty.data == source
-        if outcome != "finish":
+        if outcome not in {"finish", "replaced"}:
             if outcome == "changed":
                 empty.image_user.frame_offset += 1
             elif outcome == "refresh":
                 empty.image_user.use_auto_refresh = False
             elif outcome == "alpha":
                 source.alpha_mode = "NONE"
-            elif outcome == "replaced":
-                empty.data = source.copy()
-                source = empty.data
-                before.add(source)
             else:
                 source.colorspace_settings.name = "Non-Color"
             with pytest.raises((ValueError, RuntimeError), match="changed"):
                 next(steps)
         else:
+            if outcome == "replaced":
+                empty.data = source.copy()
             with patch.object(to_plane, "apply_material_preview"):
                 assert list(steps) == []
             assert object_image_texture(bpy.context.object).image.source == "SEQUENCE"
-    if outcome != "finish":
+    if outcome not in {"finish", "replaced"}:
         assert not directory.exists() and empty.data == source
         assert set(bpy.data.images) == before
 
@@ -845,7 +852,8 @@ def test_linear_sequence_matches_still_ai(linear_sequence, tmp_path, operator, m
     monkeypatch.setattr(onnx_ben2, "infer_alpha", lambda *_: np.full((8, 16), .4, np.float32))
     monkeypatch.setattr(onnx_upscale, "infer", lambda _, rgb, **kw: rgb)
     job = image_job_state(operator)
-    steps = job.steps = job.run(bpy.context)
+    job.bind(bpy.context)
+    steps = job.steps = job.run()
     assert next(steps)[0] == 0.5
     other_image = bpy.data.images.new("Other", 4, 4)
     other = active_reference("Other", other_image)
@@ -868,7 +876,8 @@ def test_linear_sequence_matches_still_ai(linear_sequence, tmp_path, operator, m
             still = active_reference("Still", bpy.data.images.load(str(path), check_existing=False))
             single = image_job_state(operator)
             try:
-                single_steps = single.run(bpy.context)
+                single.bind(bpy.context)
+                single_steps = single.run()
                 request = next_call(single_steps).parameters
                 np.testing.assert_array_equal(np.load(request["inputs"][0]), snapshots[index])
                 context = FakeJobContext(tmp_path / f"single{index}", call.name)
@@ -1037,8 +1046,9 @@ def test_match_color_batch(request, media, registered_color_reference, tmp_path)
     reference = create_rgba_image("Reference", np.full((4, 4, 4), (.8, .2, .1, 1)))
     bpy.context.scene.anyimage_settings.color_reference = reference
     images = set(bpy.data.images)
-    identity_mapping = "[[[0,0,0]], [[0,0]], [0], [0]]"
-    steps = MatchColorSequence.run(SimpleNamespace(mapping=identity_mapping, color=.5, lightness=0), bpy.context)
+    job = image_job_state(MatchColorSequence, color=.5, lightness=0)
+    job.bind(bpy.context)
+    steps = job.run()
     assert next(steps)[0] == (1 / 3 if movie else .5)
     steps.close()
     assert owner.data == original and set(bpy.data.images) == images
@@ -1066,19 +1076,17 @@ def test_match_color_batch(request, media, registered_color_reference, tmp_path)
     assert bpy.data.objects["Clip"].data.filepath == result_path
 
 
-def test_current_frame_reference_and_mask(empty, tmp_path):
+def test_current_frame_reference_and_mask(empty, tmp_path, registered_color_reference):
     from anyimage.features.color_match import SetColorRef
     from anyimage.features.mask import Mask
 
     bpy.context.scene.frame_set(5)
-    settings = SimpleNamespace()
-    context = SimpleNamespace(object=empty, scene=SimpleNamespace(anyimage_settings=settings))
-    assert SetColorRef.execute(Mock(), context) == {"FINISHED"}
-    ref = settings.color_reference
+    assert SetColorRef.execute(Mock(), bpy.context) == {"FINISHED"}
+    ref = bpy.context.scene.anyimage_settings.color_reference
     assert ref != empty.data and ref.packed_file and empty.data.source == "SEQUENCE"
     bpy.context.scene.frame_set(6)
     selection = SimpleNamespace(region_in=lambda alpha: (alpha, .5))
-    assert Mask._apply_mask(SimpleNamespace(mode="SET"), context, empty, selection) == {"FINISHED"}
+    assert Mask._apply_mask(SimpleNamespace(mode="SET"), bpy.context, empty, selection) == {"FINISHED"}
     assert empty.data.source not in {"MOVIE", "SEQUENCE"} and empty.data.packed_file
     np.testing.assert_allclose(image_rgba(empty.data)[0, 0] * 255, [104, 0, 87, 64], atol=1)
     assert round(image_rgba(ref)[0, 0, 0] * 255) == 103
@@ -1090,11 +1098,12 @@ def test_depth_request_freezes_current_frame(empty):
 
     bpy.context.scene.frame_set(5)
     op = image_job_state(to_depth_plane.ToDepthPlane)
-    with patch.object(to_depth_plane, "geometry_job_parameters", return_value={}):
-        steps = op.run(bpy.context)
+    with patch("anyimage.common.ai.geometry_job_parameters", return_value={}):
+        op.bind(bpy.context)
+        bpy.context.scene.frame_set(6)
+        steps = op.run()
         request = next_call(steps).parameters
     try:
-        bpy.context.scene.frame_set(6)
         assert request["output_size"] == (16, 8)
         assert np.load(request["input"])[0, 0, 0] == 103
         assert empty.data.source == "SEQUENCE"
@@ -1102,7 +1111,7 @@ def test_depth_request_freezes_current_frame(empty):
         steps.close()
 
 
-def test_unsaved_sequence_match_color_and_world(tmp_path):
+def test_unsaved_sequence_match_color_and_world(tmp_path, registered_color_reference):
     from anyimage.features.color_match import SetColorRef, MatchColorRef
     from anyimage.features.to_world import ToWorld
 
@@ -1120,7 +1129,8 @@ def test_unsaved_sequence_match_color_and_world(tmp_path):
         bpy.context.collection.objects.link(other)
         set_playback(obj, (1, 0, 2, True))
         set_playback(other, (1, 1, 1, True))
-        context = SimpleNamespace(object=obj, scene=SimpleNamespace(anyimage_settings=SimpleNamespace()))
+        bpy.context.view_layer.objects.active = obj
+        context = bpy.context
         assert not bpy.data.is_saved
         assert SetColorRef.execute(Mock(), context) == {"FINISHED"}
         bpy.context.scene.frame_set(2)
@@ -1142,7 +1152,7 @@ def test_unsaved_sequence_match_color_and_world(tmp_path):
         bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
-def test_exr_current_frame(empty, tmp_path):
+def test_exr_current_frame(empty, tmp_path, registered_color_reference):
     from anyimage.common.hdr_image import save_hdr_image
     from anyimage.features.color_match import SetColorRef
 
@@ -1153,9 +1163,7 @@ def test_exr_current_frame(empty, tmp_path):
     empty.data.source = "SEQUENCE"
     set_playback(empty, (76, 0, 2, True))
     bpy.context.scene.frame_set(77)
-    settings = SimpleNamespace()
-    context = SimpleNamespace(object=empty, scene=SimpleNamespace(anyimage_settings=settings))
-    assert SetColorRef.execute(Mock(), context) == {"FINISHED"}
-    image = settings.color_reference
+    assert SetColorRef.execute(Mock(), bpy.context) == {"FINISHED"}
+    image = bpy.context.scene.anyimage_settings.color_reference
     assert image.is_float and image.packed_file
     np.testing.assert_allclose(image_rgba(image)[0, 0], [4, .5, .25, 1], atol=.001)

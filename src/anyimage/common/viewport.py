@@ -12,9 +12,12 @@ from .selection import ImageEditWarning
 MIN_PATH_DISTANCE = 2.0
 
 
-def apply_material_preview(context, *, use_scene_world=False):
+def apply_material_preview(view_layer, *, use_scene_world=False):
     """Show the result in the invoking 3D viewport."""
-    space = getattr(context, "space_data", None)
+    context = bpy.context
+    if context.view_layer != view_layer:
+        return
+    space = context.space_data
     if space is None or space.type != "VIEW_3D":
         return
     if not getattr(addon_preferences(context), "auto_material_preview", True):

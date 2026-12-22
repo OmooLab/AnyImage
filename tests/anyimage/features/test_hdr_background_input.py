@@ -48,9 +48,7 @@ def test_queued_hdr_results_follow_successful_target_replacements(hdr_texture, t
     (tmp_path / "second").mkdir()
     first_target, rgba = capture_frame(texture_context(hdr_texture))
     first = BackgroundInput.prepare(first_target.image, rgba, path=tmp_path / "first/input.npy")
-    second_target, rgba = capture_frame(texture_context(hdr_texture))
-    second = BackgroundInput.prepare(second_target.image, rgba, path=tmp_path / "second/input.npy")
-    assert first_target is second_target
+    second_target = ImageEditTarget.bind(texture_context(hdr_texture))
     before = image_rgba(first_target.image).copy()
     path = tmp_path / "alpha.npy"
     np.save(path, np.full(before.shape[:2], 0.2, np.float32)[None])
@@ -59,6 +57,9 @@ def test_queued_hdr_results_follow_successful_target_replacements(hdr_texture, t
     first_target.image.pixels.foreach_set(np.flipud(previous_result).ravel())
     first_target.image.update()
     assert first_target.image.is_dirty
+    second = BackgroundInput.prepare(
+        second_target.image, image_rgba(second_target.image), path=tmp_path / "second/input.npy",
+    )
     undo_baselines = []
 
     def push_undo(**_kwargs):
@@ -72,8 +73,7 @@ def test_queued_hdr_results_follow_successful_target_replacements(hdr_texture, t
         result = second.apply(second_target, path, prepare_undo=True)
     assert len(undo_baselines) == 1
     np.testing.assert_array_equal(undo_baselines[0], previous_result)
-    np.testing.assert_array_equal(image_rgba(result)[..., :3], before[..., :3] * np.float32(0.7))
-    np.testing.assert_allclose(image_rgba(result)[..., 3], before[..., 3] * 0.7, atol=1e-7)
+    np.testing.assert_allclose(image_rgba(result), previous_result * .7, atol=1e-7)
 
 
 @pytest.mark.parametrize("source_kind,owner_kind,shared", [
@@ -101,7 +101,7 @@ def test_hdr_commit_keeps_float_pixels_and_transaction(hdr_texture, tmp_path, so
         owner.data = source
         bpy.context.scene.collection.objects.link(owner)
         texture.image = None
-        context = SimpleNamespace(object=owner, space_data=None)
+        context = SimpleNamespace(object=owner, scene=bpy.context.scene)
     else:
         owner = texture
         context = texture_context(texture)
@@ -142,7 +142,7 @@ def test_hdr_commit_keeps_float_pixels_and_transaction(hdr_texture, tmp_path, so
     np.testing.assert_allclose(image_rgba(restored), expected, atol=1e-7)
 
 
-@pytest.mark.parametrize("invalid", ["shape", "dtype", "nan", "range", "corrupt", "source", "colorspace", "binding"])
+@pytest.mark.parametrize("invalid", ["shape", "dtype", "nan", "range", "corrupt", "source", "colorspace"])
 def test_hdr_rejects_invalid_result_and_source_changes(hdr_texture, tmp_path, invalid):
     target, rgba = capture_frame(texture_context(hdr_texture))
     snapshot = BackgroundInput.prepare(target.image, rgba, path=tmp_path / "input.npy")
@@ -156,7 +156,6 @@ def test_hdr_rejects_invalid_result_and_source_changes(hdr_texture, tmp_path, in
     if invalid == "corrupt": path.write_bytes(b"broken")
     if invalid == "source": target.image.pixels[4] = 20
     if invalid == "colorspace": target.image.colorspace_settings.name = "ACEScg"
-    if invalid == "binding": hdr_texture.image = bpy.data.images.new("Other", width=1, height=1)
     before = image_rgba(hdr_texture.image).copy()
     count = len(bpy.data.images)
     if invalid in {"source", "colorspace"}:

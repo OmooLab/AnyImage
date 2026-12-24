@@ -3,7 +3,6 @@
 import math
 from dataclasses import dataclass
 
-import bpy
 import numpy as np
 
 from ...common.sampling import resample_grid
@@ -110,12 +109,9 @@ def build_cutout_shape(
     bounds,
     alpha_threshold=CUTOUT_ALPHA_THRESHOLD,
     fine_outline=False,
-    report=None,
 ):
-    values = np.asarray(content_values)
-    if values.ndim != 2 or not values.size or not np.isfinite(values).all():
-        raise ValueError("The Cutout Alpha must be a finite two-dimensional array")
-    visible = visible_cutout_pixels(values, alpha_threshold)
+    """Return the mesh and the edge length used to build it in world units."""
+    visible = visible_cutout_pixels(content_values, alpha_threshold)
     world_metric, world_z_scale = world_plane_metric(target.matrix_world)
     if world_z_scale <= 1e-10:
         raise ValueError("The Image Empty has a degenerate world transform")
@@ -130,20 +126,6 @@ def build_cutout_shape(
     effective_length = effective_cutout_edge_length(
         bounds, edge_length, visible, world_metric, target.min_relative_edge_length
     )
-    if report is not None and effective_length > edge_length * (1 + 1e-6):
-        units = target.scene.unit_settings
-        label = bpy.utils.units.to_string(
-            units.system if units.system != "NONE" else "METRIC",
-            "LENGTH",
-            effective_length * units.scale_length,
-            precision=4,
-        )
-        report(
-            {"INFO"},
-            bpy.app.translations.pgettext_rpt("Effective Edge Length: {length}").format(
-                length=label
-            ),
-        )
     balloon_algorithm = target.balloon_algorithm
     mesh = build_mesh(
         visible,
@@ -152,7 +134,8 @@ def build_cutout_shape(
         fine_outline=fine_outline,
         include_components=str(balloon_algorithm).upper() == "TEDDY",
     )
-    return cutout_domain(mesh, bounds, transform, balloon_algorithm, world_z_scale)
+    shape = cutout_domain(mesh, bounds, transform, balloon_algorithm, world_z_scale)
+    return shape, effective_length
 
 
 def cutout_selection_mask(source_rgba, path, *, alpha_threshold=CUTOUT_ALPHA_THRESHOLD):
@@ -161,7 +144,7 @@ def cutout_selection_mask(source_rgba, path, *, alpha_threshold=CUTOUT_ALPHA_THR
     bounds = (0, 0, width, height)
     values = source_rgba[..., 3]
     if path is not None:
-        selection = rasterize_selection_path((width, height), path, antialias=True)
+        selection = rasterize_selection_path((width, height), path)
         bounds = selection.bounds
         left, top, right, bottom = bounds
         values = values[top:bottom, left:right] * selection.values

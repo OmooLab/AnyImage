@@ -240,7 +240,7 @@ def test_sequence_chain(empty, tmp_path):
     assert node.image.source == "SEQUENCE"
     assert Path(bpy.path.abspath(node.image.filepath)).is_relative_to(moved)
     assert node.image.colorspace_settings.name == "Linear Rec.709"
-    media = animation_source(node.image, node)
+    media = animation_source(node)
     for i in range(3):
         with sequence_frame(media, i) as frame:
             assert tuple(frame.size) == (32, 16)
@@ -445,7 +445,7 @@ def test_extract_frames_keeps_original_empty_when_selection_changes(movie_textur
 @pytest.mark.parametrize("existing", [False, True])
 def test_interrupted_extraction(movie_texture, tmp_path, existing):
     obj = active_reference("Clip", movie_texture.image)
-    media = animation_source(obj.data, obj)
+    media = animation_source(obj)
     old = tmp_path / "AnyImage" / media["name"] / "frame.9999.png"
     if existing:
         old.parent.mkdir(parents=True)
@@ -497,7 +497,7 @@ def test_remove_bg_on_plane_and_movie(movie_texture, tmp_path, movie_first):
         path = Path(bpy.path.abspath(image.filepath))
         assert path.parent.name.endswith("_removebg") and path.name == "frame.0006" + suffix
         assert len(list(path.parent.glob("frame.*" + suffix))) == 3
-        with sequence_frame(animation_source(image, owner), 0) as first:
+        with sequence_frame(animation_source(owner), 0) as first:
             np.testing.assert_allclose(image_rgba(first)[..., 3], .4, atol=1 / 255)
     assert image_user_settings(node) == image_user_settings(movie) == (7, 5, 3, True)
 
@@ -731,7 +731,7 @@ def test_plane_colors_match_still(empty, tmp_path, view):
     node = object_image_texture(bpy.context.object)
     assert image_user_settings(node) == (4, 1001, 3, True)
     assert not node.image.packed_file and node.image.colorspace_settings.name == "Linear Rec.709"
-    with sequence_frame(animation_source(node.image, node), 1) as second:
+    with sequence_frame(animation_source(node), 1) as second:
         np.testing.assert_array_equal(image_rgba(second), expected)
 
 
@@ -745,7 +745,7 @@ def test_to_plane_keeps_new_selection(request, media):
     name = item.name
     item.select_set(True)
     context = SimpleNamespace(object=item, window=None, window_manager=Mock(), scene=bpy.context.scene,
-                              collection=bpy.context.collection, view_layer=bpy.context.view_layer)
+                              collection=bpy.context.collection, view_layer=bpy.context.view_layer, area=None)
     operator = image_job_state(ToPlane, report=Mock())
     operator.bind(context)
     steps = operator.run()
@@ -771,7 +771,7 @@ def test_plane_progress(empty, tmp_path, outcome):
     from anyimage.features import to_plane
 
     context = SimpleNamespace(object=empty, window=None, window_manager=Mock(), scene=bpy.context.scene,
-                              collection=bpy.context.collection, selected_objects=[], view_layer=bpy.context.view_layer)
+                              collection=bpy.context.collection, selected_objects=[], view_layer=bpy.context.view_layer, area=None)
     operator = image_job_state(ToPlane, report=Mock())
     source = empty.data
     before = set(bpy.data.images)
@@ -804,7 +804,7 @@ def test_plane_progress(empty, tmp_path, outcome):
         else:
             if outcome == "replaced":
                 empty.data = source.copy()
-            with patch.object(to_plane, "apply_material_preview"):
+            with patch.object(to_plane, "configure_viewport_shading"):
                 assert list(steps) == []
             assert object_image_texture(bpy.context.object).image.source == "SEQUENCE"
     if outcome not in {"finish", "replaced"}:
@@ -870,7 +870,7 @@ def test_linear_sequence_matches_still_ai(linear_sequence, tmp_path, operator, m
         assert bpy.context.object == other and other.data == other_image
         assert empty.data.colorspace_settings.name == "Linear Rec.709"
         assert image_user_settings(empty) == (76, 0, 2, True)
-        output = animation_source(empty.data, empty)
+        output = animation_source(empty)
         for index in range(2):
             path = tmp_path / f"linear.{index + 1:04}.exr"
             still = active_reference("Still", bpy.data.images.load(str(path), check_existing=False))
@@ -1025,7 +1025,7 @@ def test_api_extract_and_match_movie_node(movie_texture, registered_color_refere
     assert anyimage.match_color_ref(movie_texture, color=1, lightness=.4).wait() == movie_texture
     assert movie_texture.image.filepath != extracted and bpy.context.object == owner
     assert image_user_settings(movie_texture) == (7, 5, 3, True)
-    source = animation_source(movie_texture.image, movie_texture)
+    source = animation_source(movie_texture)
     for index in range(source["count"]):
         with sequence_frame(source, index) as frame:
             red, green, _, alpha = image_rgba(frame)[0, 0]
@@ -1059,7 +1059,7 @@ def test_match_color_batch(request, media, registered_color_reference, tmp_path)
     assert bpy.ops.anyimage.match_color_ref("EXEC_DEFAULT", True) == {"FINISHED"}
     assert owner.data.source == "SEQUENCE"
     assert image_user_settings(owner) == ((7, 5, 3, True) if movie else (76, 0, 2, True))
-    source = animation_source(owner.data, owner)
+    source = animation_source(owner)
     assert Path(source["path"]).suffix == (".png" if movie else ".exr")
     for index in range(source["count"]):
         with sequence_frame(source, index) as frame:
@@ -1143,7 +1143,7 @@ def test_unsaved_sequence_match_color_and_world(tmp_path, registered_color_refer
         assert source.source == "SEQUENCE"
         bpy.context.view_layer.objects.active = other
         assert ToWorld.poll(bpy.context)
-        with patch("anyimage.features.to_world.apply_material_preview"):
+        with patch("anyimage.features.to_world.configure_viewport_shading"):
             assert ToWorld.execute(op, bpy.context) == {"FINISHED"}, op.report.call_args
         environment = next(n for n in bpy.context.scene.world.node_tree.nodes if n.type == "TEX_ENVIRONMENT")
         assert environment.image.packed_file and environment.image.source != "SEQUENCE"

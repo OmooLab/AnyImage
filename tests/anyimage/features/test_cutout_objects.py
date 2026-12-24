@@ -33,15 +33,13 @@ def test_depth_result_preserves_camera_points_and_validity(tmp_path, validity, a
     validity = np.asarray(validity, dtype=np.float32)
     alpha = np.asarray(alpha, dtype=np.float32)
     height, width = validity.shape
-    source = bpy.data.objects.new("Source", None)
-    source.data = bpy.data.images.new("Source.png", width=width, height=height)
     points = np.arange(validity.size * 3, dtype=np.float32).reshape(height, width, 3)
     points[..., 0] -= 1
     frame = {"points": points, "mask": validity, "depth": points[..., 2]}
     path = tmp_path / "depth.exr"
     write_depth_texture(frame, path, alpha=alpha)
     image = depth_geometry.load_geometry_image(
-        path, depth_geometry.depth_data_name(source), packed_alpha=True, pack=False,
+        path, "Source_depth.exr", packed_alpha=True, pack=False,
     )
     assert tuple(image.size) == (width, height)
     pixels = image_data.image_rgba(image)
@@ -63,6 +61,16 @@ def cutout_source(name, size=64):
     source.empty_display_size = 2.0
     bpy.context.collection.objects.link(source)
     return source
+
+
+def test_cutout_cleans_created_data_on_modifier_failure(monkeypatch):
+    source = cutout_source("Failed Cutout")
+    before = {key: set(getattr(bpy.data, key)) for key in ("objects", "meshes", "materials", "images")}
+    monkeypatch.setattr(cutout_main, "create_cutout_modifier", Mock(side_effect=RuntimeError("modifier failed")))
+    with pytest.raises(RuntimeError, match="modifier failed"):
+        _create_cutout_shape(source, "FLAT", 0.1)
+    for key, items in before.items():
+        assert set(getattr(bpy.data, key)) == items
 
 
 def surface_data():
@@ -370,7 +378,7 @@ def test_local_cutout_builds_from_blender_image_pixels_without_a_job(monkeypatch
         target = cutout_main.CutoutTarget.bind(bpy.context, source)
         cutout_main.create_cutout_shape(
             target,
-            cutout_main.CutoutSource.capture(source, selection_mask.bounds, rgba, target.compensation),
+            cutout_main.CutoutSource.capture(source, selection_mask.bounds, rgba, target),
             "FLAT",
             0.1,
             selection_mask,
@@ -451,12 +459,340 @@ def test_cutout_api_defaults_to_full_frame_flat_with_alpha(api_source):
     pixels = np.ones((64, 64, 4), dtype=np.float32)
     pixels[:20, :, 3] = 0
     api_source.data.pixels.foreach_set(pixels.ravel())
-    obj = anyimage.cutout(api_source).wait()
+    area = next(area for area in bpy.context.screen.areas if area.type == "VIEW_3D")
+    with bpy.context.temp_override(area=area):
+        obj = anyimage.cutout(api_source).wait()
+        assert bpy.context.space_data.shading.type == "SOLID"
     corners = [(0, 0), (64, 0), (64, 64), (0, 64)]
     explicit = anyimage.cutout(api_source, corners, shape="FLAT").wait()
     assert obj.data.unit_test_compare(mesh=explicit.data) == "Same"
     np.testing.assert_allclose(obj.matrix_world, explicit.matrix_world)
     np.testing.assert_allclose(_evaluated_positions(obj), _evaluated_positions(explicit))
+
+
+@pytest.mark.parametrize("enabled, key, error", [
+    (False, "unused", "Experimental Features"),
+    (True, "  ", "Tripo API Key"),
+])
+def test_tripo_requires_opt_in_and_key(api_source, monkeypatch, enabled, key, error):
+    from types import SimpleNamespace
+
+    prefs = SimpleNamespace(enable_tripo=enabled, tripo_api_key=key)
+    monkeypatch.setattr(anyimage.ai_preferences, "addon_preferences", lambda context=None: prefs)
+    with patch.object(anyimage.runtime, "request") as request, pytest.raises(RuntimeError, match=error):
+        anyimage.cutout(api_source, model="TRIPO_H31").wait()
+    request.assert_not_called()
+
+
+@pytest.fixture
+def tripo_api(monkeypatch):
+    from types import SimpleNamespace
+    from anyimage.features.cutout import tripo
+
+    prefs = SimpleNamespace(enable_tripo=True, tripo_api_key=" test ")
+    monkeypatch.setattr(anyimage.ai_preferences, "addon_preferences", lambda context=None: prefs)
+    monkeypatch.setattr(tripo, "require_online_access", lambda: None)
+    monkeypatch.setattr(anyimage.runtime, "sleep", lambda seconds: iter(()))
+    return tripo
+
+
+def test_tripo_skips_upload_when_alpha_rounds_to_zero(api_source, tripo_api):
+    api_source.data = bpy.data.images.new("Faint", 4, 4, alpha=True, float_buffer=True)
+    api_source.data.pixels.foreach_set(np.full(4 * 4 * 4, .001, dtype=np.float32))
+    with patch.object(tripo_api.runtime, "request") as request:
+        with pytest.raises(RuntimeError, match="no visible image pixels"):
+            anyimage.cutout(api_source, model="TRIPO_H31").wait()
+        request.assert_not_called()
+
+
+def test_tripo_binds_account_model_and_options_before_queueing(api_source, tripo_api, monkeypatch):
+    settings = bpy.context.scene.anyimage_settings
+    prefs = anyimage.ai_preferences.addon_preferences()
+    assert settings.cutout_tripo_pbr
+    assert not settings.cutout_tripo_delight and not settings.cutout_tripo_smart_low_poly
+    headers, submissions = [], []
+
+    def request(method, url, **options):
+        yield
+        headers.append(options["headers"]["Authorization"])
+        if url.endswith("/files"):
+            return {"code": 0, "data": {"file_token": "selection"}}
+        assert url.endswith("/generation/image-to-model")
+        params = options["json"]
+        assert params["input"] == "selection" and params["texture"] and not params["quad"]
+        assert params["texture_quality"] == "standard" and params["face_limit"] == 20000
+        assert params["orientation"] == "align_image" and "export_orientation" not in params
+        submissions.append((params["model"], params["pbr"], params["delight"], params["smart_low_poly"]))
+        return {"code": 2010}  # Stop at submission, before polling or importing.
+
+    def busy():
+        yield
+
+    monkeypatch.setattr(tripo_api.runtime, "request", request)
+    anyimage.runtime.submit(busy())
+    settings.cutout_model = "TRIPO_H35"
+    settings.cutout_tripo_smart_low_poly = True
+    prefs.tripo_api_key = "mock-A"
+    first = anyimage.cutout(api_source, model="TRIPO_H31")
+    settings.cutout_model = "TRIPO_H31"
+    settings.cutout_tripo_pbr = False
+    settings.cutout_tripo_delight = True
+    prefs.tripo_api_key = "mock-B"
+    second = anyimage.cutout(api_source, model="TRIPO_H35")
+    assert first.state == second.state == "queued"
+    settings.cutout_tripo_smart_low_poly = False
+    for job in (first, second):
+        with pytest.raises(RuntimeError, match="Insufficient Tripo credits"):
+            job.wait()
+    assert headers == ["Bearer mock-A"] * 2 + ["Bearer mock-B"] * 2
+    assert submissions == [
+        ("v3.1-20260211", True, False, True),
+        ("v3.5-20261108", False, True, False),
+    ]
+
+
+@pytest.mark.parametrize("status,body,expected", [
+    (401, b"", "Check the API key"),
+    (401, b'{"code":', "Check the API key"),
+    (403, b'{"code":2010}', "Insufficient Tripo credits"),
+    (403, b'{"code":1005,"message":"Permission denied"}', "Permission denied"),
+    (429, b'{"code":2000}', "concurrency limit"),
+    (429, b"Too many requests", "Too many Tripo requests"),
+    (400, b'{"code":123,"message":"Invalid image test"}', "Invalid image ***"),
+    (502, b"<html>Internal details</html>", "Tripo HTTP 502"),
+    (503, b"Service unavailable", "Service unavailable"),
+    (200, b'{"code":1002}', "Check the API key"),
+])
+def test_tripo_explains_request_failures(api_source, tripo_api, monkeypatch, status, body, expected):
+    import json
+    from blendjob import HTTPError
+
+    def request(method, url, **options):
+        yield
+        if status == 200:
+            return json.loads(body)
+        raise HTTPError(status, body)
+
+    monkeypatch.setattr(tripo_api.runtime, "request", request)
+    with pytest.raises(RuntimeError) as caught:
+        anyimage.cutout(api_source, model="TRIPO_H31").wait()
+    assert expected in str(caught.value)
+    assert "test" not in str(caught.value) and "<html>" not in str(caught.value)
+
+
+@pytest.mark.parametrize("failure,expected", [
+    ({"error_message": "Invalid input test"}, "Invalid input ***"),
+    ({"error_code": 2010, "error_message": "Insufficient balance"}, "Insufficient Tripo credits"),
+    ({"error_message": "<html>Internal details</html>"}, "failed"),
+    ({}, "failed"),
+])
+def test_tripo_failure_reports_task_without_resubmitting(api_source, tripo_api, monkeypatch, capsys, failure, expected):
+    calls = []
+
+    def request(method, path, key, **options):
+        yield
+        calls.append(path)
+        return {
+            "files": {"file_token": "file"},
+            "generation/image-to-model": {"task_id": "task-123"},
+            "tasks/task-123": {"status": "failed", **failure},
+        }[path]
+
+    monkeypatch.setattr(tripo_api, "tripo_request", request)
+    with pytest.raises(RuntimeError) as caught:
+        anyimage.cutout(api_source, model="TRIPO_H31").wait()
+    message = str(caught.value)
+    assert expected in message and "task-123" in message
+    assert "test" not in message and "<html>" not in message
+    assert "Tripo task task-123" in capsys.readouterr().out
+    assert calls == ["files", "generation/image-to-model", "tasks/task-123"]
+
+
+@pytest.fixture(scope="module")
+def tripo_glbs(tmp_path_factory):
+    """Export models with a normal map and optional packed PBR channels."""
+    from PIL import Image
+
+    folder = tmp_path_factory.mktemp("tripo")
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.mesh.primitive_cube_add()
+    # Tripo faces +X. Recess the upper right corner on its front side.
+    corner = next(v for v in bpy.context.object.data.vertices if min(v.co) > 0)
+    corner.co.x = 0.5
+    material = bpy.data.materials.new("Imported")
+    material.use_nodes = True
+    material.use_backface_culling = True
+    bpy.context.object.data.materials.append(material)
+    tree = material.node_tree
+    shader = next(node for node in tree.nodes if node.type == "BSDF_PRINCIPLED")
+
+    def texture(name, rgb):
+        path = folder / f"{name}.png"
+        Image.new("RGB", (4, 4), rgb).save(path)
+        node = tree.nodes.new("ShaderNodeTexImage")
+        node.image = bpy.data.images.load(str(path))
+        node.image.colorspace_settings.is_data = name != "base"
+        return node.outputs["Color"]
+
+    tree.links.new(texture("base", (191, 96, 42)), shader.inputs["Base Color"])
+    normal = tree.nodes.new("ShaderNodeNormalMap")
+    tree.links.new(texture("normal", (128, 128, 255)), normal.inputs["Color"])
+    tree.links.new(normal.outputs["Normal"], shader.inputs["Normal"])
+    basic = folder / "basic.glb"
+    bpy.ops.export_scene.gltf(filepath=str(basic), use_selection=True, export_format="GLB")
+    separate = tree.nodes.new("ShaderNodeSeparateColor")
+    tree.links.new(texture("packed", (255, 73, 151)), separate.inputs["Color"])
+    tree.links.new(separate.outputs["Green"], shader.inputs["Roughness"])
+    tree.links.new(separate.outputs["Blue"], shader.inputs["Metallic"])
+    pbr = folder / "pbr.glb"
+    bpy.ops.export_scene.gltf(filepath=str(pbr), use_selection=True, export_format="GLB")
+    return {False: basic, True: pbr}
+
+
+def test_queued_tripo_uploads_latest_selection_at_original_placement(api_source, tripo_api, tripo_glbs, monkeypatch):
+    from PIL import Image
+
+    collection = bpy.context.collection
+    api_source.location = (2, 3, 4)
+    calls = []
+    statuses = iter(("queued", "running", "success"))
+    uploads = []
+
+    def edit():
+        yield
+        pixels = np.ones((64, 64, 4), dtype=np.float32)
+        pixels[..., 3] = 64 / 255
+        api_source.data.pixels.foreach_set(pixels.ravel())
+
+    def request(method, url, **options):
+        yield
+        calls.append((method, url))
+        if url == "https://cdn.example/model.glb":
+            assert "headers" not in options
+            options["output"].write_bytes(tripo_glbs[False].read_bytes())
+            return options["output"]
+        assert options["headers"] == {"Authorization": "Bearer test"}
+        assert url.startswith("https://openapi.tripo3d.ai/v3/")
+        if url.endswith("/files"):
+            uploads.append(np.asarray(Image.open(options["files"]["file"])))
+            data = {"file_token": "selection"}
+        elif url.endswith("/generation/image-to-model"):
+            assert options["json"]["pbr"]
+            data = {"task_id": "task"}
+        else:
+            assert url.endswith("/tasks/task")
+            data = {"status": next(statuses), "output": {"model_url": "https://cdn.example/model.glb"}}
+        return {"code": 0, "data": data}
+
+    monkeypatch.setattr(tripo_api.runtime, "request", request)
+    points = [(8, 16), (40, 16), (40, 32), (24, 32), (24, 48), (8, 48)]
+    anyimage.runtime.submit(edit())
+    job = anyimage.cutout(api_source, points, model="TRIPO_H31", alpha_threshold=.5)
+    assert job.state == "queued"
+    api_source.location = (20, 30, 40)
+    api_source.empty_display_size = 8
+    api_source.empty_image_offset = (0, 0)
+    other = bpy.data.scenes.new("Other")
+    other.view_settings.view_transform = "Standard"
+    bpy.context.window.scene = other
+    obj = job.wait()
+    uploaded, = uploads
+    assert uploaded.shape[0] == uploaded.shape[1] < 64
+    assert uploaded[8, 8].tolist() == [255, 255, 255, 64]
+    assert 0 < uploaded[2, 2, 3] < 64
+    assert uploaded[-2, -2].tolist() == [0, 0, 0, 0]
+    assert [method for method, _ in calls] == ["POST", "POST", "GET", "GET", "GET", "GET"]
+    assert obj.users_collection == (collection,)
+    assert bpy.context.scene == other and not other.objects
+    assert len(bpy.data.scenes) == 2
+    np.testing.assert_allclose(obj.location, (1.75, 3, 4), atol=1e-5)
+    # The upload includes the antialiased border on the 64 px, 2 unit image.
+    size = uploaded.shape[0] * 2 / 64
+    np.testing.assert_allclose(obj.dimensions, (size, size, size), atol=1e-5)
+    # The same corner must be upper right and in front of the image plane.
+    corner = np.array(obj.location) + size * np.array([.5, .5, .25])
+    assert any(np.allclose(obj.matrix_world @ v.co, corner) for v in obj.data.vertices)
+    assert obj.name == "Cutout API.001" and obj.data.name == "Cutout API"
+    assert any(n.type == "GROUP" and n.node_tree.name == "O Texture to Layer" for n in obj.active_material.node_tree.nodes)
+
+
+@pytest.mark.parametrize("has_packed_map", [False, True])
+@pytest.mark.parametrize("delight", [False, True])
+def test_tripo_material_uses_delivered_maps(api_source, tripo_api, tripo_glbs, has_packed_map, delight):
+    from dataclasses import replace
+    from anyimage.common.color_image import compensated_rgba
+
+    bpy.context.scene.view_settings.view_transform = "AgX"
+    target = cutout_main.CutoutTarget.bind(bpy.context, api_source)
+    rgba = np.array([[[191, 96, 42, 255]]], dtype=np.float32) / 255
+    expected = rgba if delight else compensated_rgba(rgba, *color_compensation(bpy.context.scene))
+    images = set(bpy.data.images)
+    # An unavailable view layer must not prevent import into a surviving collection.
+    obj = tripo_api.import_tripo_model(
+        replace(target, view_layer=None), tripo_glbs[has_packed_map], (-1, 1, -1, 1), "Cube", "Heart", delight=delight,
+    )
+    assert obj.users_collection == (target.collection,)
+    assert list(bpy.data.materials) == [obj.active_material]
+    assert obj.active_material.name == "Heart"
+    assert not obj.active_material.use_backface_culling
+    assert obj.active_material.surface_render_method == "DITHERED"
+    nodes = obj.active_material.node_tree.nodes
+    shader = next(node for node in nodes if node.type == "BSDF_PRINCIPLED")
+    assert np.isclose(shader.inputs["IOR"].default_value, 1.2)
+    assert shader.inputs["Alpha"].is_linked
+    assert all(node.extension == "EXTEND" for node in nodes if node.type == "TEX_IMAGE")
+    textures = {node.image for node in nodes if node.type == "TEX_IMAGE"}
+    assert set(bpy.data.images) - images == textures
+    assert all(image.packed_file for image in textures)
+    color = shader.inputs["Base Color"].links[0].from_node
+    if not has_packed_map:
+        assert len(textures) == 2 and color.node_tree.name == "O Texture to Layer"
+        assert shader.inputs["Roughness"].links[0].from_node == color
+        assert shader.inputs["Normal"].links[0].from_node == color
+        assert not color.inputs["Object Space"].default_value
+        normal_image = color.inputs["Normal Texture"].links[0].from_node.image
+        color = color.inputs["Color Texture"].links[0].from_node
+    else:
+        assert len(textures) == 4
+        normal = shader.inputs["Normal"].links[0].from_node
+        assert normal.type == "NORMAL_MAP" and normal.space == "TANGENT"
+        normal_image = normal.inputs["Color"].links[0].from_node.image
+        for role, value in (("Roughness", 73), ("Metallic", 151)):
+            image = shader.inputs[role].links[0].from_node.image
+            assert image.name == f"Heart_{role.lower()}.png" and image.colorspace_settings.is_data
+            np.testing.assert_allclose(image_data.image_rgba(image)[..., :3], value / 255, atol=1e-6)
+    assert normal_image.name == f"Heart_normal.{normal_image.file_format.lower()}" and normal_image.colorspace_settings.is_data
+    suffix = color.image.file_format.lower() if delight else "exr"
+    assert color.image.name == f"Heart_color.{suffix}"
+    assert color.image.colorspace_settings.name == ("sRGB" if delight else "Linear Rec.709")
+    np.testing.assert_allclose(image_data.image_rgba(color.image)[0, 0], expected[0, 0], atol=1e-3)
+
+
+def test_tripo_rejects_multiple_materials_before_replacing_them(api_source, tripo_api, tmp_path):
+    target = cutout_main.CutoutTarget.bind(bpy.context, api_source)
+    model = tmp_path / "multiple.glb"
+    bpy.ops.mesh.primitive_cube_add()
+    mesh = bpy.context.object.data
+    mesh.materials.append(bpy.data.materials.new("First"))
+    mesh.materials.append(bpy.data.materials.new("Second"))
+    mesh.polygons[0].material_index = 1
+    bpy.ops.export_scene.gltf(filepath=str(model), use_selection=True, export_format="GLB")
+    objects = set(bpy.data.objects)
+    materials = set(bpy.data.materials)
+    with pytest.raises(ValueError, match="single Tripo material"):
+        tripo_api.import_tripo_model(target, model, (-1, 1, -1, 1), "Cube", "Heart", delight=False)
+    assert set(bpy.data.objects) == objects and set(bpy.data.materials) == materials
+
+
+def test_failed_tripo_material_only_removes_imported_data(api_source, tripo_api, tripo_glbs, monkeypatch):
+    target = cutout_main.CutoutTarget.bind(bpy.context, api_source)
+    bpy.data.materials.new("Existing unused material")
+    blocks = (bpy.data.scenes, bpy.data.objects, bpy.data.meshes, bpy.data.materials, bpy.data.images)
+    before = [set(items) for items in blocks]
+    monkeypatch.setattr(tripo_api, "load_geometry_image", Mock(side_effect=OSError("Cannot load texture")))
+    with pytest.raises(OSError, match="Cannot load texture"):
+        tripo_api.import_tripo_model(target, tripo_glbs[True], (-1, 1, -1, 1), "Cube", "Heart", delight=False)
+    assert [set(items) for items in blocks] == before
 
 
 def test_cutout_uses_pending_empty_transform(api_source):
@@ -492,6 +828,8 @@ def test_queued_cutout_uses_original_placement_and_settings_but_latest_image(api
     scene.frame_set(2)
     scene.anyimage_settings.cutout_alpha_threshold = .9
     api_source.location = (10, 20, 30)
+    api_source.empty_display_size = 8
+    api_source.empty_image_offset = (0, 0)
     other = bpy.data.scenes.new("Other")
     bpy.context.window.scene = other
     with patch.object(operators, "current_frame", wraps=operators.current_frame) as read:
@@ -524,7 +862,8 @@ def test_queued_cutout_rejects_collection_moved_to_another_scene(api_source):
 
 
 @pytest.mark.parametrize("gesture,mode", [("LASSO", "BALLOON"), ("POLYLINE", "SHELL")])
-def test_cutout_api_matches_operator_without_changing_tool(api_source, gesture, mode):
+def test_cutout_api_matches_operator_without_changing_tool(api_source, gesture, mode, monkeypatch, capfd):
+    monkeypatch.setattr(cutout_main, "configured_min_cutout_relative_edge_length", lambda _: .1)
     settings = bpy.context.scene.anyimage_settings
     settings.cutout_gesture = "LASSO" if gesture == "POLYLINE" else "POLYLINE"
     settings.cutout_alpha_threshold = .4
@@ -534,6 +873,7 @@ def test_cutout_api_matches_operator_without_changing_tool(api_source, gesture, 
     completed = []
     job = anyimage.cutout(api_source, points, shape="SOLID", mode=mode, on_done=completed.append)
     obj = job.wait()
+    assert "Effective Edge Length" not in capfd.readouterr().out
     assert completed == [job] and obj is job.result and obj.type == "MESH"
     assert settings.cutout_gesture != gesture
     assert bpy.ops.anyimage.cutout(
@@ -541,6 +881,7 @@ def test_cutout_api_matches_operator_without_changing_tool(api_source, gesture, 
         shape="SOLID", gesture=gesture, edge_length=settings.cutout_edge_length,
         alpha_threshold=settings.cutout_alpha_threshold, fine_outline=settings.cutout_fine_outline,
     ) == {"FINISHED"}
+    assert capfd.readouterr().out.count("Effective Edge Length") == 1
     manual = bpy.context.object
     assert obj != manual and obj.data.unit_test_compare(mesh=manual.data) == "Same"
     np.testing.assert_allclose(obj.matrix_world, manual.matrix_world)
@@ -559,7 +900,7 @@ def test_cutout_model_follows_preferences_and_tracks_installed_models(api_source
     fast, base, pro = "MOGE2_VITS_NORMAL", "MOGE2_VITB_NORMAL", "MOGE3_VITL"
     prefs = SimpleNamespace(geometry_model=base)
     installed = {base, pro}
-    monkeypatch.setattr(ai_preferences, "addon_preferences", lambda: prefs)
+    monkeypatch.setattr(ai_preferences, "addon_preferences", lambda context=None: prefs)
     monkeypatch.setattr(ai_ui, "model_available", installed.__contains__)
     settings = bpy.context.scene.anyimage_settings
     assert [item[1] for item in ai_ui.cutout_model_items(settings, None)] == ["Base", "Pro"]
@@ -583,6 +924,31 @@ def test_cutout_model_follows_preferences_and_tracks_installed_models(api_source
     installed.clear()
     assert settings.cutout_model == "NONE"
     assert ai_preferences.cutout_model(bpy.context) == pro
+
+
+def test_tripo_is_opt_in_and_never_the_local_fallback(api_source, tripo_api, monkeypatch):
+    from anyimage import ai_preferences, ai_ui
+
+    monkeypatch.setattr(ai_ui, "model_available", lambda key: False)
+    settings = bpy.context.scene.anyimage_settings
+    prefs = ai_preferences.addon_preferences()
+    prefs.geometry_model = "MOGE3_VITL"
+    assert [item[1] for item in ai_ui.cutout_model_items(settings, bpy.context)] == ["Local", "Tripo H3.1", "Tripo H3.5"]
+    assert settings.cutout_model == "NONE"
+    settings.cutout_model = "TRIPO_H35"
+    assert settings.cutout_model == "TRIPO_H35"
+    assert ai_preferences.cutout_model(bpy.context) == "MOGE3_VITL"
+    with patch.object(tripo_api.runtime, "request") as request:
+        assert anyimage.cutout(api_source).wait().type == "MESH"
+        with pytest.raises(RuntimeError, match="Unsupported Cutout shape"):
+            anyimage.cutout(api_source, shape="TRIPO").wait()
+        with pytest.raises(RuntimeError, match="Omit shape"):
+            anyimage.cutout(api_source, shape="DEPTH_SOLID", model="TRIPO_H35").wait()
+        request.assert_not_called()
+    prefs.enable_tripo = False
+    assert settings.cutout_model == "NONE"
+    with pytest.raises(TypeError):
+        settings.cutout_model = "TRIPO_H35"
 
 
 def test_local_cutout_skips_model_lookup(api_source, monkeypatch):
@@ -644,7 +1010,7 @@ def test_cutout_api_uses_current_settings_and_keeps_one_job(api_source, shape, m
     monkeypatch.setattr(runtime, "call", predict)
     with (
         patch.object(ai_operators, "load_geometry_image"),
-        patch.object(ai_operators, "create_cutout_shape", return_value=obj) as create,
+        patch.object(ai_operators, "create_cutout_shape", return_value=(obj, None)) as create,
     ):
         job = anyimage.cutout(api_source, [(4, 8), (35, 8), (32, 46)], shape=shape,
                               mode="SHELL", edge_length=.03, alpha_threshold=0, model=model, generate_normal=generate_normal)
@@ -706,7 +1072,7 @@ def test_job_creates_cutout_after_source_is_deleted(tmp_path, monkeypatch, switc
     other = next(area for area in bpy.context.screen.areas if area.type == "PROPERTIES")
     other.type = "VIEW_3D"
     with bpy.context.temp_override(area=origin):
-        op._window, op._area, op._region = bpy.context.window, origin, bpy.context.region
+        op._window = bpy.context.window
         queued_image = bpy.data.images.new("Transparent while queued", 32, 32, alpha=True)
         owner.data = queued_image
         op.bind(bpy.context)

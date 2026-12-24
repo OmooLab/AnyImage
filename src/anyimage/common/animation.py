@@ -123,7 +123,8 @@ def sequence_range(path):
     return min(numbers), max(numbers), digits
 
 
-def animation_source(image, owner, *, size=None):
+def animation_source(owner, *, size=None):
+    image = owner_image(owner)
     path = media_path(image)
     if not bpy.data.is_saved:
         raise ValueError(SAVE_REQUIRED)
@@ -189,11 +190,12 @@ def sequence_frame(source, index):
         yield image
 
 
-def sequence_source(image, owner, *, size=None):
-    if image.source == "MOVIE":
+def sequence_source(owner, *, size=None):
+    source = owner_image(owner).source
+    if source == "MOVIE":
         raise ValueError(_movie_sequence_warning())
-    if image.source == "SEQUENCE":
-        return animation_source(image, owner, size=size)
+    if source == "SEQUENCE":
+        return animation_source(owner, size=size)
 
 
 def sequence_pixels(source, indices=None):

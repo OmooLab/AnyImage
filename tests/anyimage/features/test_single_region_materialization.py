@@ -43,11 +43,10 @@ def image_object(request):
         normal.colorspace_settings.name = "Non-Color"
         normal.pixels.foreach_set(np.tile(np.array([.7, .6, .95, 1], np.float32), 128 * 64))
         normal.pack()
-    if kind == "PANORAMA":
-        material = create_image_material(color, texture_extension="REPEAT", emission_strength=1.0)
-    else:
-        material = create_image_material(color, normal_image=normal,
-                                         normal_space="OBJECT" if kind == "DEPTH" else "TANGENT")
+    material = create_image_material(
+        color, normal_image=normal, normal_space="OBJECT" if kind == "DEPTH" else "TANGENT",
+        panorama=kind == "PANORAMA",
+    )
     obj.data.materials.clear()
     obj.data.materials.append(material)
     obj["o_image_object"] = True

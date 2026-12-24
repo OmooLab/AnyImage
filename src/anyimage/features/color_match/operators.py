@@ -199,12 +199,12 @@ def match_color_ref(target, *, color=DEFAULT_COLOR, lightness=DEFAULT_LIGHTNESS,
 def _unchanged_match(target, owner):
     """Validate the input without tagging a texture node for editing."""
     yield from ()
-    sequence_source(owner_image(owner), owner)
+    sequence_source(owner)
     return target
 
 
 def _match_color_ref_job(target, reference, scene_frame, color, lightness, *, prepare_undo=False):
-    source = sequence_source(target.image, target.owner)
+    source = sequence_source(target.owner)
     mapping, linear = _match_input(target, reference, scene_frame)
     if source:
         del linear

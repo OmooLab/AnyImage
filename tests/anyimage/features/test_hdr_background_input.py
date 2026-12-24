@@ -36,7 +36,7 @@ def test_failed_hdr_undo_preserves_pixels_with_unused_alpha(hdr_texture, tmp_pat
     with patch.object(background_image, "bpy", SimpleNamespace(
         data=bpy.data, ops=SimpleNamespace(ed=SimpleNamespace(undo_push=lambda **_: {"CANCELLED"})),
     )), pytest.raises(RuntimeError, match="Undo"):
-        snapshot.apply(target, path, prepare_undo=True)
+        snapshot.apply(target, path)
     assert image.alpha_mode == "NONE"
     np.testing.assert_array_equal(image_pixels(image), original)
 
@@ -70,7 +70,7 @@ def test_queued_hdr_results_follow_successful_target_replacements(hdr_texture, t
     with patch.object(background_image, "bpy", SimpleNamespace(
         data=bpy.data, ops=SimpleNamespace(ed=SimpleNamespace(undo_push=push_undo)),
     )):
-        result = second.apply(second_target, path, prepare_undo=True)
+        result = second.apply(second_target, path)
     assert len(undo_baselines) == 1
     np.testing.assert_array_equal(undo_baselines[0], previous_result)
     np.testing.assert_allclose(image_rgba(result), previous_result * .7, atol=1e-7)
@@ -226,7 +226,7 @@ def test_hdr_failed_commit_restores_unsaved_source(hdr_texture, tmp_path):
     count = len(bpy.data.images)
     with patch.object(images, "restore_image_content", side_effect=fail_after_write):
         with pytest.raises(RuntimeError, match="Commit failed"):
-            snapshot.apply(target, alpha_path, prepare_undo=True)
+            snapshot.apply(target, alpha_path)
     np.testing.assert_array_equal(image_rgba(target.image), before)
     assert target.image.source == original_source
     assert len(bpy.data.images) == count

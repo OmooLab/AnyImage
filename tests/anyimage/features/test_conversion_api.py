@@ -1,6 +1,7 @@
 """Test public conversions on non-active Image Empties."""
 
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import bpy
 import numpy as np
@@ -45,7 +46,7 @@ def test_conversion_writes_to_submitted_scene(source, tmp_path, monkeypatch, con
             assert name == "generate_panorama_geometry"
         else:
             assert name == "generate_depth_plane_geometry"
-            assert parameters["plane_type"] == {"O Depth Plane": "DEPTH", "O Depth Relief": "RELIEF"}[group]
+            assert parameters["normal_space"] == {"O Depth Plane": "OBJECT", "O Depth Relief": "TANGENT"}[group]
         yield .5, "Processing"
         write_float_exr(np.ones((8, 16, 4), np.float32), tmp_path / "depth.exr")
         Image.new("RGB", (16, 8), (128, 128, 255)).save(tmp_path / "normal.png")
@@ -64,6 +65,7 @@ def test_conversion_writes_to_submitted_scene(source, tmp_path, monkeypatch, con
     bpy.context.collection.objects.unlink(source)
     scene = bpy.context.scene
     other = bpy.context.object
+    source.data.name = "Poster.png.001"
     image, name = source.data, source.name
     done = []
     if queued:
@@ -89,6 +91,9 @@ def test_conversion_writes_to_submitted_scene(source, tmp_path, monkeypatch, con
     assert result == bpy.data.objects[name]
     assert set(result.users_collection) == collections
     assert result.modifiers[0].node_group.name == group
+    if group != "O Plane":
+        assert "Poster.001_depth.exr" in bpy.data.images
+        assert "Poster.001_normal.png" in bpy.data.images
     if group == "O Depth Panorama":
         world = scene.world
         environment = next(n for n in world.node_tree.nodes if n.type == "TEX_ENVIRONMENT")
@@ -98,7 +103,15 @@ def test_conversion_writes_to_submitted_scene(source, tmp_path, monkeypatch, con
 def test_to_world_returns_world_without_changing_other_selection(source):
     other = bpy.context.object
     image, name = source.data, source.name
-    world = anyimage.to_world(source)
+    image.scale(31, 20)
+    area = next(area for area in bpy.context.screen.areas if area.type == "VIEW_3D")
+    with bpy.context.temp_override(area=area), patch("anyimage.features.to_world.panorama_crop_warning") as warning:
+        world = anyimage.to_world(source)
+        shading = bpy.context.space_data.shading
+        assert shading.type == "SOLID" and not shading.use_scene_world
+    warning.assert_not_called()
+    environment = next(n for n in world.node_tree.nodes if n.type == "TEX_ENVIRONMENT")
+    assert tuple(environment.image.size) == (30, 15)
     assert world == bpy.context.scene.world and name not in bpy.data.objects
     assert bpy.context.object == other and other.select_get() and other.data == image
 
@@ -157,7 +170,10 @@ def test_depth_job_fails_safely_when_destination_is_removed(source, monkeypatch,
 
 def test_plane_job_uses_pending_source_transform(source):
     other = bpy.context.object
-    anyimage.to_plane(source).wait()
+    area = next(area for area in bpy.context.screen.areas if area.type == "VIEW_3D")
+    with bpy.context.temp_override(area=area):
+        anyimage.to_plane(source).wait()
+        assert bpy.context.space_data.shading.type == "SOLID"
     other.location = (4, 5, 6)
     plane = anyimage.to_plane(other).wait()
     assert tuple(plane.location) == (4, 5, 6)

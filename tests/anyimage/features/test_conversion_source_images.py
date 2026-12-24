@@ -70,9 +70,9 @@ def run_conversion(source, entry, monkeypatch):
 def test_conversion_requests_material_preview(source, monkeypatch, entry):
     calls = []
     module = operators if entry == "PLANE" else conversion
-    monkeypatch.setattr(module, "apply_material_preview", calls.append)
+    monkeypatch.setattr(module, "configure_viewport_shading", lambda layer, area: calls.append((layer, area)))
     run_conversion(source, entry, monkeypatch)
-    assert calls == [bpy.context.view_layer]
+    assert calls == [(bpy.context.view_layer, bpy.context.area)]
 
 
 @pytest.mark.parametrize("entry,sharing", [

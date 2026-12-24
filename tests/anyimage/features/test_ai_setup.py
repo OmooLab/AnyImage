@@ -1,4 +1,5 @@
 import tempfile
+import weakref
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -39,7 +40,6 @@ class AiSetupTest(BlenderTestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         operator = self.ai_setup.SetupAIServer()
         operator.location = str(root / "first")
-        operator.use_mirror = False
         operator.report = Mock()
         self.assertTrue(operator.check(None))
         operator.location = str(root / "second")
@@ -64,6 +64,7 @@ class AiSetupTest(BlenderTestCase):
             inspect.assert_called_once_with(root / "first/.anyimage")
             missing.assert_called_once_with(root / "first/.anyimage")
             operator.layout.label.assert_any_call(text="Use existing environment. No download needed.", icon="CHECKMARK")
+            self.assertTrue(all(call.args[1] == "location" for call in operator.layout.prop.call_args_list))
             operator.location = str(root / "second/.anyimage")
             operator.draw(None)
             self.assertEqual(inspect.call_count, 2)
@@ -84,20 +85,20 @@ class AiSetupTest(BlenderTestCase):
         self.assertEqual([call.kwargs["text"] for call in operator.layout.label.call_args_list], [
             str(root / ".anyimage"), "设置运行环境，需下载约 248 MB，预计 6 分钟",
         ])
-        operator.layout.prop.assert_any_call(operator, "use_mirror")
+        operator.layout.prop.assert_any_call(self.ai.addon_preferences(), "use_mirror")
 
     def test_setup_rechecks_directory_after_preview(self):
         with tempfile.TemporaryDirectory() as directory:
             operator = self.ai_setup.SetupAIServer()
             operator.layout = Mock()
             operator.location = directory
-            operator.use_mirror = False
             operator.draw(None)
             target = Path(directory) / ".anyimage"
             target.mkdir()
             (target / "unrelated.txt").write_text("unrelated", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "not a BlendJob installation"):
-                self.anyimage.setup_ai_server(directory)
+                self.anyimage.setup_ai_server(directory, use_mirror=True)
+            self.assertFalse(self.anyimage.preferences.configured_use_mirror())
 
     def test_successful_setup_queues_defaults_and_preserves_completion_callback(self):
         runtime = self.anyimage.runtime
@@ -109,18 +110,22 @@ class AiSetupTest(BlenderTestCase):
             patch.object(runtime, "is_ready", return_value=True),
         ):
             operation = self.anyimage.setup_ai_server(on_done=done)
+            self.assertFalse(operation.parameters["mirror"])
             operation.state = "failed"
             runtime._finish_operation(operation)
             submit.assert_not_called()
             done.assert_called_once_with(operation)
 
-            operation = self.anyimage.setup_ai_server(on_done=done)
+            operation = self.anyimage.setup_ai_server(use_mirror=True, on_done=done)
+            self.assertTrue(operation.parameters["mirror"])
+            self.assertTrue(self.ai.addon_preferences().use_mirror)
             submit.assert_not_called()
             operation.state = "succeeded"
             runtime._finish_operation(operation)
             done.assert_called_with(operation)
             submit.assert_called_once()
             requests = list(submit.call_args.args[0])
+            self.assertTrue(all(r.parameters["use_mirror"] for r in requests))
             self.assertEqual([(r.name, r.parameters["model"]) for r in requests], [
                 ("download_model", "MOGE2_VITS_NORMAL"),
                 ("download_model", "BIREFNET_LITE"),
@@ -157,7 +162,7 @@ class AiSetupTest(BlenderTestCase):
             self.assertEqual(labels, [
                 str(target), "Use existing environment (about 118 MB to download, 2 min)",
             ])
-            operator.layout.prop.assert_called_once_with(operator, "location")
+            operator.layout.prop.assert_any_call(self.ai.addon_preferences(), "use_mirror")
             operation = self.anyimage.setup_ai_server(parent)
             self.ai.addon_preferences().storage_root = str(target)
             installed.add("BIREFNET_LITE")
@@ -185,7 +190,7 @@ class AiSetupTest(BlenderTestCase):
             operator.draw(None)
             self.assertEqual([call.kwargs["text"] for call in operator.layout.label.call_args_list],
                              [str(target), "Set up environment (about 130 MB to download, 4 min)"])
-            operator.layout.prop.assert_any_call(operator, "use_mirror")
+            operator.layout.prop.assert_any_call(self.ai.addon_preferences(), "use_mirror")
             operation = self.anyimage.setup_ai_server()
             operation.state = "succeeded"
             runtime._finish_operation(operation)
@@ -213,24 +218,32 @@ class AiSetupTest(BlenderTestCase):
                 self.assertFalse(status["models"]["BIREFNET_LITE"]["installed"])
                 self.assertTrue(status["models"]["BEN3"]["installed"])
 
-    def test_setup_prepares_the_selected_location_without_changing_preferences(self):
+    def test_setup_uses_shared_mirror_preference_without_changing_storage(self):
         with tempfile.TemporaryDirectory() as directory:
             operator = self.ai_setup.SetupAIServer()
             operator.location = directory
-            operator.use_mirror = True
-            self.fake_bpy.context.preferences.addons["anyimage"].preferences.storage_root = str(Path(directory) / "current")
+            operator.layout = Mock()
+            preferences = self.ai.addon_preferences()
+            preferences.storage_root = str(Path(directory) / "current")
+            preferences.use_mirror = True
             original = self.anyimage.preferences.server_location()
+            operator.draw(self.fake_bpy.context)
+            owner, name = operator.layout.prop.call_args.args
+            self.assertIs(owner, preferences)
+            self.assertEqual(name, "use_mirror")
             with patch.object(self.anyimage.runtime, "setup") as setup:
-                self.assertEqual(operator.execute(None), {"FINISHED"})
-                setup.assert_called_once_with(target=Path(directory).resolve() / ".anyimage",
-                                              mirror=True, on_done=None)
+                for selected in (True, False):
+                    owner.use_mirror = selected
+                    self.assertEqual(operator.execute(None), {"FINISHED"})
+                    setup.assert_called_with(target=Path(directory).resolve() / ".anyimage",
+                                             mirror=selected, on_done=None)
             self.assertEqual(self.anyimage.preferences.server_location(), original)
 
     def test_api_download_job_returns_model_key(self):
         def download(name, parameters):
             yield 0.5, name
             self.assertEqual(name, "download_model")
-            self.assertEqual(parameters, {"model": "BIREFNET_LITE"})
+            self.assertEqual(parameters, {"model": "BIREFNET_LITE", "use_mirror": False})
 
         completed = []
         with (
@@ -314,13 +327,35 @@ class AiSetupTest(BlenderTestCase):
             with self.subTest(state=state), patch.object(self.anyimage.runtime, "state", return_value=state):
                 self.assertEqual(self.ai_setup.DownloadModel.poll(None), enabled)
 
-    def test_online_single_model_download_requests_selected_model(self):
+    def test_manual_download_outlives_the_preferences_operator(self):
+        runtime = self.anyimage.runtime
+        self.ai.addon_preferences().use_mirror = True
         operator = self.ai_setup.DownloadModel()
         operator.model = "BIREFNET_LITE"
-        with patch.object(self.anyimage.runtime, "is_ready", return_value=True):
-            request = next(operator.run())
-        self.assertEqual(request.name, "download_model")
-        self.assertEqual(request.parameters, {"model": operator.model})
+        reference = weakref.ref(operator)
+        with (
+            patch.object(runtime, "is_ready", return_value=True),
+            patch.object(runtime, "call", return_value=iter([None])) as call,
+        ):
+            self.assertEqual(operator.invoke(self.fake_bpy.context, None), {"FINISHED"})
+            del operator
+            self.assertIsNone(reference())
+            job, = runtime.jobs
+            call.assert_called_once_with("download_model", {"model": "BIREFNET_LITE", "use_mirror": True})
+            runtime._tick()
+            self.assertEqual(job.state, "succeeded")
+            self.assertEqual(job.result, "BIREFNET_LITE")
+
+    def test_background_download_waits_for_completion(self):
+        operator = self.ai_setup.DownloadModel()
+        operator.model = "BIREFNET_LITE"
+        with (
+            patch.object(self.fake_bpy.app, "background", True),
+            patch.object(self.anyimage.runtime, "is_ready", return_value=True),
+            patch.object(self.anyimage.runtime, "call", return_value=iter([None])),
+        ):
+            self.assertEqual(operator.execute(self.fake_bpy.context), {"FINISHED"})
+            self.assertFalse(self.anyimage.runtime.jobs)
 
     def test_unload_models_is_only_available_while_server_is_ready(self):
         for state, expected in (

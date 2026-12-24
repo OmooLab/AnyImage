@@ -7,36 +7,35 @@ from ..common.animation import current_frame
 from ..common.conversion import validate_conversion
 from ..common.image import image_size, image_rgba, is_image_empty
 from ..common.image_target import push_edit_undo
-from ..common.panorama import create_panorama_world, panorama_crop_bounds, report_panorama_crop
-from ..common.viewport import apply_material_preview
+from ..common.panorama import create_panorama_world, panorama_crop_bounds, panorama_crop_warning
+from ..common.viewport import configure_viewport_shading
 
 
 def to_world(source):
     """Replace an Image Empty with the scene World from its centered 2:1 crop and return the World."""
     context = bpy.context
-    world = _to_world(context.scene, context.view_layer, source)
+    scene = context.scene
+    validate_conversion(scene, context.view_layer, source)
+    with current_frame(source, scene.frame_current) as image:
+        bounds = panorama_crop_bounds(*image.size)
+        world = _to_world(scene, source, image, bounds)
     push_edit_undo(ToWorld.bl_label)
     return world
 
 
-def _to_world(scene, view_layer, source, operator=None):
-    validate_conversion(scene, view_layer, source)
-    with current_frame(source, scene.frame_current) as image:
-        bounds = panorama_crop_bounds(*image.size)
-        if operator is not None:
-            report_panorama_crop(operator, image.size, bounds)
-        with material_color_image(image, bounds=bounds, rgba=image_rgba(image),
-                                  compensation=color_compensation(scene)) as color:
-            previous_world = scene.world
-            world = create_panorama_world(source.data, color)
-            try:
-                scene.world = world
-                bpy.data.objects.remove(source, do_unlink=True)
-            except Exception:
-                scene.world = previous_world
-                bpy.data.worlds.remove(world)
-                raise
-    apply_material_preview(view_layer, use_scene_world=True)
+def _to_world(scene, source, image, bounds):
+    with material_color_image(
+        image, bounds=bounds, rgba=image_rgba(image), compensation=color_compensation(scene),
+    ) as color:
+        previous_world = scene.world
+        world = create_panorama_world(source.data, color)
+        try:
+            scene.world = world
+            bpy.data.objects.remove(source, do_unlink=True)
+        except Exception:
+            scene.world = previous_world
+            bpy.data.worlds.remove(world)
+            raise
     return world
 
 
@@ -55,9 +54,16 @@ class ToWorld(bpy.types.Operator):
             return False
 
     def execute(self, context):
+        scene, source = context.scene, context.object
         try:
-            _to_world(context.scene, context.view_layer, context.object, self)
+            validate_conversion(scene, context.view_layer, source)
+            with current_frame(source, scene.frame_current) as image:
+                bounds = panorama_crop_bounds(*image.size)
+                if warning := panorama_crop_warning(image.size, bounds):
+                    self.report({"WARNING"}, warning)
+                _to_world(scene, source, image, bounds)
         except ValueError as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
+        configure_viewport_shading(context.view_layer, context.area, use_scene_world=True)
         return {"FINISHED"}

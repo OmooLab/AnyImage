@@ -100,4 +100,3 @@ def test_moge3_catalog_uses_onnx_assets_and_geometry_family():
     model = model_catalog.get_downloadable_model("MOGE3_VITL")
     assert tuple(name for name, _, _ in model.files) == ("backbone.onnx", "refiner.onnx")
     assert model.family == "moge"
-    assert model.huggingface_repository == ""

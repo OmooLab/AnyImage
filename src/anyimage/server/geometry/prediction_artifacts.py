@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from ..media import load_ai_input, write_float_exr
+from ..model_catalog import get_downloadable_model
 from ..models import model_adapter
 
 
@@ -31,7 +32,7 @@ def generate_moge_artifacts(
     rgba = load_ai_input(parameters["input"])
     rgb = rgba[..., :3]
     context.check_cancelled()
-    model = parameters["model"]
+    model = get_downloadable_model(parameters["model"])
     adapter = model_adapter(model)
     session = context.resource("model_manager").get_session(model, parameters["device"])
     level = int(parameters["resolution_level"])
@@ -107,16 +108,11 @@ def write_normal_texture(normal, visibility, output_size, output_path, *, normal
 
 
 def generate_depth_plane(context, parameters):
-    plane_type = parameters["plane_type"]
-    if plane_type not in {"DEPTH", "RELIEF"}:
-        raise ValueError(f"Unsupported plane type: {plane_type}")
+    normal_space = parameters["normal_space"]
+    if normal_space not in {"OBJECT", "TANGENT"}:
+        raise ValueError(f"Unsupported normal space: {normal_space}")
     context.progress(0.05, "Preparing depth conversion")
-    result = generate_moge_artifacts(
-        context,
-        parameters,
-        generate_depth=True,
-        normal_space="OBJECT" if plane_type == "DEPTH" else "TANGENT",
-    )
+    result = generate_moge_artifacts(context, parameters, generate_depth=True, normal_space=normal_space)
     context.check_cancelled()
     context.progress(1.0, "Depth conversion data is ready")
     return result

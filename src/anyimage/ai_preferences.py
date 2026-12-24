@@ -55,11 +55,25 @@ def cutout_model(context, model=None):
             raise ValueError(f"Unsupported Cutout model: {model}")
         return model
     selected = context.scene.anyimage_settings.cutout_model
-    return configured_model("geometry_model") if selected == "NONE" else selected
+    return selected if selected in MOGE_MODELS else configured_model("geometry_model")
 
 
 def configured_device():
     return getattr(addon_preferences(), "device", "AUTO").lower()
+
+
+def tripo_enabled(context=None):
+    return getattr(addon_preferences(context), "enable_tripo", False)
+
+
+def configured_tripo_api_key():
+    preferences = addon_preferences()
+    if not getattr(preferences, "enable_tripo", False):
+        raise ValueError("Enable Tripo in Experimental Features")
+    key = preferences.tripo_api_key.strip()
+    if not key:
+        raise ValueError("Set the Tripo API Key in Any Image preferences under Cutout")
+    return key
 
 
 def configured_max_ai_input_size(context=None):
@@ -106,6 +120,20 @@ def geometry_model_items(_owner, _context):
 class Preferences(PreferencesLite):
     bl_idname = ADDON_PACKAGE
 
+    enable_tripo: bpy.props.BoolProperty(
+        name="Tripo",
+        description="Generate textured models from Cutout selections using the paid Tripo API",
+        default=False,
+    )
+    tripo_api_key: bpy.props.StringProperty(
+        name="Tripo API Key", subtype="PASSWORD", options={"HIDDEN"},
+    )
+    tripo_skip_confirmation: bpy.props.BoolProperty(
+        name="Don't Ask Again",
+        description="Skip confirmation before uploading the selection and spending Tripo credits",
+        default=False,
+    )
+
     storage_root: bpy.props.StringProperty(
         name="Server Root Folder",
         description=(
@@ -114,6 +142,12 @@ class Preferences(PreferencesLite):
         subtype="DIR_PATH",
         options={"HIDDEN"},
         default=str(DEFAULT_ROOT),
+    )
+
+    use_mirror: bpy.props.BoolProperty(
+        name="Use China Mirror",
+        description="Download Python, packages, and AI models from mirrors in China",
+        default=False,
     )
 
     device: bpy.props.EnumProperty(
@@ -171,7 +205,8 @@ class Preferences(PreferencesLite):
 
     def draw(self, _context):
         layout = self.layout
-        server = self._draw_box(layout, "AI Server")
+        server = self._draw_box(layout, "Server")
+        server.prop(self, "use_mirror")
         if runtime.draw_storage_controls(server, setup_operator=SetupAIServer.bl_idname):
             models = model_status()
             ai = self._draw_box(layout, "AI")
@@ -187,7 +222,15 @@ class Preferences(PreferencesLite):
             if self.geometry_model == "MOGE3_VITL":
                 ai.prop(self, "geometry_refine_steps")
 
+        experimental = self._draw_box(layout, "Experimental Features")
+        experimental.prop(self, "enable_tripo")
         super().draw(_context)
+
+    def _draw_cutout(self, tools):
+        super()._draw_cutout(tools)
+        if self.enable_tripo:
+            tools.prop(self, "tripo_api_key")
+            tools.prop(self, "tripo_skip_confirmation")
 
     @staticmethod
     def _draw_model_status(layout, model, ready_label):

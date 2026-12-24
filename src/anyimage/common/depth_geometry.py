@@ -3,7 +3,6 @@
 import bpy
 import numpy as np
 
-from .image import image_base_name
 from .sampling import bilinear_axis
 
 DEPTH_ALPHA_THRESHOLD = 0.95
@@ -14,14 +13,6 @@ REFERENCE_DEPTH_RANGE_FACTOR = 1.1
 REFERENCE_DEPTH_BASELINE = 8.0
 DEPTH_LIMIT_MEDIAN_FACTOR = 1.5
 FLAT_DEPTH_DIRECTION = (0.0, 1.0, 0.0)
-
-
-def depth_data_name(source_object):
-    return f"{image_base_name(source_object.data)}_depth.exr"
-
-
-def normal_data_name(source_object):
-    return f"{image_base_name(source_object.data)}_normal.png"
 
 
 def load_geometry_image(path, name, *, packed_alpha=False, pack=True):

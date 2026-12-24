@@ -11,7 +11,8 @@ from tools import pack
 
 
 def test_locked_dependencies_and_manifest():
-    ai = pack.project_config()["dependency-groups"]["ai"]
+    config = pack.project_config()
+    ai = config["dependency-groups"]["ai"]
     with (pack.PROJECT_ROOT / "uv.lock").open("rb") as file:
         packages = {item["name"]: item for item in tomllib.load(file)["package"]}
     locked = packages["anyimage"]["dev-dependencies"]["ai"]
@@ -19,7 +20,9 @@ def test_locked_dependencies_and_manifest():
     with (pack.SOURCE_DIR / "blender_manifest.toml").open("rb") as file:
         wheels = tomllib.load(file)["wheels"]
     assert {item["name"] for item in packages["anyimage"]["dependencies"]} == {"blendjob", "numpy"}
-    assert wheels == [f"./wheels/blendjob-{packages['blendjob']['version']}-py3-none-any.whl"]
+    version = packages["blendjob"]["version"]
+    assert f"blendjob=={version}" in config["project"]["dependencies"]
+    assert wheels == [f"./wheels/blendjob-{version}-py3-none-any.whl"]
 
 
 @pytest.fixture
@@ -92,12 +95,14 @@ def test_platform_archives_and_permissions(source, wheel):
         assert ("network" in permissions) == full
 
 
-def test_downloads_only_universal_extension_dependencies(tmp_path, wheel):
+def test_downloads_only_universal_extension_dependencies(tmp_path, wheel, source):
+    (source / "wheels").mkdir(exist_ok=True)
     (tmp_path / "numpy-2.1.0-cp311-cp311-win_amd64.whl").touch()
     with patch.object(pack.subprocess, "run") as run:
         assert pack.download_wheels(tmp_path) == [wheel]
     run.assert_called_once()
     command = run.call_args.args[0]
+    assert "--find-links" not in command
     assert f"blendjob=={metadata.version('blendjob')}" in command
     assert "--no-deps" in command and "--platform=any" in command
     assert not any(value.startswith("numpy") for value in command)

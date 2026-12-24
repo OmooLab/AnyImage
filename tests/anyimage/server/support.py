@@ -2,7 +2,7 @@ from pathlib import Path
 
 
 class FakeModels:
-    def get_session(self, model_key, device):
+    def get_session(self, model, device):
         return object()
 
 

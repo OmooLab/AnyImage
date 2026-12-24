@@ -1,13 +1,12 @@
 import hashlib
 import http.client
-import os
 import time
 from pathlib import Path
-from urllib.parse import quote
-from urllib.request import HTTPSHandler, ProxyHandler, Request, build_opener, urlopen
+from urllib.parse import quote, urlsplit
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
 
-HF_ENDPOINT = "https://huggingface.co"
-R2_ENDPOINT = "https://models.omoolab.xyz"
+MODEL_ENDPOINT = "https://mirror.omoolab.xyz/models"
+MODEL_MIRROR_ENDPOINT = "https://mirror.omoolab.com/models"
 CONNECT_TIMEOUT = 10.0
 READ_TIMEOUT = 60.0
 DOWNLOAD_CHUNK_SIZE = 256 * 1024
@@ -30,14 +29,22 @@ class _ShortConnectHTTPSHandler(HTTPSHandler):
         return self.do_open(_ShortConnectHTTPSConnection, request)
 
 
-_download_opener = build_opener(ProxyHandler(), _ShortConnectHTTPSHandler())
+class _ModelRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urlsplit(newurl)
+        if target.scheme != "https" or target.netloc != urlsplit(req.full_url).netloc:
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_download_opener = build_opener(ProxyHandler(), _ShortConnectHTTPSHandler(), _ModelRedirectHandler())
 
 
 class DownloadProgressReporter:
-    def __init__(self, progress_callback, label, clock=time.monotonic, *, mirror=False):
+    def __init__(self, progress_callback, label, *, use_mirror, clock=time.monotonic):
         self.progress_callback = progress_callback
         self.label = label
-        self.mirror = mirror
+        self.message = "Downloading {item} (mirror)" if use_mirror else "Downloading {item}"
         self.clock = clock
         self.progress = 0.05
         self.last_write_time = 0.0
@@ -56,7 +63,7 @@ class DownloadProgressReporter:
         self.progress = progress
         self.last_write_time = now
         elapsed = now - self.started_at
-        message = "Downloading {item} (mirror)" if self.mirror else "Downloading {item}"
+        message = self.message
         args = {"item": self.label}
         if elapsed > 0:
             message += " {rate}"
@@ -64,44 +71,27 @@ class DownloadProgressReporter:
         self.progress_callback(progress, message, **args)
 
 
-def download_model(model, model_dir, progress, cancel_check):
-    """Download the catalog files from Hugging Face, then the R2 mirror."""
+def download_model(model, model_dir, progress, cancel_check, *, use_mirror):
+    """Download and verify all files from the selected OmooLab endpoint."""
+    endpoint = MODEL_MIRROR_ENDPOINT if use_mirror else MODEL_ENDPOINT
     model_dir = Path(model_dir)
-    sources = []
-    if model.huggingface_repository:
-        sources.append((HF_ENDPOINT, hf_file_url, model.huggingface_repository))
-    sources.append((R2_ENDPOINT, r2_file_url, model.directory_name))
-
     total_size = sum(size for _, size, _ in model.files)
-    failures = []
-    for source, file_url, directory in sources:
+    downloaded = 0
+    reporter = DownloadProgressReporter(progress, model.label, use_mirror=use_mirror)
+
+    def on_chunk(count):
+        nonlocal downloaded
+        downloaded += count
+        reporter.report(downloaded, total_size)
+
+    progress(0.05, reporter.message, item=model.label)
+    for path, size, checksum in model.files:
         cancel_check()
-        mirror = source == R2_ENDPOINT
-        message = "Downloading {item} (mirror)" if mirror else "Downloading {item}"
-        progress(0.05, message, item=model.label)
-        reporter = DownloadProgressReporter(progress, model.label, mirror=mirror)
-        downloaded = 0
-
-        def on_chunk(count):
-            nonlocal downloaded
-            downloaded += count
-            reporter.report(downloaded, total_size)
-
-        try:
-            for path, size, checksum in model.files:
-                destination = model_dir / path
-                request = Request(file_url(directory, path), headers={"User-Agent": "AnyImage"})
-                opener = _download_opener.open if request.type == "https" else urlopen
-                with opener(request) as response:
-                    save_verified_file(response, destination, size, checksum, on_chunk, cancel_check)
-        except Exception as error:
-            cancel_check()
-            failures.append((source, error))
-            continue
-        progress(0.95, "{model} ready", model=model.label)
-        return
-    detail = "; ".join(f"{source}: {error}" for source, error in failures)
-    raise RuntimeError(f"All download sources failed: {detail}")
+        url = f"{endpoint}/{quote(model.directory_name)}/{quote(path)}"
+        request = Request(url, headers={"User-Agent": "AnyImage"})
+        with _download_opener.open(request) as response:
+            save_verified_file(response, model_dir / path, size, checksum, on_chunk, cancel_check)
+    progress(0.95, "{model} ready", model=model.label)
 
 
 def save_verified_file(
@@ -140,16 +130,6 @@ def save_verified_file(
         except OSError:
             pass
         raise
-
-
-def r2_file_url(directory, filename):
-    return f"{R2_ENDPOINT}/{quote(directory)}/{quote(filename)}"
-
-
-def hf_file_url(repository, filename):
-    """Hugging Face resolve URL for a direct, metadata-free download."""
-    endpoint = (os.environ.get("HF_ENDPOINT") or HF_ENDPOINT).rstrip("/")
-    return f"{endpoint}/{repository}/resolve/main/{quote(filename)}"
 
 
 def format_rate(rate):

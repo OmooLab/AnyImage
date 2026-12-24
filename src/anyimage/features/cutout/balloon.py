@@ -6,7 +6,7 @@ from .contours import contour_edge_indices
 from .mesh import triangle_edge_keys
 
 
-DEFAULT_INFLATION = 0.45
+DEFAULT_INFLATION = 0.5
 
 
 def distances_to_contour(points, contour):
@@ -134,13 +134,7 @@ def smooth_interior_heights(heights, planar_faces, boundary_mask, iterations=2, 
     return values
 
 
-def teddy_balloon_heights(
-    planar_points,
-    planar_faces,
-    contour,
-    boundary_mask,
-    inflation,
-):
+def teddy_balloon_heights(planar_points, planar_faces, contour, boundary_mask):
     points = np.asarray(planar_points, dtype=np.float64)
     boundary_mask = np.asarray(boundary_mask, dtype=bool)
     nodes, segments, radii = chordal_axis(contour)
@@ -178,7 +172,7 @@ def teddy_balloon_heights(
     if np.any(missing):
         fallback = distances_to_contour(points[missing], contour)
         squared_heights[missing] = fallback * fallback
-    heights = inflation * np.sqrt(np.maximum(squared_heights, 0.0))
+    heights = DEFAULT_INFLATION * np.sqrt(np.maximum(squared_heights, 0.0))
     heights[boundary_mask] = 0.0
     return smooth_interior_heights(
         heights,
@@ -272,20 +266,20 @@ def cotangent_poisson_field(
     return field
 
 
-def poisson_balloon_profile(points, faces, boundary, inflation=DEFAULT_INFLATION):
+def poisson_balloon_profile(points, faces, boundary):
     field = cotangent_poisson_field(points, faces, boundary)
-    return 2.0 * float(inflation) * np.sqrt(field)
+    return 2.0 * DEFAULT_INFLATION * np.sqrt(field)
 
 
-def balloon_profile(algorithm, planar_points, planar_faces, boundary_mask, components, inflation=DEFAULT_INFLATION):
+def balloon_profile(algorithm, planar_points, planar_faces, boundary_mask, components):
     algorithm = str(algorithm).upper()
     if algorithm == "POISSON":
-        return poisson_balloon_profile(planar_points, planar_faces, boundary_mask, inflation)
+        return poisson_balloon_profile(planar_points, planar_faces, boundary_mask)
     if algorithm != "TEDDY":
         raise ValueError(f"Unknown Balloon profile algorithm: {algorithm}")
     result = np.zeros(len(planar_points), dtype=np.float64)
     for start, end, faces, contour in components:
         result[start:end] = teddy_balloon_heights(
-            planar_points[start:end], faces, contour, boundary_mask[start:end], inflation,
+            planar_points[start:end], faces, contour, boundary_mask[start:end],
         )
     return result

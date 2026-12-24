@@ -19,7 +19,6 @@ from ...common.image import (
     restore_image_content,
     has_other_image_user,
 )
-from ...preferences import addon_preferences
 from .brush import PAINT_SETTINGS_BY_MODE, active_brush, set_tool_texture
 
 CLIPBOARD_CONTENT_PROPERTY = "anyimage_clipboard_content_sha256"
@@ -280,10 +279,6 @@ def add_reference_image(context, image, location=None):
     except Exception:
         bpy.data.objects.remove(reference, do_unlink=True)
         raise
-    space = context.space_data
-    if space and space.type == "VIEW_3D" and getattr(addon_preferences(context), "auto_material_preview", True):
-        space.overlay.show_overlays = True
-        space.overlay.show_extras = True
     return reference
 
 

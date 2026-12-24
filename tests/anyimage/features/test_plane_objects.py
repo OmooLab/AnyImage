@@ -116,7 +116,6 @@ def test_converted_planes_center_the_origin_without_moving_world_corners():
     depth_plane = plane_object.create_depth_plane_object(
         bpy.context.view_layer,
         depth_source,
-        0,
         depth_material,
         depth_image,
         ((0.5, 0.0, 0.5), (0.0, 0.5, 0.5), (0.0, 0.0, 1.0)),
@@ -127,6 +126,7 @@ def test_converted_planes_center_the_origin_without_moving_world_corners():
     assert "anyimage_mesh_shape" not in depth_plane
     depth_modifier = depth_plane.modifiers[0]
     assert depth_modifier.node_group == saved
+    assert node.get_modifier_input(depth_modifier, node.modifier_input_identifier(saved, "Subdivide")) == 6
     assert saved.name == "O Depth Plane"
     uniform_scale = depth_modifier[
         node.modifier_input_identifier(
@@ -166,7 +166,6 @@ def test_relief_plane_builds_a_fixed_base_terrain_block():
     result = plane_object.create_depth_plane_object(
         bpy.context.view_layer,
         source,
-        2,
         material,
         depth_image,
         ((1.5, 0.0, 1.5), (0.0, 1.5, 1.5), (0.0, 0.0, 1.0)),
@@ -177,6 +176,7 @@ def test_relief_plane_builds_a_fixed_base_terrain_block():
     assert result.modifiers[0].node_group.name == "O Depth Relief"
     modifier = result.modifiers[0]
     group = modifier.node_group
+    assert node.get_modifier_input(modifier, node.modifier_input_identifier(group, "Subdivide")) == 6
     assert modifier[
         node.modifier_input_identifier(group, "Thickness")
     ] == 0.0
@@ -192,6 +192,7 @@ def test_relief_plane_builds_a_fixed_base_terrain_block():
         result.update_tag(refresh={"DATA"})
         bpy.context.view_layer.update()
 
+    set_input("Subdivide", 2)
     set_input("Depth Scale", 0.0)
     set_input("Thickness", 0.1)
     set_input("Depth Offset", 0.0)
@@ -273,7 +274,6 @@ def test_relief_plane_initializes_a_fitted_depth_direction():
     result = plane_object.create_depth_plane_object(
         bpy.context.view_layer,
         source,
-        2,
         bpy.data.materials.new("Sloped Relief Material"),
         depth_image,
         intrinsics,
@@ -308,7 +308,7 @@ def test_conversion_preserves_offset_world_placement_and_initializes_inputs(surf
     material = bpy.data.materials.new("Conversion")
     intrinsics = ((4, 0, 5), (0, 4, 3), (0, 0, 1))
     result = plane_object.create_depth_plane_object(
-        bpy.context.view_layer, source, 2, material, image, intrinsics, "DEPTH")
+        bpy.context.view_layer, source, material, image, intrinsics, "DEPTH")
     assert result.name == "Offset Image"
     assert result["o_image_object"] is True
     assert "anyimage_mesh_shape" not in result
@@ -346,7 +346,7 @@ def test_failed_modifier_initialization_removes_partial_object(surface, monkeypa
     monkeypatch.setattr(conversion, "set_modifier_input", fail)
     intrinsics = ((4, 0, 5), (0, 4, 3), (0, 0, 1))
     with pytest.raises(RuntimeError, match="input failed"):
-        plane_object.create_depth_plane_object(bpy.context.view_layer, source, 2, material, image, intrinsics, "DEPTH")
+        plane_object.create_depth_plane_object(bpy.context.view_layer, source, material, image, intrinsics, "DEPTH")
     assert set(bpy.data.objects) == before_objects
     assert set(bpy.data.meshes) == before_meshes
     assert material.users == 0

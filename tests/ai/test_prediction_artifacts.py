@@ -241,10 +241,16 @@ def test_generate_cutout_artifacts_only_returns_requested_outputs(tmp_path):
     )
 
 
-@pytest.mark.parametrize("plane_type,normal_space", [("DEPTH", "OBJECT"), ("RELIEF", "TANGENT")])
-def test_plane_job_requests_matching_normal_space(tmp_path, plane_type, normal_space):
+@pytest.mark.parametrize("normal_space", ["OBJECT", "TANGENT"])
+def test_plane_job_uses_requested_normal_space(tmp_path, normal_space):
     context = FakeJobContext(tmp_path / "result", "generate_depth_plane_geometry")
-    parameters = {"input": str(tmp_path / "input.npy"), "plane_type": plane_type}
+    parameters = {"input": str(tmp_path / "input.npy"), "normal_space": normal_space}
     with patch.object(artifacts, "generate_moge_artifacts") as generate:
         assert artifacts.generate_depth_plane(context, parameters) is generate.return_value
     generate.assert_called_once_with(context, parameters, generate_depth=True, normal_space=normal_space)
+
+
+def test_plane_job_rejects_invalid_normal_space_before_inference(tmp_path):
+    context = FakeJobContext(tmp_path / "result", "generate_depth_plane_geometry")
+    with pytest.raises(ValueError, match="Unsupported normal space"):
+        artifacts.generate_depth_plane(context, {"normal_space": "WORLD"})

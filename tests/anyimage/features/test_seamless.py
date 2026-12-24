@@ -30,7 +30,9 @@ def create(label):
     return seamless_groups(bpy.context.scene)[-1][0]
 
 
-def test_api_groups_follow_explicit_objects_and_node(scene):
+def test_api_groups_follow_explicit_objects_and_node(scene, monkeypatch):
+    preview = Mock()
+    monkeypatch.setattr("anyimage.features.seamless.preview_group", preview)
     a = bpy.context.object
     bpy.ops.mesh.primitive_cube_add()
     b = bpy.context.object
@@ -46,6 +48,7 @@ def test_api_groups_follow_explicit_objects_and_node(scene):
     assert members(group_crypto(node)) == {b.name}
     assert not members(group_crypto(other))
     assert bpy.context.object == b
+    preview.assert_not_called()
 
 
 def test_api_groups_reject_invalid_targets_without_changing_compositor(scene):

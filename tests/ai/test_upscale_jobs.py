@@ -209,7 +209,7 @@ def test_frame_order_and_progress(tmp_path, job):
             patch.object(onnx_upscale, "infer", side_effect=lambda _, image, **kw: image.convert("RGB")),
         ):
             functions.upscale(context, dict(inputs=inputs, model="REALESRGAN_X4PLUS", device="cpu"))
-        adapter.assert_called_once_with("REALESRGAN_X4PLUS")
+        adapter.assert_called_once_with(functions.UPSCALE_MODELS["REALESRGAN_X4PLUS"])
         values = np.load(context.directory / "upscale.npy")[:, 0, 0, 0]
     else:
         with patch.object(onnx_ben3, "infer_alpha", side_effect=lambda _, image: np.asarray(image)[..., 0] / 255):

@@ -118,14 +118,14 @@ def _antialias_mask(mask):
     return values
 
 
-def rasterize_selection_path(image_size, path, *, antialias=False):
-    """Rasterize one selection or a brush stroke composed of multiple paths."""
+def rasterize_selection_path(image_size, path):
+    """Rasterize and antialias a selection or the union of a brush stroke's paths."""
     width, height = map(int, image_size)
     if width <= 0 or height <= 0:
         raise ValueError("The source image has no readable dimensions")
     paths = (path,) if isinstance(path, SelectionPath) else path
     entries = []
-    padding = 2 if antialias else 0
+    padding = 2
     for path in paths:
         left, top, right, bottom = path.bounds
         box = (max(left - padding, 0), max(top - padding, 0),
@@ -149,4 +149,4 @@ def rasterize_selection_path(image_size, path, *, antialias=False):
             coverage[y0 - top:y1 - top, x0 - left:x1 - left] |= _rasterize_path(box, path.points)
     if not coverage.any():
         raise ImageEditWarning("The selection contains no visible image pixels")
-    return SelectionMask(_antialias_mask(coverage) if antialias else coverage, bounds)
+    return SelectionMask(_antialias_mask(coverage), bounds)

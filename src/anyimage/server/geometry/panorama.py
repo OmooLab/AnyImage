@@ -4,6 +4,7 @@ import numpy as np
 from PIL import Image
 
 from ..media import load_ai_input, write_float_exr
+from ..model_catalog import get_downloadable_model
 from ..models import model_adapter
 from .panorama_relief import refine_panorama_normals
 
@@ -266,7 +267,8 @@ def generate_panorama(context, parameters):
         bases = camera_bases()
         rays = view_rays(size)
         distances, masks, normals = [], [], []
-        adapter = model_adapter(parameters["model"])
+        model = get_downloadable_model(parameters["model"])
+        adapter = model_adapter(model)
         refinement_options = {"refine_steps": parameters["refine_steps"]} if "refine_steps" in parameters else {}
         session = None
         for index, basis in enumerate(bases):
@@ -285,7 +287,7 @@ def generate_panorama(context, parameters):
                 normals.append(np.zeros((size, size, 3), dtype=np.float32))
                 continue
             if session is None:
-                session = manager.get_session(parameters["model"], parameters["device"])
+                session = manager.get_session(model, parameters["device"])
             color = sample_panorama(padded[..., :3], coords)
             color[~visible] = 0
             prediction = adapter.infer(session, color, parameters["resolution_level"],

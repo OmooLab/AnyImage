@@ -14,7 +14,7 @@ class PlaneOperatorsTest(BlenderTestCase):
                 source = SimpleNamespace(type="EMPTY", empty_display_type="IMAGE",
                                          data=SimpleNamespace(source=kind, frame_duration=duration))
                 operator = self.to_plane.ToPlane()
-                operator.bind(SimpleNamespace(object=source, view_layer=Mock(), scene=Mock()))
+                operator.bind(SimpleNamespace(object=source, view_layer=Mock(), scene=Mock(), area=None))
                 with patch.object(self.to_plane, "validate_conversion"), self.assertRaisesRegex(ValueError, message):
                     next(operator.run())
 

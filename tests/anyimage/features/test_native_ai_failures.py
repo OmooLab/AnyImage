@@ -24,12 +24,12 @@ def test_native_server_controls_are_disabled_during_migration():
         runtime.unregister()
 
 
-@pytest.mark.parametrize("module,operator,plane_type", [
-    (conversion, conversion.ToDepthPlane, "DEPTH"),
-    (conversion, conversion.ToReliefPlane, "RELIEF"),
+@pytest.mark.parametrize("module,operator,normal_space", [
+    (conversion, conversion.ToDepthPlane, "OBJECT"),
+    (conversion, conversion.ToReliefPlane, "TANGENT"),
     (to_panorama, to_panorama.ToPanorama, None),
 ])
-def test_geometry_job_caps_hdr_before_submission_and_cleans_failed_input(module, operator, plane_type, monkeypatch, capfd):
+def test_geometry_job_caps_hdr_before_submission_and_cleans_failed_input(module, operator, normal_space, monkeypatch, capfd):
     from anyimage.common import ai
     from anyimage.runtime import runtime
 
@@ -42,11 +42,12 @@ def test_geometry_job_caps_hdr_before_submission_and_cleans_failed_input(module,
         assert "max_input_size" not in parameters
         assert parameters["resolution_level"] == 2
         assert parameters["model"] == "MOGE3_VITL" and parameters["refine_steps"] == 3
-        assert parameters.get("plane_type") == plane_type
+        assert parameters.get("normal_space") == normal_space
+        assert "plane_type" not in parameters
         rgba = np.load(path)
         assert rgba.dtype == np.float32
-        assert rgba.shape == ((2, 3, 4) if plane_type else (1, 2, 4))
-        assert parameters.get("output_size") == ((4, 3) if plane_type else None)
+        assert rgba.shape == ((2, 3, 4) if normal_space else (1, 2, 4))
+        assert parameters.get("output_size") == ((4, 3) if normal_space else None)
         np.testing.assert_allclose(rgba[-1, -1], (0.9063, 0.9063, 0.9063, .5), atol=.06)
         (path.parent / "partial.npy").touch()
         inputs.append(path)
@@ -97,7 +98,7 @@ def test_native_setup_operator_preserves_plain_error(capfd):
         bpy.utils.register_class(ai_setup.SetupAIServer)
         try:
             with pytest.raises(RuntimeError) as error:
-                bpy.ops.anyimage.setup_ai_server(location="D:/", use_mirror=False)
+                bpy.ops.anyimage.setup_ai_server(location="D:/")
             assert str(error.value).strip() == "Error: Setup unavailable"
             assert "Traceback" not in capfd.readouterr().err
         finally:

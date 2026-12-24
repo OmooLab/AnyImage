@@ -20,7 +20,6 @@ from ...common.conversion import activate_conversion_result, build_image_plane_m
 from ...common.image_target import push_edit_undo
 from ...common.material import create_image_material
 from ...common.node import load_node_group, set_modifier_input
-from ...common.viewport import apply_material_preview
 from ...preferences import (
     addon_preferences, configured_cutout_boundary_padding, configured_min_cutout_relative_edge_length,
 )
@@ -41,11 +40,23 @@ class CutoutTarget:
     view_layer: object
     collection: object
     matrix_world: object
+    empty_display_size: float
+    empty_image_offset: tuple[float, float]
     scene_frame: int
     compensation: tuple[str, float]
     boundary_padding: float
     min_relative_edge_length: float
     balloon_algorithm: str
+
+    def crop_bounds(self, bounds, size):
+        """Place the current frame using the Empty's submitted size and offset."""
+        return crop_plane_bounds(image_empty_bounds(self, size), bounds, size)
+
+    def require_collection(self):
+        root = self.scene.collection
+        if self.collection != root and self.collection not in root.children_recursive:
+            raise RuntimeError("The cutout collection is no longer available")
+        return self.collection
 
     @classmethod
     def bind(cls, context, source):
@@ -53,6 +64,7 @@ class CutoutTarget:
         return cls(
             scene=context.scene, view_layer=context.view_layer, collection=context.collection,
             matrix_world=source.matrix_world.copy(), scene_frame=context.scene.frame_current,
+            empty_display_size=source.empty_display_size, empty_image_offset=tuple(source.empty_image_offset),
             compensation=color_compensation(context.scene),
             boundary_padding=configured_cutout_boundary_padding(context),
             min_relative_edge_length=configured_min_cutout_relative_edge_length(context),
@@ -73,13 +85,12 @@ class CutoutSource:
     highlight_threshold: float
 
     @classmethod
-    def capture(cls, source, bounds, rgba, compensation):
+    def capture(cls, source, bounds, rgba, target):
         image = source.data
         fmt = ImageFormat.capture(image)
-        threshold = material_highlight_threshold(image, rgba, compensation)
+        threshold = material_highlight_threshold(image, rgba, target.compensation)
         left, top, right, bottom = bounds
-        size = rgba.shape[1::-1]
-        local_bounds = crop_plane_bounds(image_empty_bounds(source, size), bounds, size)
+        local_bounds = target.crop_bounds(bounds, rgba.shape[1::-1])
         return cls(source.name, source.session_uid, image_base_name(image), local_bounds,
                    rgba[top:bottom, left:right].copy(), fmt, threshold)
 
@@ -99,7 +110,9 @@ def populate_cutout_mesh(mesh, base_shape, material):
     mesh.update()
 
 
-def create_cutout_modifier(obj, group, shape, mode):
+def create_cutout_modifier(obj, shape, mode):
+    group_key = "DEPTH_SOLID" if shape == "DEPTH_SYMMETRY" else shape
+    group = load_node_group(CUTOUT_NODE_GROUP_NAMES[group_key])
     modifier = obj.modifiers.new(name=group.name, type="NODES")
     modifier.node_group = group
     modifier.show_group_selector = False
@@ -120,17 +133,18 @@ def create_shape_object(
     shape,
     base_shape,
     *,
-    depth_pixels=None,
-    content_values=None,
-    alpha_threshold=CUTOUT_ALPHA_THRESHOLD,
-    depth_image=None,
-    intrinsics=None,
-    normal_image=None,
-    color_image,
-    mode="BALLOON",
+    reference_mask,
+    depth_image,
+    intrinsics,
+    normal_image,
+    mode,
 ):
     from mathutils import Matrix
 
+    depth_pixels = pad_cutout_images(
+        source.rgba, depth_image, intrinsics, base_shape.mask, target.boundary_padding,
+    )
+    color_image = create_crop_color_image(source.image_name, source.image_format, source.rgba, target.compensation)
     material = None
     mesh = None
     mesh_object = None
@@ -145,15 +159,9 @@ def create_shape_object(
         target.collection.objects.link(mesh_object)
         mesh_object.matrix_world = build_image_plane_matrix(target.matrix_world, source.bounds)
         mesh_object["o_image_object"] = True
-        node_group = load_node_group(
-            CUTOUT_NODE_GROUP_NAMES["DEPTH_SOLID" if shape == "DEPTH_SYMMETRY" else shape]
-        )
-        modifier = create_cutout_modifier(mesh_object, node_group, shape, mode)
+        modifier = create_cutout_modifier(mesh_object, shape, mode)
 
-        if shape in DEPTH_CUTOUT_SHAPES:
-            if depth_image is None or intrinsics is None:
-                raise ValueError("Depth Shape requires a Depth texture and camera intrinsics")
-            reference_mask = build_reference_mask(content_values, depth_image.size, alpha_threshold)
+        if reference_mask is not None:
             depth, valid = camera_depth_values(depth_pixels)
             model_reference, model_median = reference_and_median_depth(depth[valid & reference_mask])
             uniform_scale = depth_uniform_scale(source.bounds, depth_image.size, intrinsics, model_reference)
@@ -187,6 +195,9 @@ def create_shape_object(
         if material is not None and material.users == 0:
             bpy.data.materials.remove(material)
         raise
+    finally:
+        if color_image.users == 0:
+            bpy.data.images.remove(color_image)
 
 
 def create_cutout_shape(
@@ -202,29 +213,29 @@ def create_cutout_shape(
     intrinsics=None,
     normal_image=None,
     mode="BALLOON",
-    report=None,
 ):
-    root = target.scene.collection
-    if target.collection != root and target.collection not in root.children_recursive:
-        raise RuntimeError("The cutout collection is no longer available")
-    base_shape = build_cutout_shape(
-        target, edge_length, selection.values, source.bounds,
-        alpha_threshold, fine_outline, report,
+    """Return the new object and an optional notice about adjusted edge length."""
+    target.require_collection()
+    base_shape, effective_length = build_cutout_shape(
+        target, edge_length, selection.values, source.bounds, alpha_threshold, fine_outline,
     )
-    depth_pixels = pad_cutout_images(
-        source.rgba, depth_image, intrinsics, base_shape.mask, target.boundary_padding,
-    )
-    color_image = create_crop_color_image(source.image_name, source.image_format, source.rgba, target.compensation)
-    try:
-        apply_material_preview(target.view_layer)
-        result = create_shape_object(
-            target, source, shape, base_shape, content_values=selection.values,
-            depth_pixels=depth_pixels, alpha_threshold=alpha_threshold,
-            depth_image=depth_image, intrinsics=intrinsics, normal_image=normal_image,
-            color_image=color_image, mode=mode,
+    length_info = None
+    if effective_length > edge_length * (1 + 1e-6):
+        units = target.scene.unit_settings
+        label = bpy.utils.units.to_string(
+            units.system if units.system != "NONE" else "METRIC",
+            "LENGTH", effective_length * units.scale_length, precision=4,
         )
-    finally:
-        if color_image.users == 0:
-            bpy.data.images.remove(color_image)
+        length_info = bpy.app.translations.pgettext_rpt("Effective Edge Length: {length}").format(length=label)
+
+    reference_mask = None
+    if shape in DEPTH_CUTOUT_SHAPES:
+        if depth_image is None or intrinsics is None:
+            raise ValueError("Depth Shape requires a Depth texture and camera intrinsics")
+        reference_mask = build_reference_mask(selection.values, depth_image.size, alpha_threshold)
+    result = create_shape_object(
+        target, source, shape, base_shape, reference_mask=reference_mask,
+        depth_image=depth_image, intrinsics=intrinsics, normal_image=normal_image, mode=mode,
+    )
     push_edit_undo(f"Convert to {shape.replace('_', ' ').title()}")
-    return result
+    return result, length_info

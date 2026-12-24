@@ -22,10 +22,10 @@ def extract_frames(target, *, on_done=None):
 
 
 def _extract_frames(target, *, prepare_undo=False):
-    image = target.image
-    if image.source != "MOVIE":
+    owner = target.owner
+    if owner_image(owner).source != "MOVIE":
         raise ValueError("Expected a video")
-    clip = animation_source(image, target.owner)
+    clip = animation_source(owner)
     yield from save_frames(target, clip, movie_frames(clip), progress_label="Extracting Frames")
     if prepare_undo:
         push_edit_undo(ExtractFrames.bl_label)

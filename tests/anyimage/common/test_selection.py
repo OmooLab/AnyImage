@@ -6,12 +6,7 @@ import pytest
 from anyimage.common import selection
 
 
-def reference_selection_mask(
-    image_size,
-    selection_path,
-    *,
-    antialias=False,
-):
+def reference_selection_mask(image_size, selection_path):
     width, height = map(int, image_size)
     points = np.asarray(selection_path.points, dtype=np.float64)
     x = np.arange(width, dtype=np.float64) + 0.5
@@ -26,13 +21,8 @@ def reference_selection_mask(
         selected = crosses[:, None] & (x[None, :] < edge_x[:, None])
         winding += selected * (1 if current[1] > previous[1] else -1)
         previous = current
-    mask = winding != 0
-    mask = (
-        selection._antialias_mask(mask)
-        if antialias
-        else mask.astype(np.float32)
-    )
-    padding = 2 if antialias else 0
+    mask = selection._antialias_mask(winding != 0)
+    padding = 2
     x0, y0, x1, y1 = selection_path.bounds
     left, top = max(0, x0 - padding), max(0, y0 - padding)
     right, bottom = min(width, x1 + padding), min(height, y1 + padding)
@@ -44,24 +34,26 @@ def reference_selection_mask(
     return selection.SelectionMask(mask, (left, top, right, bottom))
 
 
-def assert_matches_reference(image_size, selection_path, **options):
+def assert_matches_reference(image_size, selection_path):
     try:
-        expected = reference_selection_mask(image_size, selection_path, **options)
+        expected = reference_selection_mask(image_size, selection_path)
     except selection.ImageEditWarning:
         with pytest.raises(selection.ImageEditWarning):
-            selection.rasterize_selection_path(
-                image_size,
-                selection_path,
-                **options,
-            )
+            selection.rasterize_selection_path(image_size, selection_path)
         return
-    actual = selection.rasterize_selection_path(
-        image_size,
-        selection_path,
-        **options,
-    )
+    actual = selection.rasterize_selection_path(image_size, selection_path)
     assert actual.bounds == expected.bounds
     np.testing.assert_array_equal(actual.values, expected.values)
+
+
+@pytest.mark.parametrize("values,bounds", [
+    ([1], (0, 0, 1, 1)),
+    ([[]], (0, 0, 0, 1)),
+    ([[np.nan]], (0, 0, 1, 1)),
+])
+def test_selection_mask_rejects_invalid_coverage(values, bounds):
+    with pytest.raises(ValueError):
+        selection.SelectionMask(values, bounds)
 
 
 def test_selection_path_json_contains_only_points():
@@ -116,12 +108,7 @@ def test_scanline_matches_reference_for_edge_cases():
         ((-8, -3), (10, 1), (23, 8), (7, 18), (-4, 10)),
     )
     for points in paths:
-        for antialias in (False, True):
-            assert_matches_reference(
-                (18, 14),
-                selection.SelectionPath(points),
-                antialias=antialias,
-            )
+        assert_matches_reference((18, 14), selection.SelectionPath(points))
 
 
 def test_scanline_matches_reference_for_random_paths():
@@ -134,12 +121,7 @@ def test_scanline_matches_reference_for_random_paths():
                 random.uniform((-8, -6), (40, 30), size=(point_count, 2)),
             )
         )
-        for antialias in (False, True):
-            assert_matches_reference(
-                (32, 24),
-                selection.SelectionPath(points),
-                antialias=antialias,
-            )
+        assert_matches_reference((32, 24), selection.SelectionPath(points))
 
 
 def test_antialias_uses_only_padded_local_canvas(monkeypatch):
@@ -155,11 +137,7 @@ def test_antialias_uses_only_padded_local_canvas(monkeypatch):
 
     monkeypatch.setattr(selection, "_rasterize_path", record)
 
-    selection.rasterize_selection_path(
-        (5120, 2880),
-        selection_path,
-        antialias=True,
-    )
+    selection.rasterize_selection_path((5120, 2880), selection_path)
 
     assert calls == [(98, 198, 502, 602)]
 

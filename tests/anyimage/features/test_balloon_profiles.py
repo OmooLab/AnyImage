@@ -27,7 +27,7 @@ def test_poisson_balloon_profile_scales_in_world_units():
     original = poisson_balloon_profile(points, FACES, BOUNDARY)
     scaled = poisson_balloon_profile(points * 2.0, FACES, BOUNDARY)
     assert np.all(original[:4] == 0.0)
-    assert original[4] > 0.0
+    assert np.isclose(original[4], np.sqrt(1 / 3), atol=1e-6)
     assert np.isclose(scaled[4], original[4] * 2.0, atol=1e-6)
 
 
@@ -49,9 +49,9 @@ def test_teddy_balloon_profile_uses_chordal_axis_radius():
     points = rectangle(4, 2)
     nodes = np.asarray(((1, 1), (3, 1)), dtype=float)
     with patch.object(balloon, "chordal_axis", return_value=(nodes, [(0, 1)], np.ones(2))):
-        profile = balloon.teddy_balloon_heights(points, FACES, points[:4], BOUNDARY, 0.45)
+        profile = balloon.teddy_balloon_heights(points, FACES, points[:4], BOUNDARY)
     assert np.all(profile[:4] == 0.0)
-    assert np.isclose(profile[4], 0.45, atol=1e-6)
+    assert np.isclose(profile[4], 0.5, atol=1e-6)
 
 
 def test_teddy_profile_smooths_across_interior_edges_only():

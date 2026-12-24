@@ -16,6 +16,7 @@ from .actions import (
 from ...common.image import MOVIE_EXTENSIONS, is_image_empty
 from ...common.image_target import prepare_image_undo, push_edit_undo
 from ...common.viewport import redraw_area
+from ...preferences import addon_preferences
 from .brush import active_brush, set_brush_preview
 from .clipboard import (
     ClipboardImageUnavailable,
@@ -73,6 +74,13 @@ def _paste_replacement(context, target, location):
     return replacement
 
 
+def show_reference_overlays(context):
+    space = context.space_data
+    if space and space.type == "VIEW_3D" and getattr(addon_preferences(context), "auto_material_preview", True):
+        space.overlay.show_overlays = True
+        space.overlay.show_extras = True
+
+
 class PasteClipboardImage(bpy.types.Operator):
     bl_idname = "anyimage.paste_clipboard_image"
     bl_label = "Paste Clipboard Image"
@@ -97,10 +105,12 @@ class PasteClipboardImage(bpy.types.Operator):
 
     def execute(self, context):
         try:
-            movie = _clipboard_movie() if target_for_context(context) == "IMAGE_EMPTY" else None
+            target = target_for_context(context)
+            movie = _clipboard_movie() if target == "IMAGE_EMPTY" else None
             if movie:
                 location = self.location if self.properties.is_property_set("location") else None
                 paste_movie(context, movie, location)
+                show_reference_overlays(context)
                 self.report({"INFO"}, bpy.app.translations.pgettext_rpt(
                     "Video linked to original file: {path}").format(path=movie))
                 redraw_area(context)
@@ -122,7 +132,9 @@ class PasteClipboardImage(bpy.types.Operator):
             return {"CANCELLED"}
 
         redraw_area(context)
-        if getattr(context, "mode", None) == "PAINT_TEXTURE" and target_for_context(context) == "TOOL_TEXTURE":
+        if target == "IMAGE_EMPTY" and replacement is None:
+            show_reference_overlays(context)
+        if getattr(context, "mode", None) == "PAINT_TEXTURE" and target == "TOOL_TEXTURE":
             try:
                 set_brush_preview(context, active_brush(context), pasted)
             except (RuntimeError, OSError, ValueError) as error:

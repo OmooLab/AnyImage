@@ -29,8 +29,11 @@ def create_model_manager(job_server):
 
 @server.function
 def download_model(context, parameters):
+    from .model_catalog import get_downloadable_model
+
+    model = get_downloadable_model(parameters["model"])
     manager = context.resource("model_manager")
-    return manager.download(context, parameters["model"])
+    return manager.download(context, model, use_mirror=parameters["use_mirror"])
 
 
 @server.function

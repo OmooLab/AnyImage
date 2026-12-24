@@ -1,4 +1,4 @@
-"""Model metadata shared by Blender, server downloads and model tools."""
+"""Model metadata shared by Blender and the download server."""
 
 from dataclasses import dataclass
 
@@ -15,7 +15,6 @@ class ModelSpec:
     license_name: str
     description: str
     files: tuple[tuple[str, int, str], ...]
-    huggingface_repository: str = ""
     tile_border: int = 16
 
 
@@ -55,7 +54,6 @@ REALESRGAN_X4PLUS = ModelSpec(
     "REALESRGAN_X4PLUS", "Real-ESRGAN x4plus", "realesrgan-x4plus",
     family="upscale", adapter="onnx_upscale", tier="Base", enum_value=2,
     license_name="BSD 3-Clause",
-    huggingface_repository="jonathanst29/tinier-upscale-models",
     description="Enlarge images to twice their width and height with stronger detail enhancement.",
     files=(
         ("realesrgan-x4plus.onnx", 67051618, "4ed6a45a8185bde6c8d7c7790a6e80e3c5b9f608946f634021068dd0fd0473c8"),
@@ -81,7 +79,6 @@ MOGE2_VITS_NORMAL = ModelSpec(
     "MOGE2_VITS_NORMAL", "MoGe-2 ViT-S Normal", "moge-2-vits-normal-onnx",
     family="moge", adapter="onnx_moge2", tier="Fast", enum_value=0,
     license_name="MIT",
-    huggingface_repository="Ruicheng/moge-2-vits-normal-onnx",
     description="Generate depth and surface normals with the fastest MoGe-2 option.",
     files=(
         ("model.onnx", 140852051, "24eacb5dc7a2c54c7bc98f7de085ffbed79ad006ea5b664c2c2cdc02ff3a52f0"),
@@ -92,7 +89,6 @@ MOGE2_VITB_NORMAL = ModelSpec(
     "MOGE2_VITB_NORMAL", "MoGe-2 ViT-B Normal", "moge-2-vitb-normal-onnx",
     family="moge", adapter="onnx_moge2", tier="Base", enum_value=1,
     license_name="MIT",
-    huggingface_repository="Ruicheng/moge-2-vitb-normal-onnx",
     description="Generate depth and surface normals with a balance of processing speed and detail.",
     files=(
         ("model.onnx", 419411850, "bbf14e07a30f11e69d36ab861590123f5598ababcbc8946a063eb4a966f35a21"),

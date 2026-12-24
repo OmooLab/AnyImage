@@ -26,7 +26,7 @@ def image_object():
     pixels[..., 1] = .5 + .3 * np.sin(2 * np.pi * (np.arange(128) + .5) / 128)
     pixels[..., 2] = (.2 + .3 * (np.arange(64) + .5) / 64)[:, None]
     image.pixels.foreach_set(pixels.ravel())
-    material = create_image_material(image, texture_extension="REPEAT", emission_strength=1)
+    material = create_image_material(image, panorama=True)
     # Keep the user-authored strength graph connected to the original material.
     nodes, links = material.node_tree.nodes, material.node_tree.links
     shader = next(n for n in nodes if n.type == "BSDF_PRINCIPLED")

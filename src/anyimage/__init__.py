@@ -19,7 +19,7 @@ from .features.to_plane import ToPlane
 from .features.to_world import ToWorld
 from .features.ai_setup import DownloadModel, OpenAIEnvironmentSettings, SetupAIServer, UnloadModels
 from .features.cutout import Cutout
-from .features.cutout.ai_operators import CutoutAI, CutoutGesture
+from .features.cutout.ai_operators import CutoutAI, CutoutGesture, GenerateTripoModel
 from .features.to_depth_plane import ToDepthPlane, ToReliefPlane
 from .features.to_panorama import ToPanorama
 from .features.remove_bg import RemoveBg
@@ -100,6 +100,7 @@ CLASSES = (
     ToDepthPlane,
     ToReliefPlane,
     CutoutAI,
+    GenerateTripoModel,
     ToPanorama,
     SetupAIServer,
     OpenAIEnvironmentSettings,

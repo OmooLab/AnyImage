@@ -3,9 +3,9 @@ from pathlib import Path
 
 import bpy
 
-from ..preferences import ADDON_PACKAGE, server_location
+from ..preferences import ADDON_PACKAGE, addon_preferences, configured_use_mirror, server_location
 from ..runtime import (
-    ENVIRONMENT_DOWNLOAD_MB, ONLINE_ACCESS_HINT, JobOperator, download_model_job, missing_default_models,
+    ENVIRONMENT_DOWNLOAD_MB, ONLINE_ACCESS_HINT, download_model_job, missing_default_models,
     require_online_access, runtime,
 )
 from ..server.model_catalog import get_downloadable_model
@@ -35,11 +35,17 @@ def server_root(location):
     return root
 
 
-def setup_ai_server(location=None, *, use_mirror=False, on_done=None):
-    """Set up the environment and queue any missing default models."""
+def setup_ai_server(location=None, *, use_mirror=None, on_done=None):
+    """Set up the environment and remember an explicit mirror choice for model downloads."""
     require_online_access()
     target = server_root(location) if location is not None else None
-    return runtime.setup(target=target, mirror=use_mirror, on_done=on_done)
+    mirror = configured_use_mirror() if use_mirror is None else use_mirror
+    operation = runtime.setup(target=target, mirror=mirror, on_done=on_done)
+    if use_mirror is not None:
+        preferences = addon_preferences()
+        if preferences is not None:
+            preferences.use_mirror = use_mirror
+    return operation
 
 
 def download_model(model, *, on_done=None):
@@ -64,7 +70,7 @@ class SetupAIServer(bpy.types.Operator):
             self.report({"WARNING"}, bpy.app.translations.pgettext_rpt(ONLINE_ACCESS_HINT))
             return {"CANCELLED"}
         try:
-            setup_ai_server(self.location, use_mirror=self.use_mirror)
+            setup_ai_server(self.location)
         except (OSError, RuntimeError, ValueError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
@@ -74,12 +80,6 @@ class SetupAIServer(bpy.types.Operator):
         name="Server Location",
         description="Choose an installation folder or an existing .anyimage folder",
         subtype="DIR_PATH", options={"SKIP_SAVE"},
-    )
-
-    use_mirror: bpy.props.BoolProperty(
-        name="Use China Mirror",
-        description="Download Python and packages from China mirrors",
-        default=False,
     )
 
     @classmethod
@@ -116,7 +116,7 @@ class SetupAIServer(bpy.types.Operator):
         self._inspect_location()
         return True
 
-    def draw(self, _context):
+    def draw(self, context):
         layout = self.layout
         layout.prop(self, "location")
         _, target, ready, download_mb, error = self._inspect_location()
@@ -137,9 +137,8 @@ class SetupAIServer(bpy.types.Operator):
         layout.label(text=bpy.app.translations.pgettext_iface(message).format(
             size=download_mb, minutes=minutes,
         ), translate=False)
-        if not ready:
-            layout.separator(type="LINE")
-            layout.prop(self, "use_mirror")
+        layout.separator(type="LINE")
+        layout.prop(addon_preferences(context), "use_mirror")
 
 
 class OpenAIEnvironmentSettings(bpy.types.Operator):
@@ -161,10 +160,10 @@ class OpenAIEnvironmentSettings(bpy.types.Operator):
         return {"FINISHED"}
 
 
-class DownloadModel(JobOperator, bpy.types.Operator):
+class DownloadModel(bpy.types.Operator):
     bl_idname = "anyimage.download_model"
     bl_label = "Download Model"
-    starting_message = "Starting model download"
+    bl_options = {"INTERNAL"}
 
     model: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})
 
@@ -177,8 +176,16 @@ class DownloadModel(JobOperator, bpy.types.Operator):
             return {"CANCELLED"}
         return self.execute(context)
 
-    def run(self):
-        yield from download_model_job(self.model)
+    def execute(self, _context):
+        try:
+            require_online_access()
+            job = download_model(self.model)
+            if bpy.app.background:
+                job.wait()
+        except RuntimeError as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        return {"CANCELLED"} if job.state == "failed" else {"FINISHED"}
 
 
 class UnloadModels(bpy.types.Operator):

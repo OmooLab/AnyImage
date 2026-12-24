@@ -16,7 +16,7 @@ from ...common.image import image_rgba, is_image_empty, require_image_empty
 from ...common.jobs import submit_failed
 from ...common.selection import ImageEditWarning, SelectionPath
 from ...common.image_gesture import ImageGesture
-from ...common.viewport import report_image_edit_exception
+from ...common.viewport import configure_viewport_shading, report_image_edit_exception
 from .geometry import cutout_selection_mask
 from .object import CutoutSource, CutoutTarget, create_cutout_shape
 from .shape import CUTOUT_SHAPE_LABELS
@@ -66,11 +66,19 @@ def cutout(source, points=None, *, shape: Literal["FLAT", "SOLID"] = "FLAT",
 def local_cutout_job(*, target, source, path, shape, mode, edge_length, alpha_threshold, fine_outline):
     yield from ()  # Local Cutout completes on the first step.
     rgba, selection = read_image_selection(source, path, alpha_threshold, target.scene_frame)
-    cutout = CutoutSource.capture(source, selection.bounds, rgba, target.compensation)
-    return create_cutout_shape(
+    cutout = CutoutSource.capture(source, selection.bounds, rgba, target)
+    obj, _ = create_cutout_shape(
         target, cutout, shape, edge_length, selection,
         alpha_threshold=alpha_threshold, fine_outline=fine_outline, mode=mode,
     )
+    return obj
+
+
+def bind_cutout_selection(context, source, points):
+    if not is_image_empty(source):
+        raise ValueError("Cutout requires an Image Empty")
+    path = None if points is None else SelectionPath(points)
+    return dict(target=CutoutTarget.bind(context, source), source=source, path=path)
 
 
 def bind_cutout(context, source, points, shapes, *, shape, mode, edge_length, alpha_threshold, fine_outline):
@@ -83,8 +91,6 @@ def bind_cutout(context, source, points, shapes, *, shape, mode, edge_length, al
     if fine_outline is None:
         fine_outline = settings.cutout_fine_outline
 
-    if not is_image_empty(source):
-        raise ValueError("Cutout requires an Image Empty")
     if shape not in shapes:
         raise ValueError(f"Unsupported Cutout shape: {shape}")
     if mode not in {"BALLOON", "SHELL"}:
@@ -96,9 +102,8 @@ def bind_cutout(context, source, points, shapes, *, shape, mode, edge_length, al
     if not isinstance(fine_outline, bool):
         raise TypeError("fine_outline must be a boolean")
 
-    path = None if points is None else SelectionPath(points)
     return dict(
-        target=CutoutTarget.bind(context, source), source=source, path=path,
+        **bind_cutout_selection(context, source, points),
         shape=shape, mode=mode, edge_length=edge_length,
         alpha_threshold=alpha_threshold, fine_outline=fine_outline,
     )
@@ -122,17 +127,20 @@ class Cutout(bpy.types.Operator):
             source, path = cutout_selection_path(self, _LOCAL_SHAPES)
             rgba, selection = read_image_selection(source, path, self.alpha_threshold, context.scene.frame_current)
             target = CutoutTarget.bind(context, source)
-            cutout = CutoutSource.capture(source, selection.bounds, rgba, target.compensation)
+            cutout = CutoutSource.capture(source, selection.bounds, rgba, target)
             context.view_layer.objects.active = source
             source.select_set(True)
-            create_cutout_shape(
+            _, length_info = create_cutout_shape(
                 target, cutout, self.shape, self.edge_length, selection,
                 mode=cutout_mode(self.gesture),
-                alpha_threshold=self.alpha_threshold, fine_outline=self.fine_outline, report=self.report,
+                alpha_threshold=self.alpha_threshold, fine_outline=self.fine_outline,
             )
         except (ImageEditWarning, OSError, RuntimeError, TypeError, ValueError) as error:
             report_image_edit_exception(self, error)
             return {"CANCELLED"}
+        if length_info:
+            self.report({"INFO"}, length_info)
+        configure_viewport_shading(context.view_layer, context.area)
         return {"FINISHED"}
 
 
@@ -185,9 +193,7 @@ def open_shape_pie(
 class CutoutGesture(ImageGesture, bpy.types.Operator):
     bl_idname = "anyimage.cutout_gesture"
     bl_label = "Start Cutout Selection"
-    bl_description = (
-        "Select an Image Empty area with a lasso or polyline, then choose its mesh shape"
-    )
+    bl_description = "Select an Image Empty area with a lasso or polyline to create a mesh"
     bl_options = {"INTERNAL"}
     finish_label = "Choose Shape"
     active_tool_id = Cutout.bl_idname

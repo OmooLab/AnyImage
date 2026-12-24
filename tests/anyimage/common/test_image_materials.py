@@ -16,6 +16,7 @@ def test_generated_materials_use_implicit_uv_and_readable_layout():
     nodes = material.node_tree.nodes
     assert not any(node.bl_idname == "ShaderNodeUVMap" for node in nodes)
     assert all(not node.inputs["Vector"].is_linked for node in nodes if node.type == "TEX_IMAGE")
+    assert all(node.extension == "EXTEND" for node in nodes if node.type == "TEX_IMAGE")
     texture_location = lambda image: tuple(next(
         node for node in nodes if node.type == "TEX_IMAGE" and node.image == image
     ).location)
@@ -26,6 +27,7 @@ def test_generated_materials_use_implicit_uv_and_readable_layout():
     assert tuple(next(node for node in nodes if node.type == "OUTPUT_MATERIAL").location) == (500.0, 300.0)
     layer = next(node for node in nodes if node.type == "GROUP")
     shader = next(node for node in nodes if node.type == "BSDF_PRINCIPLED")
+    assert shader.inputs["Emission Strength"].default_value == 0.0
     assert layer.width == 190.0
     assert {
         (link.from_socket.name, link.to_socket.name)
@@ -54,7 +56,7 @@ def test_image_layer_switches_between_tangent_and_object_space_normal():
     } == {"TANGENT", "OBJECT"}
 
 
-def test_cutout_material_uses_ior_1_2():
+def test_cutout_material_surface_settings():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     image = bpy.data.images.new("Cutout", width=16, height=16, alpha=True)
     source = bpy.data.objects.new("Cutout", None)
@@ -65,6 +67,8 @@ def test_cutout_material_uses_ior_1_2():
 
     result = _create_cutout_shape(source, "FLAT", 0.1)
 
+    assert not result.active_material.use_backface_culling
+    assert result.active_material.surface_render_method == "DITHERED"
     shader = next(
         node
         for node in result.data.materials[0].node_tree.nodes
@@ -125,7 +129,7 @@ def test_object_normal_material_uses_image_or_geometry_and_follows_object_rotati
     normal.pixels.foreach_set(np.tile(np.array((*encoded, 1), np.float32), 8))
     color = bpy.data.images.new("Color", width=4, height=2)
     material = material_data.create_image_material(
-        color, normal_image=normal if has_normal else None, normal_space="OBJECT", emission_strength=1)
+        color, normal_image=normal if has_normal else None, normal_space="OBJECT")
     if not has_normal:
         expected = np.array((0, 0, 1))
     mesh = bpy.data.meshes.new("Normal probe")

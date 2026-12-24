@@ -5,7 +5,7 @@ import bpy
 
 from ..common.image_target import push_edit_undo
 from ..common.node import load_node_group
-from ..common.viewport import apply_material_preview
+from ..common.viewport import configure_viewport_shading
 
 
 OBJECT_TYPES = {"MESH", "CURVE", "CURVES", "SURFACE", "FONT", "META", "VOLUME", "POINTCLOUD", "GREASEPENCIL"}
@@ -134,12 +134,11 @@ def create_group(context, label, names):
     tree.links.new(tail.outputs["Image"], node.inputs["Image"])
     tree.links.new(source.outputs["Depth"], node.inputs["Depth"])
     connect_crypto(node, layer.name + ".CryptoObject", names)
-    preview_group(context)
     return node
 
 
 def preview_group(context):
-    apply_material_preview(context.view_layer)
+    configure_viewport_shading(context.view_layer, context.area)
     if context.area and context.area.type == "VIEW_3D":
         context.space_data.shading.use_compositor = "ALWAYS"
 
@@ -154,8 +153,8 @@ def default_group_name(scene, base):
     return name
 
 
-def update_groups(context, names, group):
-    nodes = seamless_nodes(context.scene)
+def update_groups(scene, names, group):
+    nodes = seamless_nodes(scene)
     if group is not None:
         if group not in nodes:
             raise RuntimeError("Expected a Seamless node in the current scene")
@@ -174,8 +173,6 @@ def update_groups(context, names, group):
             connect_crypto(node, crypto.layer_name, new)
         else:
             set_members(crypto, new)
-    if changes and group is not None:
-        preview_group(context)
     return bool(changes)
 
 
@@ -206,7 +203,7 @@ def set_seamless_group(objects, group):
     context = bpy.context
     targets = tuple(objects)
     names = object_names(context.view_layer, targets)
-    if update_groups(context, names, group):
+    if update_groups(context.scene, names, group):
         push_edit_undo(SetSeamlessGroup.bl_label)
     return targets
 
@@ -231,6 +228,7 @@ class CreateSeamlessGroup(bpy.types.Operator):
         except RuntimeError as error:
             self.report({"WARNING"}, str(error))
             return {"CANCELLED"}
+        preview_group(context)
         return {"FINISHED"}
 
 
@@ -249,8 +247,12 @@ class SetSeamlessGroup(bpy.types.Operator):
                 return {"CANCELLED"}
             group = tree.nodes[self.node_name]
         try:
-            changed = update_groups(context, selected_names(context), group)
+            changed = update_groups(context.scene, selected_names(context), group)
         except RuntimeError as error:
             self.report({"WARNING"}, str(error))
             return {"CANCELLED"}
-        return {"FINISHED"} if changed else {"CANCELLED"}
+        if not changed:
+            return {"CANCELLED"}
+        if group is not None:
+            preview_group(context)
+        return {"FINISHED"}

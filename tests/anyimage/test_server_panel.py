@@ -25,7 +25,10 @@ class ServerPanelTest(BlenderTestCase):
     def test_server_panel_shows_maintenance_without_model_controls(self):
         for state in ("INSTALLING", "MIGRATING"):
             events = self._draw_server_panel(state, cached_names=("BIREFNET_LITE",))
-            self.assertEqual(events.operators, [("anyimage.open_server_log", True)])
+            self.assertEqual(events.operators, [
+                (self.anyimage.OpenAIEnvironmentSettings.bl_idname, True),
+                ("anyimage.open_server_log", True),
+            ])
             self.assertNotIn("Models Loaded", events.sequence)
 
     def test_server_panel_shows_controls_for_every_running_state(self):
@@ -36,6 +39,7 @@ class ServerPanelTest(BlenderTestCase):
             with self.subTest(state=state):
                 events = self._draw_server_panel(state)
                 operators = [identifier for identifier, _enabled in events.operators]
+                self.assertEqual(events.sequence[0], self.anyimage.OpenAIEnvironmentSettings.bl_idname)
                 self.assertIn(("row", label, icon), events.labels)
                 self.assertIn("anyimage.restart_server", operators)
                 self.assertIn("anyimage.stop_server", operators)
@@ -68,10 +72,13 @@ class ServerPanelTest(BlenderTestCase):
         self.assertNotIn("Upscale Image", events.sequence)
 
     def test_maintenance_controls_without_environment(self):
+        self.assertEqual(self.anyimage.ServerPanel.bl_label, "Server")
         events = self._draw_server_panel("UNAVAILABLE")
         self.assertNotIn("anyimage.open_server_log", events.options)
         self.assertNotIn("anyimage.clear_job_files", events.options)
-        self.assertEqual(events.sequence[:2], ["Environment is not installed", "anyimage.setup_ai_server"])
+        settings = self.anyimage.OpenAIEnvironmentSettings.bl_idname
+        self.assertEqual(events.sequence[:3], [settings, "Environment is not installed", "anyimage.setup_ai_server"])
+        self.assertEqual(events.options[settings], {"icon": "PREFERENCES"})
 
     def test_danger_zone_is_last_collapsed_and_contains_only_cleanup(self):
         panel_type = self.anyimage.DangerZonePanel

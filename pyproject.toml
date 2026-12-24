@@ -1,11 +1,11 @@
 [project]
 name = "anyimage"
-version = "1.4.4"
+version = "1.5.0"
 description = "Fast image-guided structure building tools for Blender"
 readme = "README.md"
 requires-python = ">=3.11,<3.12"
 license = "GPL-3.0-or-later"
-dependencies = ["blendjob==0.4.0", "numpy>=1.26,<2.0"]
+dependencies = ["blendjob==0.4.4", "numpy>=1.26,<2.0"]
 
 [dependency-groups]
 dev = [
@@ -21,11 +21,6 @@ blender = [
 ai = [
     "onnxruntime==1.24.4",
 ]
-models = [
-    "onnx==1.19.0",
-    "onnxruntime==1.24.4",
-    "torch==2.13.0",
-]
 docs = [
     "mike>=2.1.3,<3",
     "mkdocs>=1.6.1,<2",
@@ -38,7 +33,6 @@ docs = [
 [project.scripts]
 build-assets = "tools.assets:main"
 pack = "tools.pack:main"
-model = "tools.models.cli:main"
 docs = "tools.docs:main"
 
 [build-system]

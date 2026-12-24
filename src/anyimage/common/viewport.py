@@ -12,17 +12,16 @@ from .selection import ImageEditWarning
 MIN_PATH_DISTANCE = 2.0
 
 
-def apply_material_preview(view_layer, *, use_scene_world=False):
-    """Show the result in the invoking 3D viewport."""
+def configure_viewport_shading(view_layer, area, *, use_scene_world=False):
+    """Show the result only if the invoking viewport is still visible."""
     context = bpy.context
-    if context.view_layer != view_layer:
+    if area is None or context.view_layer != view_layer:
         return
-    space = context.space_data
-    if space is None or space.type != "VIEW_3D":
+    if not context.screen or area not in context.screen.areas[:] or area.type != "VIEW_3D":
         return
     if not getattr(addon_preferences(context), "auto_material_preview", True):
         return
-    shading = space.shading
+    shading = area.spaces.active.shading
     if shading.type in {"SOLID", "WIREFRAME"}:
         shading.type = "MATERIAL"
     if use_scene_world:

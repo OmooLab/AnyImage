@@ -1,7 +1,5 @@
 """Verify geometry image loading and depth calibration."""
 
-from types import SimpleNamespace
-
 import numpy as np
 import pytest
 
@@ -199,25 +197,12 @@ def test_depth_uniform_scale_converts_model_units_at_the_reference_depth():
     assert uniform_scale == pytest.approx(2.0)
 
 
-def test_depth_data_uses_source_image_name():
-    source_object = SimpleNamespace(
-        name="obj_img",
-        data=SimpleNamespace(name="img.png"),
-    )
-
-    assert depth_geometry.depth_data_name(source_object) == "img_depth.exr"
-    source_object.data.name = "img.png.001"
-    assert depth_geometry.depth_data_name(source_object) == "img.001_depth.exr"
-
-
 def test_loaded_normal_image_uses_normal_texture_name(tmp_path):
     from PIL import Image
 
     path = tmp_path / "normal.png"
     Image.new("RGB", (1, 1), (128, 128, 255)).save(path)
-    source = SimpleNamespace(data=SimpleNamespace(name="Poster.png"))
-
-    image = depth_geometry.load_geometry_image(path, depth_geometry.normal_data_name(source))
+    image = depth_geometry.load_geometry_image(path, "Poster_normal.png")
 
     assert image.name == "Poster_normal.png"
     assert image.colorspace_settings.is_data

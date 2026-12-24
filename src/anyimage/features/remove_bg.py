@@ -58,7 +58,7 @@ class BackgroundInput:
         path = prepare_ai_input(image, rgba, source_rgba=source, as_bytes=True, path=path)
         return cls(source, ImageFormat.capture(image), path, is_hdr_source(image, rgba))
 
-    def apply(self, target, alpha_path, *, prepare_undo=False):
+    def apply(self, target, alpha_path):
         image = target.image
         alpha = load_result_frames(alpha_path, 1)[0]
         fmt = self.image_format
@@ -68,7 +68,7 @@ class BackgroundInput:
             result = load_float_edit_result(image, rgba, path)
         else:
             result = create_image_edit_result(image, rgba)
-        return target.commit(result, prepare_undo=prepare_undo, show_alpha=True)
+        return target.commit(result, prepare_undo=True, show_alpha=True)
 
 
 def remove_bg(target, *, on_done=None):
@@ -93,11 +93,11 @@ def _background_parameters(context):
 
 
 def _remove_bg(target, parameters):
-    image = target.image
-    sequence = sequence_source(image, target.owner)
+    sequence = sequence_source(target.owner)
     with edit_inputs(parameters, sequence):
         inputs = parameters["inputs"]
         if not sequence:
+            image = target.image
             background_input = BackgroundInput.prepare(image, image_rgba(image), path=inputs[0])
         elif sequence["format"].is_float:
             yield from prepare_background_frames(sequence, inputs)
@@ -107,7 +107,7 @@ def _remove_bg(target, parameters):
         if sequence:
             yield from save_frames(target, sequence, masked_frames(sequence, result), "removebg", show_alpha=True)
         else:
-            background_input.apply(target, result.file("alpha"), prepare_undo=True)
+            background_input.apply(target, result.file("alpha"))
     push_edit_undo(RemoveBg.bl_label)
     return target.source
 

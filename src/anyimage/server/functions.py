@@ -19,13 +19,14 @@ def infer_mask(session, adapter, rgba):
 def remove_bg(context, parameters):
     """Write masks or apply them directly to byte sequence frames."""
     key = parameters["model"]
-    if key not in BACKGROUND_MODELS:
+    model = BACKGROUND_MODELS.get(key)
+    if model is None:
         raise ValueError(f"Unknown background removal model: {key}")
     context.check_cancelled()
     count = len(parameters["inputs"])
-    context.progress(0.12, "Loading {model}", model=BACKGROUND_MODELS[key].label)
-    session = context.resource("model_manager").get_session(key, parameters["device"])
-    adapter = model_adapter(key)
+    context.progress(0.12, "Loading {model}", model=model.label)
+    session = context.resource("model_manager").get_session(model, parameters["device"])
+    adapter = model_adapter(model)
     context.check_cancelled()
     context.progress(0.35, "Removing background")
     return_rgba = parameters.get("return_rgba", False)
@@ -76,13 +77,13 @@ def restore_shadow_chroma(rgb, source):
     np.clip(rgb, 0, 1, out=rgb)
 
 
-def upscale_frame(context, model, adapter, tile_border, frame):
+def upscale_frame(context, session, adapter, tile_border, frame):
     """Infer RGB and resize the original alpha at the same output resolution."""
     linear = frame.dtype == np.float32
     height, width = frame.shape[:2]
     source = frame[..., :3] if linear else Image.fromarray(frame)
     prediction = adapter.infer(
-        model, source, cancel_check=context.check_cancelled,
+        session, source, cancel_check=context.check_cancelled,
         tile_border=tile_border,
     )
     context.check_cancelled()
@@ -101,7 +102,8 @@ def upscale_frame(context, model, adapter, tile_border, frame):
 def upscale(context, parameters):
     """Upscale each frame to twice its input dimensions."""
     key = parameters["model"]
-    if key not in UPSCALE_MODELS:
+    model = UPSCALE_MODELS.get(key)
+    if model is None:
         raise ValueError(f"Unknown upscale model: {key}")
     context.log(f"Upscale model: {key}")
     context.progress(0.02, "Preparing upscale input")
@@ -109,12 +111,11 @@ def upscale(context, parameters):
     count = len(parameters["inputs"])
 
     context.progress(0.08, "Upscaling image")
-    model = context.resource("model_manager").get_session(key, parameters["device"])
-    adapter = model_adapter(key)
-    tile_border = UPSCALE_MODELS[key].tile_border
+    session = context.resource("model_manager").get_session(model, parameters["device"])
+    adapter = model_adapter(model)
     with npy_output(context, "upscale") as output:
         for frame in job_frames(context, parameters, progress_start=0.08):
-            result = upscale_frame(context, model, adapter, tile_border, frame)
+            result = upscale_frame(context, session, adapter, model.tile_border, frame)
             write_frame(output, np.asarray(result, dtype=frame.dtype), count)
     context.progress(1.0, "Image upscale complete")
     return {"upscale": "upscale.npy"}

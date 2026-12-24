@@ -77,7 +77,7 @@ def test_bump_direction_and_highlight_independence(tmp_path):
     rgba = np.ones((64, 64, 4), np.float32)
     rgba[..., :3] = np.linspace(.01, 1, 64)[None, :, None]
     image.pixels.foreach_set(rgba.ravel())
-    material = create_image_material(image, emission_strength=1)
+    material = create_image_material(image, panorama=True)
     layer = next(n for n in material.node_tree.nodes if n.type == "GROUP")
     bpy.ops.mesh.primitive_plane_add(size=4)
     obj = bpy.context.object
@@ -136,7 +136,7 @@ def test_texture_layer_mappings(tmp_path, brightness, background, scale, emissio
     image = bpy.data.images.new("Linear texture", width=4, height=4, float_buffer=True)
     image.colorspace_settings.is_data = True
     image.pixels.foreach_set([brightness, brightness, brightness, .8] * 16)
-    material = create_image_material(image, emission_strength=1)
+    material = create_image_material(image, panorama=True)
     layer = next(n for n in material.node_tree.nodes if n.type == "GROUP")
     layer.inputs["Highlight Threshold"].default_value = 1.0
     layer.inputs["Alpha Background"].default_value = background
@@ -161,7 +161,7 @@ def test_emission_limit_per_channel(tmp_path):
     image = bpy.data.images.new("HDR color", width=4, height=4, float_buffer=True)
     image.colorspace_settings.is_data = True
     image.pixels.foreach_set([.25, 2.0, 16.0, 1.0] * 16)
-    material = create_image_material(image, emission_strength=1)
+    material = create_image_material(image, panorama=True)
     layer = next(n for n in material.node_tree.nodes if n.type == "GROUP")
     layer.inputs["Highlight Threshold"].default_value = .0001
     bpy.ops.mesh.primitive_plane_add(size=4)

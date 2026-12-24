@@ -51,11 +51,11 @@ def rasterize_brush_path(image_size, path, radius, project_path):
         SelectionPath(points=project_path(polygon))
         for polygon in polygon_geometry.brush_footprint_polygons(path, radius)
     )
-    return rasterize_selection_path(image_size, paths, antialias=True)
+    return rasterize_selection_path(image_size, paths)
 
 
 def _polygon_mask(source, path):
-    return rasterize_selection_path(image_size(source.data), path, antialias=True)
+    return rasterize_selection_path(image_size(source.data), path)
 
 
 def apply_mask(scene, source, selection_mask, mode, *, prepare_undo=False):

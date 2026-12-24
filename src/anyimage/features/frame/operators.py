@@ -169,7 +169,7 @@ def _composite_frame(scene, scene_frame, objects, *, projections, frame_quad, ou
         source = dict(projection, active=obj == active, name=obj.name)
         sources.append(source)
         if animated and is_animated_image(obj.data):
-            animations[obj] = sequence_source(obj.data, obj)
+            animations[obj] = sequence_source(obj)
             continue
         key = obj if is_animated_image(obj.data) else obj.data
         if key not in buffers:

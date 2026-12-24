@@ -47,9 +47,7 @@ def _material(kind="PLAIN"):
     color = bpy.data.images.new(f"{kind} Color", width=4, height=3, alpha=True)
     if kind == "SHADELESS":
         return shadeless_material(color), color
-    if kind == "PANORAMA":
-        return material_data.create_image_material(color, emission_strength=1.0), color
-    return material_data.create_image_material(color), color
+    return material_data.create_image_material(color, panorama=kind == "PANORAMA"), color
 
 
 def test_pending_edits_follow_shared_material_replacement(tmp_path):

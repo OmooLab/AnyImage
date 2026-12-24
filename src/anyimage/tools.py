@@ -71,12 +71,18 @@ class RectifyTool(bpy.types.WorkSpaceTool):
     bl_keymap = image_edit_keymap(Rectify.bl_idname, "PRESS")
 
 
+def draw_local_cutout_settings(layout, settings):
+    layout.prop(settings, "cutout_edge_length")
+    layout.prop(settings, "cutout_fine_outline")
+    layout.prop(settings, "cutout_alpha_threshold")
+
+
 class CutoutTool(bpy.types.WorkSpaceTool):
     bl_space_type = "VIEW_3D"
     bl_context_mode = "OBJECT"
     bl_idname = Cutout.bl_idname
     bl_label = "Cutout"
-    bl_description = "Select an Image Empty area with a lasso or polyline and choose a mesh shape"
+    bl_description = "Select an Image Empty area with a lasso or polyline to create a mesh"
     bl_icon = "ops.mesh.primitive_sphere_add_gizmo"
     bl_operator = CutoutGesture.bl_idname
     bl_keymap = image_edit_keymap(CutoutGesture.bl_idname, "PRESS", "CLICK_DRAG")
@@ -84,6 +90,4 @@ class CutoutTool(bpy.types.WorkSpaceTool):
     def draw_settings(context, layout, _tool):
         settings = context.scene.anyimage_settings
         layout.prop(settings, "cutout_gesture")
-        layout.prop(settings, "cutout_edge_length")
-        layout.prop(settings, "cutout_fine_outline")
-        layout.prop(settings, "cutout_alpha_threshold")
+        draw_local_cutout_settings(layout, settings)

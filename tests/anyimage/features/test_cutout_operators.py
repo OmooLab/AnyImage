@@ -2,11 +2,113 @@ import importlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from tests.support.blender import BlenderTestCase
 
 
 class CutoutOperatorsTest(BlenderTestCase):
+    def test_tripo_selection_invokes_confirmation_without_shape_menu(self):
+        settings = SimpleNamespace(
+            cutout_tripo_pbr=False, cutout_tripo_delight=False, cutout_tripo_smart_low_poly=True,
+        )
+        context = SimpleNamespace(scene=SimpleNamespace(anyimage_settings=settings))
+        source = SimpleNamespace(name="Source")
+        path = self.cutout_main.SelectionPath(((0, 0), (10, 0), (0, 10)))
+        for gesture, model in (("LASSO", "TRIPO_H31"), ("POLYLINE", "TRIPO_H35")):
+            settings.cutout_model = model
+            settings.cutout_gesture = gesture
+            operator = self.cutout_main.CutoutGesture()
+            operator._read_gesture_settings(context)
+            self.assertEqual(operator.gesture, gesture)
+            self.assertEqual(operator.finish_label, "Generate Model")
+            with patch.object(self.fake_bpy, "ops", Mock(), create=True) as ops:
+                generate = ops.anyimage.generate_tripo_model
+                generate.return_value = {"RUNNING_MODAL"}
+                result = operator._submit_selection_path(context, None, source, path)
+                self.assertEqual(result, {"FINISHED"})
+                generate.assert_called_once_with(
+                    "INVOKE_DEFAULT", source_object_name="Source", selection_path_json=path.to_json(),
+                    model=model, pbr=False, delight=False, smart_low_poly=model == "TRIPO_H31",
+                )
+
+    def test_tripo_dialog_applies_skip_only_on_confirmation_and_uses_tool_settings(self):
+        module = self.cutout_main
+        settings = SimpleNamespace(addons=self.fake_bpy.context.preferences.addons, is_dirty=False)
+        context = SimpleNamespace(window_manager=Mock(), preferences=settings, area=Mock())
+        preferences = context.preferences.addons["anyimage"].preferences
+        preferences.enable_tripo = True
+        preferences.tripo_api_key = "test"
+        preferences.tripo_skip_confirmation = False
+        operator = module.GenerateTripoModel()
+        operator.model = "TRIPO_H31"
+        operator.smart_low_poly = False
+        self.assertEqual(self.anyimage.TRANSLATIONS["zh_HANS"]["*", "Don't Ask Again"], "下次不提醒")
+        self.assertFalse(operator.__annotations__["skip_confirmation"]["default"])
+        dialog = context.window_manager.invoke_props_dialog
+        self.assertIs(operator.invoke(context, None), dialog.return_value)
+        self.assertEqual(dialog.call_args.kwargs["title"], "Tripo H3.1")
+        operator.layout = Mock()
+        operator.draw(context)
+        self.assertIn("30 credits", operator.layout.label.call_args.kwargs["text"])
+        operator.layout.prop.assert_called_once_with(operator, "skip_confirmation")
+        operator.smart_low_poly = True
+        operator.draw(context)
+        self.assertIn("40 credits", operator.layout.label.call_args.kwargs["text"])
+        operator.skip_confirmation = True
+        operator.cancel(context)
+        self.assertFalse(preferences.tripo_skip_confirmation)
+        self.assertFalse(settings.is_dirty)
+
+        operator = module.GenerateTripoModel()
+        operator.model = "TRIPO_H35"
+        operator.pbr = False
+        operator.smart_low_poly = False
+        operator.delight = True
+        operator.invoke(context, None)
+        self.assertEqual(dialog.call_args.kwargs["title"], "Tripo H3.5")
+        operator.layout = Mock()
+        operator.draw(context)
+        self.assertIn("40 credits", operator.layout.label.call_args.kwargs["text"])
+        operator.skip_confirmation = True
+        operator.source_object_name = "Source"
+        operator.selection_path_json = json.dumps({"points": [[0, 0], [10, 0], [0, 10]]})
+        self.assertNotIn("alpha_threshold", operator.__annotations__)
+        with (
+            patch.object(module, "require_image_empty", return_value=Mock()),
+            patch.object(module.CutoutTarget, "bind"),
+            patch.object(module, "generate_tripo_model", return_value=iter(())) as generate,
+            patch.object(module, "configure_viewport_shading") as preview,
+        ):
+            area = context.area
+            operator.bind(context)
+            preview.assert_not_called()
+            context.area = Mock()
+            self.assertTrue(preferences.tripo_skip_confirmation)
+            self.assertTrue(settings.is_dirty)
+            preferences.tripo_api_key = "changed"
+            list(operator.run())
+            preview.assert_called_once_with(operator._target.view_layer, area)
+            self.assertEqual(generate.call_args.kwargs["key"], "test")
+            self.assertEqual(generate.call_args.kwargs["model"], "TRIPO_H35")
+            self.assertFalse(generate.call_args.kwargs["pbr"])
+            self.assertTrue(generate.call_args.kwargs["delight"])
+            self.assertFalse(generate.call_args.kwargs["smart_low_poly"])
+
+    def test_tripo_skips_dialog_but_still_requires_a_key(self):
+        context = SimpleNamespace(window_manager=Mock(), preferences=self.fake_bpy.context.preferences)
+        preferences = context.preferences.addons["anyimage"].preferences
+        preferences.enable_tripo = True
+        preferences.tripo_skip_confirmation = True
+        preferences.tripo_api_key = ""
+        operator = self.cutout_main.GenerateTripoModel()
+        operator.execute = Mock()
+        operator.report = Mock()
+        self.assertEqual(operator.invoke(context, None), {"CANCELLED"})
+        operator.execute.assert_not_called()
+        preferences.tripo_api_key = "test"
+        self.assertIs(operator.invoke(context, None), operator.execute.return_value)
+        context.window_manager.invoke_props_dialog.assert_not_called()
+
     def test_cutout_gestures_use_click_or_drag_and_lasso_finishes_on_release(self):
         from mathutils import Matrix
 
@@ -59,33 +161,29 @@ class CutoutOperatorsTest(BlenderTestCase):
         module = self.cutout_operators
         for shape in ("FLAT", "SOLID"):
             shading = SimpleNamespace(type="WIREFRAME", use_scene_world=False)
-            context.space_data = SimpleNamespace(type="VIEW_3D", shading=shading)
+            context.area = SimpleNamespace(type="VIEW_3D", spaces=SimpleNamespace(active=SimpleNamespace(shading=shading)))
+            context.screen = SimpleNamespace(areas=[context.area])
             operator = SimpleNamespace(source_object_name="Source", selection_path_json=json.dumps({"points": [[1, 1], [9, 1], [9, 9]]}), shape=shape, gesture="POLYLINE", edge_length=0.1, alpha_threshold=0.25, fine_outline=False, report=Mock())
             source.bounds = (-4, 4, -4, 4)
-            source.image_name, source.image_format = "Color", Mock()
-            source.rgba = np.ones((8, 8, 4))
-            color = Mock(users=1)
-            mesh = SimpleNamespace(mask="Mask")
+            mesh = Mock()
             with (
                 patch.object(self.fake_bpy, "context", context),
                 patch.object(self.cutout_operators, "require_image_empty", return_value=source),
                 patch.object(self.cutout_operators, "image_rgba", return_value=np.ones((10, 10, 4))),
                 patch.object(self.cutout_geometry, "rasterize_selection_path", return_value=selection),
                 patch.object(module.CutoutSource, "capture", return_value=source),
-                patch.object(self.cutout_object, "create_crop_color_image", return_value=color),
-                patch.object(self.cutout_object, "build_cutout_shape", return_value=mesh),
-                patch.object(self.cutout_object, "pad_cutout_images") as pad,
+                patch.object(self.cutout_object, "build_cutout_shape", return_value=(mesh, operator.edge_length)),
                 patch.object(self.cutout_object, "push_edit_undo") as undo,
                 patch.object(self.cutout_object, "create_shape_object",
-                             side_effect=lambda *args, **kw: self.assertEqual(shading.type, "MATERIAL")) as create,
+                             side_effect=lambda *args, **kw: self.assertEqual(shading.type, "WIREFRAME")) as create,
             ):
                 self.assertEqual(module.Cutout.execute(operator, context), {"FINISHED"})
+            self.assertEqual(shading.type, "MATERIAL")
+            operator.report.assert_not_called()
             self.assertFalse(shading.use_scene_world)
             self.assertIs(create.call_args.args[0].collection, collection)
             self.assertEqual(create.call_args.args[1:], (source, shape, mesh))
-            self.assertEqual(create.call_args.kwargs["color_image"], color)
             self.assertEqual(create.call_args.kwargs["mode"], "SHELL")
-            self.assertEqual(pad.call_args.args[0].shape, (8, 8, 4))
             undo.assert_called_once_with(f"Convert to {shape.replace('_', ' ').title()}")
 
     def test_ai_cutout_writes_the_selection_bounds_image(self):
@@ -93,10 +191,10 @@ class CutoutOperatorsTest(BlenderTestCase):
 
         source = SimpleNamespace(
             type="EMPTY", empty_display_type="IMAGE", data=SimpleNamespace(size=(8, 4)),
-            select_set=lambda _value: None, matrix_world=Mock(),
+            select_set=lambda _value: None, matrix_world=Mock(), empty_display_size=2, empty_image_offset=(-0.5, -0.5),
         )
         collection = Mock()
-        context = SimpleNamespace(scene=SimpleNamespace(collection=collection, frame_current=5),
+        context = SimpleNamespace(scene=SimpleNamespace(collection=collection, frame_current=5), area=None,
                                   collection=collection, view_layer=Mock())
         source_rgba = np.ones((4, 8, 4), dtype=np.float32)
         source_rgba[1:3, 1:7, 3] = 0.5
@@ -132,9 +230,11 @@ class CutoutOperatorsTest(BlenderTestCase):
             patch.object(self.cutout_main, "geometry_job_parameters", return_value={}) as geometry,
             patch.object(self.cutout_main.runtime, "call", side_effect=predict) as request,
             patch.object(self.cutout_main, "load_geometry_image"),
-            patch.object(self.cutout_main, "create_cutout_shape") as create_shape,
+            patch.object(self.cutout_main, "create_cutout_shape", return_value=(Mock(), None)) as create_shape,
+            patch.object(self.cutout_main, "configure_viewport_shading") as preview,
         ):
             self.assertEqual(operator.invoke(context, None), {"FINISHED"})
+            preview.assert_called_once_with(context.view_layer, context.area)
             setup.assert_called_once_with(operator, operator.model)
             geometry.assert_called_once_with(context, operator.model)
             parameters = request.call_args.args[1]
@@ -212,7 +312,7 @@ class CutoutOperatorsTest(BlenderTestCase):
         operator.report = Mock()
         with (
             patch.object(self.cutout_main.CutoutSource, "capture"),
-            patch.object(self.cutout_main, "cutout_selection_path", return_value=(Mock(), Mock())),
+            patch.object(self.cutout_main, "cutout_selection_path", return_value=(Mock(empty_image_offset=(0, 0)), Mock())),
             patch.object(self.cutout_main, "read_image_selection", return_value=(
                 Mock(), SimpleNamespace(bounds=(1, 2, 5, 5)),
             )),
@@ -221,7 +321,7 @@ class CutoutOperatorsTest(BlenderTestCase):
         ):
             for shape in ("FLAT", "SOLID", "DEPTH_SOLID", "DEPTH_SYMMETRY"):
                 operator.shape = shape
-                operator.bind(SimpleNamespace(scene=Mock(), collection=Mock(), view_layer=Mock()))
+                operator.bind(SimpleNamespace(scene=Mock(), collection=Mock(), view_layer=Mock(), area=None))
                 self.assertEqual(next(operator.run()).parameters, {
                     "model": "MOGE3_VITL", "input": "input.npy", "output_size": (4, 3),
                     "generate_depth": shape in {"DEPTH_SOLID", "DEPTH_SYMMETRY"},
@@ -277,8 +377,23 @@ class CutoutOperatorsTest(BlenderTestCase):
             layout = Layout()
             cutout_tool.draw_settings(context, layout, None)
         self.assertNotIn(setup, layout.events)
-        self.assertIn(("prop", "cutout_model", True), layout.events)
+        self.assertEqual([event[1] for event in layout.events[:2]], ["cutout_gesture", "cutout_model"])
         self.assertTrue(all(event[2] for event in layout.events))
+
+        settings.cutout_model = "TRIPO_H31"
+        with patch.object(self.anyimage.runtime, "is_ready") as ready:
+            layout = Layout()
+            cutout_tool.draw_settings(context, layout, None)
+            ready.assert_not_called()
+        self.assertEqual([event[1] for event in layout.events], [
+            "cutout_gesture", "cutout_model", "cutout_tripo_pbr", "cutout_tripo_delight", "cutout_tripo_smart_low_poly",
+        ])
+        settings.cutout_model = "TRIPO_H35"
+        layout = Layout()
+        cutout_tool.draw_settings(context, layout, None)
+        self.assertEqual([event[1] for event in layout.events], [
+            "cutout_gesture", "cutout_model", "cutout_tripo_pbr", "cutout_tripo_delight",
+        ])
 
 
     def test_cutout_ai_response_crops_validated_source_and_reuses_selection(self):
@@ -298,34 +413,37 @@ class CutoutOperatorsTest(BlenderTestCase):
         operator.report = Mock()
         operator.edge_length = 0.1
         selection = self.image_selection.SelectionMask(content_values, bounds)
-        results = (
+        results = iter((
             JobResult("cutout", Path(__file__).parent, {}),
             JobResult("cutout", Path(__file__).parent, {"object_normal": "missing.png"}),
-        )
+        ))
+
+        def predict(name, parameters):
+            self.assertEqual(name, "generate_cutout_artifacts")
+            yield
+            return next(results)
 
         collection = Mock()
         source = SimpleNamespace(collection=collection, image_name="Source")
         with (
-            patch.object(self.cutout_main, "cutout_selection_path", return_value=(Mock(), Mock())),
+            patch.object(self.cutout_main, "cutout_selection_path", return_value=(Mock(empty_image_offset=(0, 0)), Mock())),
             patch.object(self.cutout_main, "read_image_selection", return_value=(Mock(), selection)),
-            patch.object(self.cutout_main, "create_cutout_shape") as create_shape,
+            patch.object(self.cutout_main.runtime, "call", predict),
+            patch.object(self.cutout_main, "create_cutout_shape", return_value=(Mock(), "Adjusted")) as create_shape,
             patch.object(self.cutout_object, "configured_cutout_boundary_padding", return_value=3.5),
             patch.object(self.cutout_main, "geometry_job_parameters", return_value={}),
             patch.object(self.cutout_main, "prepare_ai_input", return_value=Path("input.npy")),
             patch.object(self.cutout_main.CutoutSource, "capture", return_value=source),
         ):
-            for result in results:
-                operator.bind(SimpleNamespace(scene=Mock(), collection=collection, view_layer=Mock()))
-                steps = operator.run()
-                self.assertEqual(next(steps).name, "generate_cutout_artifacts")
-                with self.assertRaises(StopIteration) as done:
-                    steps.send(result)
-                self.assertEqual(done.exception.value, "Flat is ready")
-
-        self.assertEqual(operator.report.call_count, 2)
-        operator.report.assert_called_with(
-            {"WARNING"}, "The normal texture is missing; the shape was created without it",
-        )
+            context = SimpleNamespace(scene=Mock(), collection=collection, view_layer=Mock(), area=None)
+            for _ in range(2):
+                operator.report.reset_mock()
+                self.assertEqual(operator.execute(context), {"FINISHED"})
+                self.assertEqual(operator.report.call_args_list, [
+                    call({"INFO"}, "Adjusted"),
+                    call({"WARNING"}, "The normal texture is missing; the shape was created without it"),
+                    call({"INFO"}, "Flat is ready"),
+                ])
         self.assertEqual(create_shape.call_args.kwargs["mode"], "SHELL")
         self.assertIs(create_shape.call_args.args[4], selection)
         self.assertIs(create_shape.call_args.args[1], source)

@@ -4,7 +4,7 @@ import sys
 import bpy
 from blendjob import JobRuntime
 
-from .preferences import server_location
+from .preferences import configured_use_mirror, server_location
 from .server import model_catalog
 
 
@@ -86,7 +86,7 @@ def download_model_job(model):
     require_online_access()
     require_environment()
     model_catalog.get_downloadable_model(model)
-    yield from runtime.call("download_model", {"model": model})
+    yield from runtime.call("download_model", {"model": model, "use_mirror": configured_use_mirror()})
     return model
 
 

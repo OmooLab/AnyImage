@@ -89,7 +89,8 @@ def load_upscale_result(source_image, output_path, directory, linear_range=None,
     return load_float_edit_result(source_image, rgba, path)
 
 
-def prepare_still(image, rgba, path):
+def prepare_still(image, path):
+    rgba = image_rgba(image)
     hdr = is_hdr_source(image, rgba)
     space = image.colorspace_settings
     if not hdr and image.is_float and image.is_dirty:
@@ -132,12 +133,12 @@ def _upscale(target, parameters, max_input_size):
         raise ValueError(bpy.app.translations.pgettext_rpt(
             "Image long edge must be smaller than Maximum AI Input Size ({size} px)"
         ).format(size=max_input_size))
-    sequence = sequence_source(image, target.owner, size=size)
+    sequence = sequence_source(target.owner, size=size)
     with edit_inputs(parameters, sequence) as directory:
         inputs = parameters["inputs"]
         ranges = None
         if not sequence:
-            linear_range = prepare_still(image, image_rgba(image), inputs[0])
+            linear_range = prepare_still(image, inputs[0])
         elif sequence["format"].is_float:
             ranges = yield from prepare_upscale_frames(sequence, inputs)
         result = yield from runtime.call("upscale_image", parameters)

@@ -13,7 +13,7 @@ from ..common.ai import bind_geometry_conversion, invoke_ai_setup_if_needed
 from ..common.color_image import (
     load_material_color, material_highlight_threshold, write_material_color,
 )
-from ..common.depth_geometry import depth_data_name, load_geometry_image, normal_data_name
+from ..common.depth_geometry import load_geometry_image
 from ..common.animation import current_frame
 from ..common.image import image_size, ImageFormat, image_base_name, image_pixels, image_rgba, is_image_empty
 from ..common.image_input import prepare_ai_input
@@ -22,8 +22,8 @@ from ..common.jobs import submit_failed
 from ..common.material import create_image_material
 from ..common.node import load_node_group, set_modifier_input
 from ..common.conversion import finalize_object_result, validate_conversion
-from ..common.panorama import create_panorama_world, panorama_crop_bounds, report_panorama_crop
-from ..common.viewport import apply_material_preview
+from ..common.panorama import create_panorama_world, panorama_crop_bounds, panorama_crop_warning
+from ..common.viewport import configure_viewport_shading
 from ..runtime import JobOperator, runtime
 
 
@@ -104,13 +104,13 @@ def to_panorama(source, *, on_done=None):
     return runtime.submit(_panorama_job(**inputs), on_done=on_done)
 
 
-def _panorama_job(*, scene, view_layer, source, scene_frame, compensation, parameters, max_input_size, operator=None):
+def _panorama_job(*, scene, view_layer, source, scene_frame, compensation, parameters, max_input_size):
     with TemporaryDirectory(prefix="anyimage-input-", ignore_cleanup_errors=True) as folder:
         with current_frame(source, scene_frame) as image:
             size = image_size(image)
             bounds = panorama_crop_bounds(*size)
-            if operator is not None:
-                report_panorama_crop(operator, size, bounds)
+            if warning := panorama_crop_warning(size, bounds):
+                runtime.report({"WARNING"}, warning)
             rgba = image_rgba(image)
             directory = Path(folder)
             input_path = prepare_ai_input(
@@ -137,20 +137,19 @@ def create_panorama(scene, view_layer, source, result, color_path, color_format,
     color = depth = normal = material = mesh = obj = world = None
     previous_world = scene.world
     try:
-        depth = load_geometry_image(result.file("depth"), depth_data_name(source), packed_alpha=True)
+        name = image_base_name(source.data)
+        depth = load_geometry_image(result.file("depth"), f"{name}_depth.exr", packed_alpha=True)
         width, height = depth.size
         if height <= 0 or width != 2 * height:
             raise ValueError("Panorama depth texture must have a 2:1 aspect ratio")
-        name = image_base_name(source.data)
         color = load_material_color(color_path, name, color_format)
         group = load_node_group("O Depth Panorama")
         normal = load_geometry_image(
-            result.file("object_normal"), normal_data_name(source), packed_alpha=True, pack=False,
+            result.file("object_normal"), f"{name}_normal.png", packed_alpha=True, pack=False,
         )
         material = create_image_material(
             color, material_name=name, highlight_threshold=highlight_threshold,
-            normal_image=normal, normal_space="OBJECT",
-            texture_extension="REPEAT", emission_strength=1.0, panorama=True,
+            normal_image=normal, normal_space="OBJECT", panorama=True,
         )
         material.use_backface_culling = True
         material.use_backface_culling_shadow = True
@@ -196,7 +195,6 @@ def create_panorama(scene, view_layer, source, result, color_path, color_format,
                 bpy.data.images.remove(image, do_unlink=True)
         raise
     push_edit_undo(ToPanorama.bl_label)
-    apply_material_preview(view_layer, use_scene_world=True)
     return obj
 
 
@@ -218,7 +216,9 @@ class ToPanorama(JobOperator, bpy.types.Operator):
 
     def bind(self, context):
         self._inputs = bind_geometry_conversion(context, context.object)
+        self._preview_area = context.area
 
     def run(self):
-        yield from _panorama_job(**self._inputs, operator=self)
+        yield from _panorama_job(**self._inputs)
+        configure_viewport_shading(self._inputs["view_layer"], self._preview_area, use_scene_world=True)
         return "Panorama is ready"

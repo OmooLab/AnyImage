@@ -169,12 +169,11 @@ CUTOUT = {
     'Edge Length': '边长',
     'Target mesh edge length in world space': '世界空间中的目标网格边长',
     'Cutout': '立体裁切',
-    'Select an Image Empty area with a lasso or polyline and choose a mesh shape': '使用套索或折线选择图像空物体的区域，并选择网格形状',
+    'Select an Image Empty area with a lasso or polyline to create a mesh': '使用套索或折线选取图像空物体的区域来创建网格',
     'Cutout Shape': '立体裁切形状',
     'Flat': '面片',
     'Solid': '体块',
     'Cutout Selection to Shape': '将立体裁切选区转换为形状',
-    'Select an Image Empty area with a lasso or polyline, then choose its mesh shape': '使用套索或折线选择图像空物体的区域，然后选择网格形状',
     'Exclude areas below this opacity from the Cutout outline. Higher values exclude more semi-transparent edges.': '从立体裁切轮廓中排除不透明度低于此值的区域。值越高，排除的半透明边缘越多。',
 }
 

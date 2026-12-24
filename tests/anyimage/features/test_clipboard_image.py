@@ -109,7 +109,6 @@ class ClipboardImageTest(BlenderTestCase):
         objects = SimpleNamespace(new=Mock(return_value=reference))
         context = SimpleNamespace(
             mode="OBJECT",
-            space_data=SimpleNamespace(type="VIEW_3D", overlay=SimpleNamespace(show_overlays=False, show_extras=False)),
             collection=SimpleNamespace(objects=SimpleNamespace(link=Mock())),
             selected_objects=(),
             view_layer=SimpleNamespace(objects=SimpleNamespace(active=None)),
@@ -123,15 +122,6 @@ class ClipboardImageTest(BlenderTestCase):
                 image,
                 location=(1.0, 2.0, 3.0),
             )
-
-            overlay = context.space_data.overlay
-            self.assertTrue(overlay.show_overlays)
-            self.assertTrue(overlay.show_extras)
-            overlay.show_overlays = overlay.show_extras = False
-            with patch.object(self.actions, "addon_preferences", return_value=SimpleNamespace(auto_material_preview=False)):
-                self.actions.add_reference_image(context, image, location=(1, 2, 3))
-            self.assertFalse(overlay.show_overlays)
-            self.assertFalse(overlay.show_extras)
 
         self.assertIs(result, reference)
         self.assertEqual(reference.empty_display_size, 5.0)

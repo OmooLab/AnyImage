@@ -7,6 +7,7 @@ from blendjob.server import JobCancelled
 
 from server.functions import remove_bg
 from server.media import restore_alpha_mask
+from server.model_catalog import BACKGROUND_MODELS
 from server.model_manager import ModelManager
 from server.models import model_adapter, onnx_ben3, onnx_birefnet
 from tests.anyimage.server.support import FakeJobContext
@@ -122,7 +123,8 @@ def test_background_job_loads_selected_graph_on_requested_device(tmp_path, key, 
     np.save(source, np.full((5, 7, 4), (60, 120, 180, 128), np.uint8))
     manager = ModelManager(tmp_path / "models")
     context = FakeJobContext(tmp_path / "job", "remove_bg", manager)
-    adapter = model_adapter(key)
+    model = BACKGROUND_MODELS[key]
+    adapter = model_adapter(model)
     parameters = {"inputs": [str(source)], "model": key, "device": "directml"}
     with (
         patch.object(manager, "ready", return_value=True),
@@ -130,7 +132,7 @@ def test_background_job_loads_selected_graph_on_requested_device(tmp_path, key, 
         patch.object(adapter, "infer_alpha", return_value=np.full((5, 7), .4, np.float32)) as infer,
     ):
         remove_bg(context, parameters)
-    create.assert_called_once_with(manager.directory(key) / filename, "directml")
+    create.assert_called_once_with(tmp_path / "models" / model.directory_name / filename, "directml")
     infer.assert_called_once()
     np.testing.assert_allclose(np.load(context.directory / "alpha.npy"), .4)
     manager.close()

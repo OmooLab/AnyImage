@@ -2,11 +2,18 @@ import hashlib
 import io
 from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
+from urllib.request import Request
 
 import pytest
 
 from server import model_catalog, model_download as download
+
+
+MODEL_SOURCES = (
+    (False, "https://mirror.omoolab.xyz/models"),
+    (True, "https://mirror.omoolab.com/models"),
+)
 
 
 def test_https_connection_bounds_connect_and_idle_read_time():
@@ -24,25 +31,33 @@ def test_https_connection_bounds_connect_and_idle_read_time():
     assert connection.timeout is None
 
 
-@pytest.mark.parametrize("mirror", (False, True))
-def test_reports_aggregated_bytes_speed_and_throttles_intermediate_updates(mirror):
+def test_reports_aggregated_bytes_speed_and_throttles_intermediate_updates():
     times = iter((0.0, 1.0, 1.1, 1.15))
     reports = []
-    reporter = download.DownloadProgressReporter(lambda value, message, **args: reports.append((value, message, args)), "MoGe", clock=lambda: next(times), mirror=mirror)
+    reporter = download.DownloadProgressReporter(
+        lambda value, message, **args: reports.append((value, message, args)), "MoGe",
+        use_mirror=False, clock=lambda: next(times),
+    )
     reporter.report(25, 100)
     reporter.report(50, 100)
     reporter.report(100, 100)
     assert len(reports) == 2
     assert reports[0][0] == pytest.approx(0.275)
-    template = "Downloading {item} (mirror) {rate}" if mirror else "Downloading {item} {rate}"
-    assert reports[0][1:] == (template, {"item": "MoGe", "rate": "25 B/s"})
+    assert reports[0][1:] == ("Downloading {item} {rate}", {"item": "MoGe", "rate": "25 B/s"})
     assert reports[-1][0] == pytest.approx(0.95)
 
 
-@pytest.mark.parametrize("endpoint", ("", "https://hf.example/"))
-def test_hf_url_respects_endpoint_and_escapes_filename(monkeypatch, endpoint):
-    monkeypatch.setenv("HF_ENDPOINT", endpoint)
-    assert download.hf_file_url("owner/model", "onnx/model name.onnx") == f"{endpoint.rstrip('/') or download.HF_ENDPOINT}/owner/model/resolve/main/onnx/model%20name.onnx"
+@pytest.mark.parametrize("source, other", [
+    ("mirror.omoolab.xyz", "mirror.omoolab.com"),
+    ("mirror.omoolab.com", "mirror.omoolab.xyz"),
+])
+def test_redirects_stay_on_selected_https_host(source, other):
+    request = Request(f"https://{source}/file")
+    handler = download._ModelRedirectHandler()
+    target = f"https://{source}/file?version=1"
+    assert handler.redirect_request(request, None, 302, "", {}, target).full_url == target
+    for url in (f"http://{source}/file", f"https://{source}.example.org/file", f"https://{other}/file"):
+        assert handler.redirect_request(request, None, 302, "", {}, url) is None
 
 
 @pytest.mark.parametrize("failure", (None, "size", "checksum", "cancel"))
@@ -71,40 +86,45 @@ def test_atomic_file_download_verifies_bytes_and_removes_partial_file(tmp_path, 
     assert not destination.with_suffix(".onnx.part").exists()
 
 
-@pytest.mark.parametrize("source", ("hf", "mirror", "r2_only", "failed", "cancel"))
-def test_download_catalog_files_with_verified_fallback_and_cancellation(tmp_path, source):
+@pytest.mark.parametrize("key", model_catalog.DOWNLOADABLE_MODELS)
+@pytest.mark.parametrize("use_mirror, endpoint", MODEL_SOURCES)
+def test_downloads_every_model_file_from_omoolab(tmp_path, monkeypatch, key, use_mirror, endpoint):
+    monkeypatch.setenv("HF_ENDPOINT", "https://hf.example")
+    model = model_catalog.get_downloadable_model(key)
     content = b"valid model"
-    files = (("onnx/model.onnx", len(content), hashlib.sha256(content).hexdigest()),)
-    model = replace(model_catalog.BEN3, files=files, huggingface_repository="" if source == "r2_only" else "owner/model")
-    urls = []
-    cancelled = False
-
-    def cancel():
-        if cancelled:
-            raise RuntimeError("Cancelled")
-
-    def open_url(request):
-        nonlocal cancelled
-        urls.append(request.full_url)
-        if source == "cancel":
-            cancelled = True
-            raise RuntimeError("Cancelled")
-        if source == "failed":
-            raise OSError("Unavailable")
-        if source == "mirror" and request.full_url.startswith(download.HF_ENDPOINT):
-            return io.BytesIO(b"corrupt data")
-        return io.BytesIO(content)
-
+    digest = hashlib.sha256(content).hexdigest()
+    model = replace(model, files=tuple((name, len(content), digest) for name, _, _ in model.files))
     progress = Mock()
-    with patch.object(download._download_opener, "open", side_effect=open_url):
-        if source in ("failed", "cancel"):
-            with pytest.raises(RuntimeError, match="All download sources failed" if source == "failed" else "Cancelled"):
-                download.download_model(model, tmp_path, progress, cancel)
-        else:
-            download.download_model(model, tmp_path, progress, cancel)
-            assert (tmp_path / "onnx/model.onnx").read_bytes() == content
-            assert progress.call_args.args[0] == 0.95
-    assert len(urls) == (2 if source in ("mirror", "failed") else 1)
-    assert urls[0].startswith(download.R2_ENDPOINT if source == "r2_only" else download.HF_ENDPOINT)
-    if source == "mirror":
-        assert urls[1].startswith(download.R2_ENDPOINT)
+    with patch.object(download._download_opener, "open", side_effect=lambda request: io.BytesIO(content)) as fetch:
+        download.download_model(model, tmp_path, progress, Mock(), use_mirror=use_mirror)
+    assert [call.args[0].full_url for call in fetch.call_args_list] == [
+        f"{endpoint}/{model.directory_name}/{name}" for name, _, _ in model.files
+    ]
+    message = "Downloading {item} (mirror)" if use_mirror else "Downloading {item}"
+    start, *updates, ready = progress.call_args_list
+    assert start == call(0.05, message, item=model.label)
+    assert updates
+    for update in updates:
+        assert update.args[1] == message + (" {rate}" if "rate" in update.kwargs else "")
+    for name, _, _ in model.files:
+        assert (tmp_path / name).read_bytes() == content
+    assert ready == call(0.95, "{model} ready", model=model.label)
+
+
+@pytest.mark.parametrize("use_mirror, endpoint", MODEL_SOURCES)
+def test_download_failure_does_not_retry_another_source(tmp_path, use_mirror, endpoint):
+    model = replace(model_catalog.MOGE2_VITS_NORMAL, files=(("onnx/model name.onnx", 1, "unused"),))
+    with (
+        patch.object(download._download_opener, "open", side_effect=OSError("Unavailable")) as fetch,
+        pytest.raises(OSError, match="Unavailable"),
+    ):
+        download.download_model(model, tmp_path, Mock(), Mock(), use_mirror=use_mirror)
+    fetch.assert_called_once()
+    assert fetch.call_args.args[0].full_url == f"{endpoint}/moge-2-vits-normal-onnx/onnx/model%20name.onnx"
+
+
+def test_cancel_stops_download_before_request(tmp_path):
+    cancel = Mock(side_effect=RuntimeError("Cancelled"))
+    with patch.object(download._download_opener, "open") as fetch, pytest.raises(RuntimeError, match="Cancelled"):
+        download.download_model(model_catalog.BEN3, tmp_path, Mock(), cancel, use_mirror=False)
+    fetch.assert_not_called()

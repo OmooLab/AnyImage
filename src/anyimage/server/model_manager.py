@@ -3,7 +3,6 @@ import hashlib
 import time
 from pathlib import Path
 
-from . import model_catalog
 from .model_download import download_model
 from .models import model_adapter
 from .models.onnx_runtime import OnnxResourceError
@@ -18,13 +17,11 @@ class ModelManager:
         self.verified_files = {}
         self.validation_errors = {}
 
-    def directory(self, model_key):
-        model = model_catalog.get_downloadable_model(model_key)
+    def directory(self, model):
         return self.models_directory / model.directory_name
 
-    def ready(self, model_key):
-        model = model_catalog.get_downloadable_model(model_key)
-        directory = self.directory(model_key)
+    def ready(self, model):
+        directory = self.directory(model)
         for filename, size, checksum in model.files:
             path = directory / filename
             try:
@@ -49,23 +46,22 @@ class ModelManager:
                 return False
         return True
 
-    def get_session(self, model_key, device):
-        model = model_catalog.get_downloadable_model(model_key)
-        if not self.ready(model_key):
+    def get_session(self, model, device):
+        if not self.ready(model):
             message = f"{model.label} files failed validation; download the model again"
-            self.validation_errors[model_key] = message
+            self.validation_errors[model.key] = message
             self._release_model(model)
             raise RuntimeError(message)
-        self.validation_errors.pop(model_key, None)
+        self.validation_errors.pop(model.key, None)
         cached = self.sessions.get(model.family)
-        if cached and cached[:2] == (model_key, device):
+        if cached and cached[:2] == (model.key, device):
             return cached[2]
         del cached
         if self.sessions.pop(model.family, None) is not None:
             gc.collect()
 
-        adapter = model_adapter(model_key)
-        directory = self.directory(model_key)
+        adapter = model_adapter(model)
+        directory = self.directory(model)
         for attempt in range(2):
             try:
                 session = adapter.create_session(directory, device)
@@ -75,7 +71,7 @@ class ModelManager:
                     raise
             # Leave the exception scope before collecting failed session frames.
             self.clear()
-        self.sessions[model.family] = (model_key, device, session)
+        self.sessions[model.family] = (model.key, device, session)
         return session
 
     def _release_model(self, model):
@@ -99,13 +95,12 @@ class ModelManager:
         self.verified_files.clear()
         self.validation_errors.clear()
 
-    def download(self, context, model_key):
-        model = model_catalog.get_downloadable_model(model_key)
+    def download(self, context, model, *, use_mirror):
         context.check_cancelled()
         self._release_model(model)
-        directory = self.directory(model_key)
+        directory = self.directory(model)
         for filename, _size, _checksum in model.files:
             self.verified_files.pop(directory / filename, None)
-        download_model(model, directory, context.progress, context.check_cancelled)
+        download_model(model, directory, context.progress, context.check_cancelled, use_mirror=use_mirror)
         context.check_cancelled()
-        self.validation_errors.pop(model_key, None)
+        self.validation_errors.pop(model.key, None)

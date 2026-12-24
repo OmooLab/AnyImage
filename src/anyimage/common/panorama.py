@@ -18,14 +18,15 @@ def panorama_crop_bounds(width, height):
     return left, top, left + crop_width, top + crop_height
 
 
-def report_panorama_crop(operator, size, bounds):
+def panorama_crop_warning(size, bounds):
     width, height = size
     crop_width = bounds[2] - bounds[0]
     crop_height = bounds[3] - bounds[1]
-    if (crop_width, crop_height) != (width, height):
-        operator.report({"WARNING"}, bpy.app.translations.pgettext_rpt(
-            "Panorama input cropped from {width} x {height} to {crop_width} x {crop_height}"
-        ).format(width=width, height=height, crop_width=crop_width, crop_height=crop_height))
+    if (crop_width, crop_height) == (width, height):
+        return None
+    return bpy.app.translations.pgettext_rpt(
+        "Panorama input cropped from {width} x {height} to {crop_width} x {crop_height}"
+    ).format(width=width, height=height, crop_width=crop_width, crop_height=crop_height)
 
 
 def create_panorama_world(source_image, color_image, *, panorama_object=None):

@@ -40,13 +40,14 @@ def _create_cutout_shape(
     if selection_values is None:
         selection_values = np.ones((bottom - top, right - left), dtype=np.float32)
     target = CutoutTarget.bind(bpy.context, source)
-    return create_cutout_shape(
-        target, CutoutSource.capture(source, bounds, image_rgba(source.data), target.compensation),
+    obj, _ = create_cutout_shape(
+        target, CutoutSource.capture(source, bounds, image_rgba(source.data), target),
         shape, edge_length, SelectionMask(selection_values, bounds),
         depth_image=depth_image,
         intrinsics=intrinsics,
         mode=mode,
     )
+    return obj
 
 
 def _depth_image(points, alpha, name="Depth"):

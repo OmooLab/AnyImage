@@ -120,10 +120,24 @@ class PreferencesTest(BlenderTestCase):
             for key in ("MOGE2_VITS_NORMAL", "BEN3", "HAT_GAN_X4_SHARPER")
         }
         setup = self.draw_preferences("UNAVAILABLE", {})
+        self.assertEqual(setup.labels[0]["text"], "Server")
+        self.assertEqual(setup.properties[0], "use_mirror")
+        self.assertIn("enable_tripo", setup.properties)
+        tripo = ["tripo_api_key", "tripo_skip_confirmation"]
+        self.assertTrue(set(tripo).isdisjoint(setup.properties))
+        enabled = self.draw_preferences("UNAVAILABLE", {}, enable_tripo=True)
+        self.assertEqual(enabled.properties[-3:], ["balloon_profile_algorithm", *tripo])
+        properties = self.anyimage.Preferences.__annotations__
+        self.assertEqual(properties["use_mirror"]["name"], "Use China Mirror")
+        self.assertFalse(properties["use_mirror"]["default"])
+        self.assertFalse(properties["enable_tripo"]["default"])
+        self.assertEqual(properties["tripo_api_key"]["subtype"], "PASSWORD")
+        self.assertFalse(properties["tripo_skip_confirmation"]["default"])
         self.assertEqual([name for name, _ in setup.operators], ["anyimage.setup_ai_server"])
         self.assertFalse(any(label.get("icon") == "FILE_FOLDER" for label in setup.labels))
 
         installed = self.draw_preferences("IDLE", catalog)
+        self.assertIn("use_mirror", installed.properties)
         self.assertIn(
             {"text": str(self.anyimage.runtime.root()), "icon": "FILE_FOLDER", "translate": False},
             installed.labels,
@@ -186,8 +200,9 @@ class PreferencesTest(BlenderTestCase):
                 self.assertEqual(layout.row.return_value.operator.call_args.kwargs["text"], "Download Again")
 
 
-    def draw_preferences(self, state, catalog):
+    def draw_preferences(self, state, catalog, enable_tripo=False):
         preferences = self.anyimage.Preferences()
+        preferences.enable_tripo = enable_tripo
         preferences.layout = RecordingLayout()
         preferences.geometry_model = "MOGE2_VITS_NORMAL"
         preferences.background_model = "BEN3"
@@ -201,10 +216,10 @@ class PreferencesTest(BlenderTestCase):
         return preferences.layout
 
 
-def test_saved_storage_root_is_used_directly(tmp_path):
+def test_saved_server_preferences_are_used_directly(tmp_path):
     import bpy
     from anyimage.ai_preferences import Preferences
-    from anyimage.preferences import server_location
+    from anyimage.preferences import configured_use_mirror, server_location
 
     addons = bpy.context.preferences.addons
     bpy.utils.register_class(Preferences)
@@ -212,6 +227,9 @@ def test_saved_storage_root_is_used_directly(tmp_path):
     try:
         addon.module = Preferences.bl_idname
         preferences = addon.preferences
+        assert not configured_use_mirror()
+        preferences.use_mirror = True
+        assert configured_use_mirror()
         custom = tmp_path / "custom" / ".anyimage"
         preferences.storage_root = str(custom)
         assert server_location() == custom

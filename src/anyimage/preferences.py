@@ -29,6 +29,10 @@ def addon_preferences(context=None):
     return getattr(addon, "preferences", None)
 
 
+def configured_use_mirror(context=None):
+    return getattr(addon_preferences(context), "use_mirror", False)
+
+
 def server_location(path=None):
     """Read the Server location or persist a new one in Blender preferences."""
     preferences = addon_preferences()
@@ -143,6 +147,9 @@ class PreferencesLite(bpy.types.AddonPreferences):
         tools.label(text="Frame Images", text_ctxt="AnyImage")
         tools.prop(self, "max_frame_resolution")
         tools.separator(type="LINE")
+        self._draw_cutout(tools)
+
+    def _draw_cutout(self, tools):
         tools.label(text="Cutout", text_ctxt="AnyImage")
         tools.prop(self, "min_cutout_relative_edge_length")
         tools.prop(self, "cutout_boundary_padding")

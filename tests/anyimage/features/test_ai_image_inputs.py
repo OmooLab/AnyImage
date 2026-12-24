@@ -58,6 +58,7 @@ def test_three_jobs_submit_the_same_half_transparent_color(texture, monkeypatch,
     context = texture_context(texture)
     for module in (background, upscale):
         monkeypatch.setattr(module, "model_job_parameters", lambda _: {})
+    context.area = None
     context.object = SimpleNamespace(type="EMPTY", empty_display_type="IMAGE", data=image)
     monkeypatch.setattr(ai, "validate_conversion", lambda *_: None)
     monkeypatch.setattr(ai, "geometry_job_parameters", lambda _: {})

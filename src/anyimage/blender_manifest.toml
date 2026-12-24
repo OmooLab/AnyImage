@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "anyimage"
-version = "1.4.4"
+version = "1.5.0"
 name = "Any Image"
 tagline = "It makes images a starting point for creating in Blender"
 maintainer = "Nan <manan@omoolab.xyz>"
@@ -10,12 +10,12 @@ website = "https://docs.omoolab.xyz/anyimage/latest/"
 
 blender_version_min = "4.5.0"
 platforms = ["windows-x64"]
-wheels = ["./wheels/blendjob-0.4.0-py3-none-any.whl"]
+wheels = ["./wheels/blendjob-0.4.4-py3-none-any.whl"]
 license = ["SPDX:GPL-3.0-or-later"]
 
 [permissions]
 clipboard = "Paste images from the system clipboard"
-network = "Connect to the AI Server and download dependencies and models"
+network = "Set up local AI and send selected pixels to Tripo when enabled"
 files = "Read source and clipboard images, and save image edits"
 
 [build]

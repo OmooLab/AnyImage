@@ -56,7 +56,7 @@ def test_mesh_threshold_selects_visible_islands_and_preserves_source_alpha():
     alpha[32:34, 50:52] = 1
     original = alpha.copy()
     for threshold, keep_branch in ((0, True), (0.5, True), (0.9, False)):
-        shape = cutout_geometry.build_cutout_shape(
+        shape, _ = cutout_geometry.build_cutout_shape(
             source, 32, alpha, (0, 60, 0, 40), threshold, fine_outline=True,
         )
         assert shape.mask[12, 44] == keep_branch
@@ -74,7 +74,8 @@ def test_small_selection_generates_a_centered_mesh_with_source_uvs():
     )
     crop = (2046, 2046, 2050, 2050)
     bounds = crop_plane_bounds(image_empty_bounds(source), crop, source.data.size)
-    shape = cutout_geometry.build_cutout_shape(source, .5, np.ones((4, 4)), bounds)
+    shape, effective_length = cutout_geometry.build_cutout_shape(source, .5, np.ones((4, 4)), bounds)
+    assert effective_length == .5
     assert len(shape.faces) > 0
     xz = shape.vertices[:, (0, 2)]
     np.testing.assert_allclose(xz.min(axis=0) + xz.max(axis=0), 0, atol=1e-6)

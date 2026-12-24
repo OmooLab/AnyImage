@@ -35,9 +35,10 @@ def test_server_registration_and_metadata_do_not_load_backend_dependencies():
         assert set(server.server.resource_factories) == {'model_manager'}
         assert server.server.resources == {}
 
-        manager = SimpleNamespace(download=lambda context, model: {"model": model})
+        manager = SimpleNamespace(download=lambda context, model, *, use_mirror: (model, use_mirror))
         context = SimpleNamespace(resource=lambda name: manager)
-        assert server.download_model(context, {"model": "test"}) == {"model": "test"}
+        for mirror in (False, True):
+            assert server.download_model(context, {"model": "BEN3", "use_mirror": mirror}) == (model_catalog.BEN3, mirror)
         assert not any(name == "scipy" or name.startswith("scipy.") for name in sys.modules)
     """)
     result = subprocess.run(

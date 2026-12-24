@@ -239,15 +239,21 @@ jobs.extend([Job(first.runtime, 'one', {}, state='running'), Job(first.runtime, 
 assert first.JobsPanel.poll(bpy.context)
 assert bpy.ops.anyimage.cancel_job(job_id=jobs[1].id) == {'FINISHED'}
 assert not jobs[0].cancelled and jobs[1].cancelled
-binding = bpy.context.window_manager.keyconfigs.addon.keymaps['Window'].keymap_items['anyimage.cancel_job']
-assert (binding.type, binding.value) == ('ESC', 'PRESS')
-assert bpy.ops.anyimage.cancel_job() == {'FINISHED'}
+assert not any(
+    item.type == 'ESC' and item.idname in {'anyimage.cancel_job', 'anyimage.cancel_setup'}
+    for keymap in bpy.context.window_manager.keyconfigs.addon.keymaps
+    for item in keymap.keymap_items
+)
+assert bpy.ops.anyimage.cancel_job() == {'CANCELLED'}
+assert not jobs[0].cancelled
+assert bpy.ops.anyimage.cancel_job(job_id=jobs[0].id) == {'FINISHED'}
 assert jobs[0].cancelled
 jobs.clear()
 assert not first.JobsPanel.poll(bpy.context)
 assert bpy.types.ANYIMAGE_PT_color_match is first.ColorMatchPanel
 assert hasattr(bpy.types, 'ANYIMAGE_PT_server') == (first is full)
 assert ('open_storage' in dir(bpy.ops.anyimage)) == (first is full)
+assert ('cancel_setup' in dir(bpy.ops.anyimage)) == (first is full)
 assert bpy.types.ANYIMAGE_PT_danger_zone is (full.DangerZonePanel if first is full else lite.DangerZonePanelLite)
 for name in first.api.__all__:
     if name not in {'ai_status', 'unused_sequences'}:
@@ -260,6 +266,7 @@ first.unregister()
 assert not hasattr(bpy.types.Scene, 'anyimage_settings')
 second.register()
 assert ('open_storage' in dir(bpy.ops.anyimage)) == (second is full)
+assert ('cancel_setup' in dir(bpy.ops.anyimage)) == (second is full)
 assert hasattr(bpy.context.scene.anyimage_settings, 'cutout_generate_normal') == (second is full)
 second.unregister()
 assert not hasattr(bpy.types.Scene, 'anyimage_settings')

@@ -92,7 +92,12 @@ def test_api_paste_creates_and_replaces_explicit_targets(monkeypatch):
     bpy.context.view_layer.objects.active = original
     monkeypatch.setattr(operators, "read_clipboard_file", lambda: None)
     monkeypatch.setattr(operators, "read_clipboard_image", lambda: (clipboard_bytes(), ".png"))
-    ref = anyimage.paste_clipboard_image(location=(1, 2, 3))
+    area = next(area for area in bpy.context.screen.areas if area.type == "VIEW_3D")
+    with bpy.context.temp_override(area=area):
+        overlay = bpy.context.space_data.overlay
+        overlay.show_overlays = overlay.show_extras = False
+        ref = anyimage.paste_clipboard_image(location=(1, 2, 3))
+        assert not overlay.show_overlays and not overlay.show_extras
     assert ref != original and ref.data.packed_file and tuple(ref.location) == (1, 2, 3)
     assert tuple(original.data.size) == (2, 1)
     material = bpy.data.materials.new("Material")
@@ -109,6 +114,17 @@ def test_api_paste_creates_and_replaces_explicit_targets(monkeypatch):
     assert anyimage.paste_clipboard_image(original) == original
     assert tuple(original.data.size) == (6, 3)
     assert env.image == ref.data
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_paste_operator_respects_reference_overlay_preference(monkeypatch, enabled):
+    context = view_context()
+    overlay = context.space_data.overlay
+    overlay.show_overlays = overlay.show_extras = False
+    monkeypatch.setattr(operators, "addon_preferences", lambda _: SimpleNamespace(auto_material_preview=enabled))
+    result, _ = paste(context, monkeypatch)
+    assert result == {"FINISHED"}
+    assert overlay.show_overlays == overlay.show_extras == enabled
 
 
 def test_api_paste_rejects_bad_target_without_creating_an_empty(monkeypatch):

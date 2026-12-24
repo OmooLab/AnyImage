@@ -2,7 +2,7 @@
 
 import bpy
 
-from .ai_preferences import configured_model
+from .ai_preferences import configured_model, tripo_enabled
 from .common.image import image_size
 from .common.image_target import editable_image, is_image_object
 from .menus import SeamlessGroupMenu, draw_color_actions, draw_image_menu_header
@@ -11,12 +11,13 @@ from .features.sequences import CleanUnusedSequences
 from .features.to_world import ToWorld
 from .features.bake_mesh import BakeMesh
 from .features.ai_setup import OpenAIEnvironmentSettings, SetupAIServer, UnloadModels
+from .features.cutout.tripo import SMART_LOW_POLY_CREDITS, TRIPO_MODELS, TRIPO_MODEL_ITEMS
 from .features.to_panorama import ToPanorama
 from .features.to_depth_plane import ToDepthPlane, ToReliefPlane
 from .features.remove_bg import RemoveBg
 from .features.upscale import Upscale, upscale_output_size
 from .properties import SettingsLite
-from .tools import CutoutTool as SharedCutoutTool
+from .tools import CutoutTool as SharedCutoutTool, draw_local_cutout_settings
 from .runtime import model_available, runtime
 from .server.model_catalog import DOWNLOADABLE_MODELS, MOGE_MODELS
 
@@ -94,10 +95,14 @@ def upscale_menu_label(context):
     )
 
 
-def cutout_model_items(_settings, _context):
+def cutout_model_items(_settings, context):
     items = [(m.key, m.tier, m.label, m.enum_value) for m in MOGE_MODELS.values() if model_available(m.key)]
-    # Keep the RNA value valid while no model is available.
-    return items or [("NONE", "Unavailable", "", -1)]
+    # The fallback must always be local, even when only Tripo is available.
+    if not items:
+        items.append(("NONE", "Local", "", -1))
+    if tripo_enabled(context):
+        items.extend(TRIPO_MODEL_ITEMS)
+    return items
 
 
 def get_cutout_model(settings):
@@ -133,26 +138,49 @@ class Settings(SettingsLite):
         default=False,
     )
 
+    cutout_tripo_pbr: bpy.props.BoolProperty(
+        name="PBR",
+        description="Turn off to keep available normal maps and derive roughness with O Texture to Layer",
+        default=True,
+    )
+    cutout_tripo_delight: bpy.props.BoolProperty(
+        name="Delight",
+        description="Remove lighting from the reference image and skip color compensation on import",
+        default=False,
+    )
+    cutout_tripo_smart_low_poly: bpy.props.BoolProperty(
+        name="Smart Low Poly",
+        description=f"Generate a low-poly triangle mesh for {SMART_LOW_POLY_CREDITS} additional Tripo credits",
+        default=False,
+    )
+
 
 class CutoutTool(SharedCutoutTool):
-    def draw_settings(context, layout, tool):
-        SharedCutoutTool.draw_settings(context, layout, tool)
+    def draw_settings(context, layout, _tool):
         settings = context.scene.anyimage_settings
-        environment_ready = runtime.is_ready()
-        ready = environment_ready and settings.cutout_model != "NONE"
-        if ready:
+        layout.prop(settings, "cutout_gesture")
+        model = settings.cutout_model
+        if model != "NONE" or tripo_enabled(context):
             layout.prop(settings, "cutout_model")
-        elif environment_ready:
-            layout.operator(OpenAIEnvironmentSettings.bl_idname, icon="PREFERENCES")
-        else:
+        if model in TRIPO_MODELS:
+            layout.prop(settings, "cutout_tripo_pbr")
+            layout.prop(settings, "cutout_tripo_delight")
+            if TRIPO_MODELS[model].supports_smart_low_poly:
+                layout.prop(settings, "cutout_tripo_smart_low_poly")
+            return
+        draw_local_cutout_settings(layout, settings)
+        environment_ready = runtime.is_ready()
+        if not environment_ready:
             layout.operator(SetupAIServer.bl_idname, icon="IMPORT")
+        elif model == "NONE":
+            layout.operator(OpenAIEnvironmentSettings.bl_idname, icon="PREFERENCES")
         row = layout.row()
-        row.enabled = ready
+        row.enabled = environment_ready and model != "NONE"
         row.prop(settings, "cutout_generate_normal")
 
 
 class ServerPanel(bpy.types.Panel):
-    bl_label = "AI Server"
+    bl_label = "Server"
     bl_idname = "ANYIMAGE_PT_server"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
@@ -161,6 +189,7 @@ class ServerPanel(bpy.types.Panel):
 
     def draw(self, _context):
         layout = self.layout
+        layout.operator(OpenAIEnvironmentSettings.bl_idname, icon="PREFERENCES")
         runtime.draw_server_controls(layout, setup_operator=SetupAIServer.bl_idname)
         if not runtime.is_ready():
             return

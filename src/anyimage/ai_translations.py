@@ -3,7 +3,7 @@
 
 # 服务器与运行环境
 ENVIRONMENT = {
-    'AI Server': 'AI 服务器',
+    'Server': '服务器',
     'Set up the AI environment': '设置运行环境',
     'Open the Any Image add-on preferences': '打开「任意图！」插件偏好设置',
     'Server Root Folder': '服务器根目录',
@@ -11,7 +11,7 @@ ENVIRONMENT = {
     'Choose a Server Location': '请选择服务器位置',
     'Choose a location with a regular .anyimage directory': '请选择包含普通 .anyimage 目录的位置',
     'Choose an installation folder or an existing .anyimage folder': '选择安装位置或已有的 .anyimage 文件夹',
-    'Download Python and packages from China mirrors': '从中国镜像下载 Python 和依赖包',
+    'Download Python, packages, and AI models from mirrors in China': '从国内镜像下载 Python、依赖包和 AI 模型',
     'Continue': '继续',
     'Enable "Allow Online Access" in Edit > Preferences > System.': '请在「编辑 > 偏好设置 > 系统」中开启「允许联网」。',
     'Use existing environment. No download needed.': '使用已有运行环境，无需下载',
@@ -39,7 +39,6 @@ MODELS = {
     'Loading {model}': '{model} 加载中',
     '{model} ready': '{model} 已就绪',
     '{description}; license: {license}': '{description}；许可证：{license}',
-    'Starting model download': '模型下载启动中',
 }
 
 
@@ -142,6 +141,31 @@ BACKGROUND_REMOVAL = {
 
 # 立体裁切
 AI_CUTOUT = {
+    'Experimental Features': '实验性功能',
+    'Local': '本地',
+    'Delight': '去光照',
+    'Remove lighting from the reference image and skip color compensation on import': '去除参考图中的光照，导入时跳过颜色校准',
+    'Smart Low Poly': '智能低模',
+    'Generate a low-poly triangle mesh for 10 additional Tripo credits': '生成低面数三角网格，额外消耗 10 个 Tripo 积分',
+    'Turn off to keep available normal maps and derive roughness with O Texture to Layer': '关闭后保留模型自带的法线贴图，通过 O Texture to Layer 推导粗糙度',
+    "Don't Ask Again": '下次不提醒',
+    'Skip confirmation before uploading the selection and spending Tripo credits': '上传选区并消耗 Tripo 积分前跳过确认',
+    'Tripo API Key': 'Tripo API 密钥',
+    'Tripo authentication failed. Check the API key in Any Image preferences under Cutout': 'Tripo 认证失败，请检查 Any Image 偏好设置中立体裁切的 API 密钥',
+    'Insufficient Tripo credits. Top up your Tripo account': 'Tripo 积分不足，请为 Tripo 账户充值',
+    'Tripo concurrency limit reached. Wait for a task to finish': 'Tripo 同时生成的任务已达上限，请等待已有任务完成',
+    'Too many Tripo requests. Try again later': 'Tripo 请求过于频繁，请稍后再试',
+    'Generate textured models from Cutout selections using the paid Tripo API': '通过付费的 Tripo API 将立体裁切选区生成带贴图的模型',
+    'Enable Tripo in Experimental Features': '请在实验性功能中开启 Tripo',
+    'Enable the Blender glTF 2.0 importer before using Tripo': '请先启用 Blender 的 glTF 2.0 导入插件',
+    'Set the Tripo API Key in Any Image preferences under Cutout': '请在 Any Image 偏好设置的立体裁切中填写 Tripo API 密钥',
+    'Upload the selection to Tripo and spend about {credits} credits?': '将选区上传至 Tripo，预计消耗 {credits} 积分，是否继续？',
+    'Generate Model': '生成模型',
+    'Uploading selection to Tripo': '正在上传选区至 Tripo',
+    'Generating Tripo model': '正在生成 Tripo 模型',
+    'Downloading Tripo model': '正在下载 Tripo 模型',
+    'Importing Tripo model': '正在导入 Tripo 模型',
+    'Tripo model is ready': 'Tripo 模型已生成',
     'Build the image selection as a Cutout shape': '将图像选区构建为立体裁切形状',
     'Preparing Cutout Selection': '立体裁切选区准备中',
     'Generating Cutout artifacts': '立体裁切数据生成中',

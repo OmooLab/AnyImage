@@ -61,10 +61,25 @@ def test_world_conversion_requires_readable_panorama_dimensions(source):
     assert not ToWorld.poll(bpy.context)
 
 
-def test_entry_crops_arbitrary_aspect_before_submitting_and_warns(source, monkeypatch, capfd):
+def test_world_reports_cropped_dimensions_before_conversion(source):
+    source.data.scale(31, 20)
+    warnings = []
+
+    def report(level, message):
+        assert bpy.context.object == source and bpy.context.scene.world is None
+        warnings.append((level, message))
+
+    assert ToWorld.execute(SimpleNamespace(report=report), bpy.context) == {"FINISHED"}
+    assert warnings == [({"WARNING"}, "Panorama input cropped from 31 x 20 to 30 x 15")]
+
+
+@pytest.mark.parametrize("use_api", [False, True])
+def test_panorama_crops_image_at_job_start_and_only_warns_operator(source, monkeypatch, capfd, use_api):
     from anyimage.runtime import runtime
 
-    source.data.scale(31, 20)
+    def replace_image():
+        yield
+        source.data = bpy.data.images.new("Replacement", width=31, height=20)
 
     def submit(name, parameters):
         assert name == "generate_panorama_geometry"
@@ -74,14 +89,20 @@ def test_entry_crops_arbitrary_aspect_before_submitting_and_warns(source, monkey
     monkeypatch.setattr(ai, "geometry_job_parameters", lambda _: {})
     monkeypatch.setattr(panorama_feature, "create_panorama", lambda *_: None)
     monkeypatch.setattr(panorama_feature, "invoke_ai_setup_if_needed", lambda _operator, _model: None)
+    monkeypatch.setattr(runtime, "_ensure_timer", Mock())
     monkeypatch.setattr(runtime, "can_submit", lambda: True)
     monkeypatch.setattr(runtime, "call", submit)
-    bpy.utils.register_class(panorama_feature.ToPanorama)
-    try:
-        assert bpy.ops.anyimage.to_panorama() == {"FINISHED"}
-        assert "Panorama input cropped from 31 x 20 to 30 x 15" in capfd.readouterr().out
-    finally:
-        bpy.utils.unregister_class(panorama_feature.ToPanorama)
+    runtime.submit(replace_image())
+    if use_api:
+        panorama_feature.to_panorama(source).wait()
+    else:
+        bpy.utils.register_class(panorama_feature.ToPanorama)
+        try:
+            assert bpy.ops.anyimage.to_panorama() == {"FINISHED"}
+        finally:
+            bpy.utils.unregister_class(panorama_feature.ToPanorama)
+    warning = "Panorama input cropped from 31 x 20 to 30 x 15"
+    assert capfd.readouterr().out.count(warning) == (0 if use_api else 1)
 
 
 @pytest.mark.parametrize("image_source,size", [("MOVIE", (1, 32)), ("SEQUENCE", (32, 16)), ("FILE", (1, 32))])
@@ -92,8 +113,8 @@ def test_direct_execution_rejects_invalid_input(image_source, size, monkeypatch)
     monkeypatch.setattr(panorama_feature, "invoke_ai_setup_if_needed", setup)
     obj = SimpleNamespace(type="EMPTY", empty_display_type="IMAGE", data=SimpleNamespace(source=image_source, size=size))
     shading = SimpleNamespace(type="SOLID", use_scene_world=False)
-    context = SimpleNamespace(object=obj, scene=bpy.context.scene, view_layer=bpy.context.view_layer,
-                              space_data=SimpleNamespace(type="VIEW_3D", shading=shading))
+    area = SimpleNamespace(type="VIEW_3D", spaces=SimpleNamespace(active=SimpleNamespace(shading=shading)))
+    context = SimpleNamespace(object=obj, scene=bpy.context.scene, view_layer=bpy.context.view_layer, area=area)
     operator = image_job_state(panorama_feature.ToPanorama, report=Mock())
     operator.bind(context)
     with pytest.raises(ValueError):
@@ -133,8 +154,10 @@ def test_world_and_panorama_interpret_the_same_srgb_image(source, artifacts, vie
     bpy.context.view_layer.objects.active = world_source
     area = next(area for area in bpy.context.screen.areas if area.type == "VIEW_3D")
     shading = area.spaces.active.shading
+    report = Mock()
     with bpy.context.temp_override(area=area):
-        assert ToWorld.execute(SimpleNamespace(), bpy.context) == {"FINISHED"}
+        assert ToWorld.execute(SimpleNamespace(report=report), bpy.context) == {"FINISHED"}
+    report.assert_not_called()
     assert shading.type == "MATERIAL" and shading.use_scene_world
     standalone = next(n.image for n in scene.world.node_tree.nodes if n.type == "TEX_ENVIRONMENT")
 

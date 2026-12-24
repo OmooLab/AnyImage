@@ -1,5 +1,5 @@
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import bpy
 from anyimage.common.image import crop_plane_bounds, image_empty_bounds
@@ -47,7 +47,8 @@ def test_mesh_density_survives_resolution_and_canvas_changes(fine_outline):
         alpha = np.zeros((size, size))
         alpha[inset:size-inset, inset:size-inset] = 1
         bounds = crop_plane_bounds(image_empty_bounds(source), (0, 0, size, size), source.data.size)
-        meshes.append(g.build_cutout_shape(source, 0.1, alpha, bounds, fine_outline=fine_outline))
+        mesh, _ = g.build_cutout_shape(source, 0.1, alpha, bounds, fine_outline=fine_outline)
+        meshes.append(mesh)
     counts = [len(mesh.vertices) for mesh in meshes]
     assert max(counts) / min(counts) < 1.05
     for mesh in meshes:
@@ -62,7 +63,7 @@ def test_world_scaling_adds_samples_and_rotation_preserves_density(fine_outline)
     for matrix in (Matrix.Identity(4), Matrix.Diagonal((2, 3, 1, 1)),
                    Matrix.Rotation(0.6, 4, "Z") @ Matrix.Diagonal((2, 3, 1, 1))):
         source = source_plane(matrix=matrix)
-        mesh = g.build_cutout_shape(source, 0.1, alpha, (-0.5, 0.5, -0.5, 0.5), fine_outline=fine_outline)
+        mesh, _ = g.build_cutout_shape(source, 0.1, alpha, (-0.5, 0.5, -0.5, 0.5), fine_outline=fine_outline)
         counts.append(len(mesh.vertices))
         planar = mesh.vertices[:, [0, 2]] @ g.metric_transform(g.world_plane_metric(matrix)[0])
         edges = np.unique(np.sort(np.concatenate([mesh.faces[:, [0, 1]], mesh.faces[:, [1, 2]], mesh.faces[:, [2, 0]]]), axis=1), axis=0)
@@ -122,37 +123,20 @@ def test_operator_length_property_accepts_world_units():
         bpy.utils.unregister_class(CutoutLengthTestOperator)
 
 
-def test_effective_length_report_and_geometry_build_share_value():
-    report = Mock()
-    target = source_plane(display_size=1000)
-    target.collection = bpy.context.collection
-    target.scene = SimpleNamespace(collection=target.collection, unit_settings=SimpleNamespace(system="METRIC", scale_length=.01))
-    target.view_layer = bpy.context.view_layer
-    target.boundary_padding = 0.0
-    target.compensation = ("sRGB", 0)
-    source = SimpleNamespace()
-    source.bounds = (-500, 500, -500, 500)
-    source.image_format = Mock()
-    source.image_name = "source"
-    source.rgba = np.ones((10, 10, 4))
+def test_effective_length_notice_and_geometry_build_share_value(monkeypatch):
+    target = operators.CutoutTarget.bind(bpy.context, source_plane(display_size=1000))
+    monkeypatch.setattr(target.scene.unit_settings, "system", "METRIC")
+    monkeypatch.setattr(target.scene.unit_settings, "scale_length", .01)
+    source = SimpleNamespace(bounds=(-500, 500, -500, 500))
     selection = SelectionMask(np.ones((10, 10)), (0, 0, 10, 10))
     with patch.object(g, "effective_cutout_edge_length", return_value=20), \
          patch.object(g, "build_mesh", wraps=g.build_mesh) as build, \
-         patch.object(operators, "create_crop_color_image", return_value=Mock(users=1)), \
          patch.object(operators, "create_shape_object") as create, \
          patch.object(operators.bpy.ops.ed, "undo_push", return_value={"FINISHED"}):
-        operators.create_cutout_shape(
-            target,
-            source,
-            "FLAT",
-            10,
-            selection,
-            report=report,
-        )
+        _, length_info = operators.create_cutout_shape(target, source, "FLAT", 10, selection)
     assert build.call_args.args[1] == 20
     assert create.call_args.args[0] is target
     assert create.call_args.args[1] is source
     assert create.call_args.args[2] == "FLAT"
-    assert create.call_args.kwargs["content_values"] is selection.values
-    assert report.call_args.args[0] == {"INFO"}
-    assert "20 cm" in report.call_args.args[1]
+    assert create.call_args.kwargs["reference_mask"] is None
+    assert "20 cm" in length_info

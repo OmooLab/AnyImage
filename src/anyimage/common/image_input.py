@@ -53,7 +53,7 @@ def build_hdr_recognition_rgba(rgba, alpha_mode):
     return preview
 
 
-def _resize_ai_input(rgba, size, panorama):
+def resize_ai_input(rgba, size, panorama=False):
     """Filter recognition colors independently of the visibility mask."""
     import OpenImageIO as oiio
 
@@ -103,7 +103,7 @@ def prepare_ai_input(
             rgba = build_hdr_recognition_rgba(rgba, image.alpha_mode)
         rgba = np.clip(rgba, 0, 1)
     if size != rgba.shape[1::-1]:
-        rgba = _resize_ai_input(rgba, size, panorama)
+        rgba = resize_ai_input(rgba, size, panorama)
     elif as_bytes or not image.is_float:
         rgba = byte_pixels(rgba)
     return save_ai_input(rgba, path)
